@@ -212,8 +212,26 @@ export function roof(w: MeshWriter, d: Design, close: boolean): void {
   }
   for (const h of plan.heads) head(w, d, h, close)
   beams(w, d, plan, close)
-  if (close) clutter(w, d, plan)
+  if (close) { clutter(w, d, plan); cables(w, d, plan) }
   if (close) for (const q of plan.pipes) pipe(w, q, y)
+}
+
+/** Black cables that run from the masts over the roof and down at its edge. */
+function cables(w: MeshWriter, d: Design, plan: RoofPlan): void {
+  const r = new Rand(hash(d.seed, 919))
+  for (const q of plan.items) {
+    if ((q.name !== 'antenna' && q.name !== 'satellite_dish') || r.chance(0.25)) continue
+    let x = q.x, z = q.z, u = r.range(-1, 1), v = r.range(-1, 1)
+    for (let i = 0; i < 7; i++) {
+      // it lies in lazy bends, more or less along the house
+      const l = r.range(0.9, 2.2), a = plan.axis + (u > 0 ? 0 : Math.PI) + v * 0.6 * Math.sin(i * 1.3 + v * 3), nx = x + Math.cos(a) * l, nz = z + Math.sin(a) * l
+      if (!inside(d.p, nx, nz) || edgeDistance(d.p, nx, nz) < 0.25 || plan.heads.some((h) => { const e = (nx - h.ox) * h.tx + (nz - h.oz) * h.tz, g = -(nx - h.ox) * h.tz + (nz - h.oz) * h.tx; return e > h.u0 - 0.1 && e < h.u1 + 0.1 && g > h.d0 - 0.1 && g < h.d1 + 0.1 })) { u = -u; v = r.range(-1, 1); continue }
+      const f = new Frame(w, x, z, (nx - x) / l, (nz - z) / l, d.deck)
+      w.paint(MAT.metal, [0.16, 0.16, 0.17]); w.dirt = 0.2; f.top(-0.01, l + 0.01, -0.014, 0.014, 0.035); f.front(-0.01, 0, l + 0.01, 0.035, 0.014); f.back(-0.01, 0, l + 0.01, 0.035, -0.014)
+      x = nx; z = nz
+    }
+  }
+  w.dirt = 0
 }
 
 /** What people have left up there: crates, buckets, boards, an old chair. */

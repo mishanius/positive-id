@@ -85,7 +85,7 @@ export class Effects {
       if (c.alive) { b.copy(c.shadeBox); this.join.smoke.image.data!.set(c.shade, i * SHADE * SHADE) } else b.set(0, 0, 1e-3, 1e-3)
     })
     if (this.clouds.some((c) => c.alive)) this.join.smoke.needsUpdate = true
-    this.clouds.forEach((c, i) => { u.uFire.value[i]!.set(c.source.x, c.source.y + 1.6, c.source.z, c.alive && c.kind === 'fire' ? c.burn : 0) })
+    this.clouds.forEach((c, i) => { u.uFire.value[i]!.set(c.source.x, c.source.y + 1.6, c.source.z, !c.alive ? 0 : c.kind === 'fire' ? c.burn : c.age < 0.9 ? 1.6 * c.hottest ** 2 : 0) })
     const sh = shared.sfSh.value, sun = shared.sfSunColor.value
     u.uLight.value = Math.max(sh[0]!.y + sh[1]!.y + 0.5 * sun.y * Math.max(shared.sfSunDir.value.y, 0), 2e-4)
     this.debris.step(dt, frame.missile)

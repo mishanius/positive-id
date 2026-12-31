@@ -74,7 +74,7 @@ def voice(name):
     level = np.array([rms(x[i:i + n]) for i in range(0, len(x) - n, n)])
     on = np.where(level > level.max() * db(-32))[0]
     a, b = max(0, on[0] * n - n), min(len(x), (on[-1] + 2) * n)
-    # a take that was cut off by the generator gets a short decay instead of a hard edge
+    # a take that ends too early gets a short decay instead of a hard edge
     x = fade(x[a:b], .006, .05 if level[on[-1]] > level.max() * db(-24) else .02)
     x = np.tanh(loud(x, -13) * (2.2 if who == 'control' else 1.3))
     active = np.concatenate([x[i:i + n] for i in range(0, len(x) - n, n) if rms(x[i:i + n]) > db(-32) * np.abs(x).max()])

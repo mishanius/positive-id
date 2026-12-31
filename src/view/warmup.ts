@@ -22,10 +22,10 @@ export class WarmUp {
   private readonly dot = nothing(true)
   private readonly had = new Set<string>()
 
-  /** `samples` as in the real picture */
-  constructor(private readonly renderer: THREE.WebGLRenderer, samples: number) {
+  /** `samples` as in the real picture, `short` as in the real shadow map */
+  constructor(private readonly renderer: THREE.WebGLRenderer, samples: number, short: boolean) {
     this.lit = target(8, 8, { samples, depthBuffer: true })
-    this.dark = new THREE.WebGLRenderTarget<THREE.Texture>(8, 8, { format: THREE.RedFormat, depthBuffer: true, generateMipmaps: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter })
+    this.dark = new THREE.WebGLRenderTarget<THREE.Texture>(8, 8, { format: THREE.RedFormat, depthBuffer: true, depthTexture: new THREE.DepthTexture(8, 8, short ? THREE.UnsignedShortType : THREE.UnsignedIntType), generateMipmaps: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter })
   }
 
   /** what the things in `objects` need: the library builds another shader for every kind of mesh (alone, many, many of different shapes), and one more where there are no normals */

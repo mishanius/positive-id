@@ -36,6 +36,7 @@ export class Panel {
   private want = -1
   private rail = 1
   private seen = ''
+  private touch = false
 
   constructor(private on: HudActions, pause: () => void) {
     const stop = el('button.pause', bars())
@@ -78,7 +79,7 @@ export class Panel {
     e.addEventListener('pointerup', end); e.addEventListener('pointercancel', end); e.addEventListener('lostpointercapture', end)
   }
 
-  size(): void { this.rail = this.lens.clientHeight - this.thumb.offsetHeight; this.seen = '' }
+  size(touch: boolean): void { this.rail = this.lens.clientHeight - this.thumb.offsetHeight; this.seen = ''; this.touch = touch }
 
   /** A few times a second. */
   update(s: HudState, near: number): void {
@@ -103,7 +104,8 @@ export class Panel {
     put(this.word, m.inFlight ? String(Math.ceil(m.tgo)) : 'FIRE')
     put(this.left, m.inFlight ? 'SEC' : `${m.left} LEFT`)
     this.arcs(m)
-    put(this.air, `${Math.round(s.drone.altitude)} m up   ${Math.round(s.sight.range)} m away   ${s.sight.lat.toFixed(4)} N  ${s.sight.lon.toFixed(4)} E`)
+    // height, range and place are only atmosphere, and only a large screen has room for it
+    if (!this.touch) put(this.air, `${Math.round(s.drone.altitude)} m up   ${Math.round(s.sight.range)} m away   ${s.sight.lat.toFixed(4)} N  ${s.sight.lon.toFixed(4)} E`)
   }
 
   /** The rim of the button: one piece for each missile; in flight it closes in ten seconds. */

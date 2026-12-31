@@ -1,4 +1,5 @@
 import type { GameEvent, HudState } from '../contracts.ts'
+import { outlook } from '../ui/areas.ts'
 import type { SoundName } from './table.ts'
 
 /** What the radio wants to say: any of these lines. */
@@ -23,6 +24,8 @@ export class Radio {
   /** what the last missile did, collected for a moment before anybody speaks about it */
   private blast: { armed: number; unarmed: number; car: boolean; wait: number } | null = null
   private announced = false
+  /** seconds since the map was spoken about, and since the camera looked into a marked area; and how fresh the newest report was */
+  private spoken = 99; private astray = 0; private fresh = 1
   private warned = false
   private held = 0
   private hands = false
@@ -55,7 +58,7 @@ export class Radio {
       this.lock(s, say, play)
       this.flight(s, events, dt, say, play)
       if (fresh('WEAPON CONFIRMED')) say.push(cue(2, ['weapon', 'eyes'], 0.1))
-      if (fresh('REPORT')) say.push(cue(1, ['report'], 0, 2))
+      this.areas(s, dt, say)
       if (fresh('WAVE')) say.push(cue(1, ['wave'], 0.2, 4))
       if (w.phase === 'playing') {
         for (const [at, line] of [[120, 'fuel2'], [60, 'fuel1']] as const) if (w.time > at && s.mission.timeLeft <= at) say.push(cue(1, [line], 0, 6))
@@ -69,12 +72,25 @@ export class Radio {
   private begin(s: HudState, say: Cue[]): void {
     const n = s.mission.number
     this.blast = null; this.announced = this.hands = false; this.held = 0; this.turning = 0
+    this.spoken = 12; this.astray = 0; this.fresh = 1
     // who starts again knows the city: the greeting is for the first time only
     if (this.greeted.has(n)) return
     this.greeted.add(n)
     say.push(cue(1, [(['start1', 'start2', 'start3', 'start4', 'start5', 'start6'] as const)[Math.min(6, Math.max(1, n)) - 1]], 0.9, 4))
-    if (n === 1) say.push(cue(0, ['time'], 8, 8))
-    else if (n === 2 || n === 3 || n === 5) say.push(cue(0, ['civilians'], 9, 8))
+    if (n === 2 || n === 3 || n === 5) say.push(cue(0, ['civilians'], 9, 8))
+  }
+
+  /** The marked areas on the map: a word when there is a new one, and a friendly one for who looks elsewhere for long. */
+  private areas(s: HudState, dt: number, say: Cue[]): void {
+    this.spoken += dt
+    if (!s.hints?.length) return
+    const fresh = Math.max(...s.hints.map((h) => h.fresh)), news = fresh > this.fresh + 0.3
+    this.fresh = fresh
+    const { inside } = outlook(s), busy = s.lock.state !== 'off' || s.missiles.inFlight
+    this.astray = inside >= 0 || busy ? 0 : this.astray + dt
+    if (this.spoken < 20 || busy) return
+    if (news) { this.spoken = 0; say.push(cue(1, ['news'], 0.2, 4)) }
+    else if (this.astray > 12) { this.spoken = 0; this.astray = -30; say.push(cue(0, ['area'], 0, 6)) }
   }
 
   private lock(s: HudState, say: Cue[], play: SoundName[]): void {

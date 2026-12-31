@@ -1,4 +1,5 @@
 import type { HudState } from '../contracts.ts'
+import type { Outlook } from './areas.ts'
 import { clamp, draw, el, flag, put } from './dom.ts'
 import { tick } from './glyphs.ts'
 
@@ -25,6 +26,10 @@ export class Sight {
   private sure = el('p.sure', tick(), 'WEAPON CONFIRMED')
   private laser = el('p.laser')
   private message = el('p.message')
+  /** shows the way to the nearest marked area while none is in the picture */
+  private arrow = draw('-12 -12 24 24', '<path d="M-6-7L7 0L-6 7L-2.6 0z"/>')
+  private far = el('span')
+  private guide = el('div.guide', this.arrow, this.far)
 
   private w = 1; private h = 1; private dpr = 1
   /** size of the cross against a phone, and how far its arms stand off the middle */
@@ -40,7 +45,7 @@ export class Sight {
   private own: HudState['messages'][number] | null = null
 
   constructor() {
-    this.root.append(this.gate, ...this.arms, this.pip, this.ring, this.sure, this.laser, this.message)
+    this.root.append(this.guide, this.gate, ...this.arms, this.pip, this.ring, this.sure, this.laser, this.message)
     this.arc = this.ring.querySelector('.arc')!
     this.message.setAttribute('role', 'status')
   }
@@ -96,6 +101,17 @@ export class Sight {
     const place = [[a, c, 1, 1], [b, c, -1, 1], [b, d, -1, -1], [a, d, 1, -1]]
     this.corners.forEach((q, i) => { const [px, py, sx, sy] = place[i]; q.style.transform = `translate(${px}px, ${py}px) scale(${sx}, ${sy})` })
     this.gate.style.opacity = (held ? e : 1 - e).toFixed(2)
+  }
+
+  /** The way to the nearest area: a small arrow on an oval that keeps clear of the counts and the buttons. `air` is what they take at the sides and at the top. */
+  point(look: Outlook, busy: boolean, air: { x: number; y: number }): void {
+    const way = busy ? null : look.way
+    flag(this.guide, 'show', !!way)
+    if (!way) return
+    const a = this.w / 2 - air.x, b = this.h / 2 - air.y, x = Math.cos(way.angle), y = Math.sin(way.angle), r = 1 / Math.hypot(x / a, y / b)
+    this.guide.style.transform = `translate(${this.snap(this.w / 2 + x * r)}px, ${this.snap(this.h / 2 + y * r)}px)`
+    this.arrow.style.transform = `rotate(${way.angle.toFixed(2)}rad)`
+    put(this.far, `${Math.max(10, Math.round(way.metres / 10) * 10)} m`)
   }
 
   note(text: string): void { this.own = { text, tone: 'info', age: 0 } }

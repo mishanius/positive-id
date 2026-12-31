@@ -7,12 +7,13 @@
  * carried) is one row of a small table that goes to the graphics chip once a frame. Only texelFetch, no filtering: phones can do it.
  */
 import * as THREE from 'three'
-import { CARRIED, CLIPS, isWeapon, type Carried, type CrowdState, type PeopleData } from '../../contracts.ts'
+import { CARRIED, CLIPS, isWeapon, type CrowdState, type PeopleData } from '../../contracts.ts'
 import { needed, shared, surfaceMaterial } from '../surface.ts'
 import { clothes, type Wardrobe } from './clothes.ts'
-import { movementOf } from './movement.ts'
+import { movementOf, type Shown } from './movement.ts'
 
 const PEOPLE = 512, ITEMS = 12288
+const SHOWN: Shown[] = [...CARRIED, 'phone']
 /** texels in the row of one person: place and size; turn, picture, width; moment; last movement; upper, lower, hair, shoes, thing (colours); place and turn of the thing */
 const TEXELS = 11
 /** seconds in which one movement melts into the next */
@@ -42,7 +43,7 @@ interface Data extends PeopleData {
     /** wears a chest rig: only drawn with a weapon in the hands, or he would give himself away */
     rig: boolean
   })[]
-  carried: Partial<Record<Carried, { file: string; strips: Strips; socket: 'handR' | 'handL' | 'back'; pose: Record<string, number[]> }>>
+  carried: Partial<Record<Shown, { file: string; strips: Strips; socket: 'handR' | 'handL' | 'back'; pose: Record<string, number[]> }>>
 }
 
 const HEAD = /* glsl */ `
@@ -215,11 +216,11 @@ export class Crowd {
   private readonly start: Int32Array; private readonly frames: Int32Array; private readonly loops: Uint8Array
   private readonly rows: Int32Array
   /** first strip and number of strips: 3 levels a person, one a thing */
-  private readonly levels: Int32Array; private readonly loads = new Int32Array(CARRIED.length * 2)
+  private readonly levels: Int32Array; private readonly loads = new Int32Array(SHOWN.length * 2)
   /** for every pair of clip and thing: the movement, its share of the speed, the thing that is shown */
   private readonly instead: Uint8Array; private readonly pace: Float32Array; private readonly shown: Uint8Array
   /** place and turn of every thing in every movement: 7 numbers each; and the bone it hangs on */
-  private readonly pose: Float32Array; private readonly socket = new Float32Array(CARRIED.length)
+  private readonly pose: Float32Array; private readonly socket = new Float32Array(SHOWN.length)
   // what was drawn last, to melt movements into each other and to let the dead grow cold
   private readonly lastClip = new Int16Array(PEOPLE).fill(-1); private readonly lastRow = new Float32Array(PEOPLE)
   private readonly fadeFrom = new Float32Array(PEOPLE); private readonly fadeStart = new Float64Array(PEOPLE).fill(-1e9)
@@ -251,14 +252,14 @@ export class Crowd {
       this.instead[k] = names.indexOf(to.clip)
       // phase counts the way: the same way needs another time in a movement with another speed
       this.pace[k] = now.speed > 0 && then.speed > 0 ? now.speed / then.speed : 1
-      this.shown[k] = CARRIED.indexOf(to.thing)
+      this.shown[k] = SHOWN.indexOf(to.thing)
     }))
-    this.pose = new Float32Array(names.length * CARRIED.length * 7)
-    CARRIED.forEach((carried, p) => {
+    this.pose = new Float32Array(names.length * SHOWN.length * 7)
+    SHOWN.forEach((carried, p) => {
       const d = data.carried[carried]
       if (!d) return
       this.socket[p] = data.sockets[d.socket]; this.loads.set(d.strips, p * 2)
-      names.forEach((clip, c) => this.pose.set(d.pose[clip] ?? d.pose['*'] ?? [0, 0, 0, 0, 0, 0, 1], (c * CARRIED.length + p) * 7))
+      names.forEach((clip, c) => this.pose.set(d.pose[clip] ?? d.pose['*'] ?? [0, 0, 0, 0, 0, 0, 1], (c * SHOWN.length + p) * 7))
     })
   }
 
@@ -345,7 +346,7 @@ export class Crowd {
       who[o + 11] = weapon ? 1.2 : 6; who[o + 14] = weapon ? 0 : 1.8
       bodies = put(this.bodies.list, bodies, levels, (avatar * 3 + level) * 2, i)
       if (this.loads[thing * 2 + 1]) {
-        const p = (clip * CARRIED.length + thing) * 7, t = this.pose
+        const p = (clip * SHOWN.length + thing) * 7, t = this.pose
         who[o + 36] = t[p]!; who[o + 37] = t[p + 1]!; who[o + 38] = t[p + 2]!; who[o + 39] = this.socket[thing]!
         who[o + 40] = t[p + 3]!; who[o + 41] = t[p + 4]!; who[o + 42] = t[p + 5]!; who[o + 43] = t[p + 6]!
         things = put(this.things.list, things, this.loads, thing * 2, i)

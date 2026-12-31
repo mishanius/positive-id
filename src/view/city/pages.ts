@@ -12,6 +12,8 @@ const PAGE = 256, RIM = 4, CORE = PAGE - 2 * RIM
 const SIDE = 640, LEVELS = 10
 /** the table wraps round: no picture is more than 32 pages wide */
 const TABLE = 32
+/** one small picture of everything around the square (half side in metres, pixels), painted while loading: what shows before a page is ready */
+const OVER = 1408, OVER_PX = 1024, TILE = OVER_PX / 2
 
 interface Slot { key: number; level: number; used: number }
 
@@ -33,15 +35,18 @@ export class Pages {
   private hurry = false
   private readonly centre = new THREE.Vector2(1e9, 0)
 
-  /** `draw`: draws the ground with the baking material through the camera it is given */
-  private readonly draw: (r: THREE.WebGLRenderer, eye: THREE.Camera) => void
+  /** `draw`: draws the ground with the baking material through the camera it is given; `fine`: with kerbs, marks and all that lies on it */
+  private readonly draw: (r: THREE.WebGLRenderer, eye: THREE.Camera, fine: boolean) => void
+  private readonly over: THREE.WebGLRenderTarget<THREE.Texture>
   /** how many pages may be drawn for one picture, and for the first one after a jump */
   private readonly each: number
   private readonly most: number
 
   /** A phone gets one texture instead of two: no relief, and roughness and warmth are guessed from each other. */
-  constructor(draw: (r: THREE.WebGLRenderer, eye: THREE.Camera) => void, phone: boolean) {
-    this.draw = draw; this.each = phone ? 2 : 6; this.most = phone ? 14 : 999
+  constructor(draw: (r: THREE.WebGLRenderer, eye: THREE.Camera, fine: boolean) => void, phone: boolean) {
+    this.draw = draw; this.each = phone ? 2 : 6; this.most = phone ? 2 : 48
+    this.over = new THREE.WebGLRenderTarget<THREE.Texture>(OVER_PX, OVER_PX, { depthBuffer: false, generateMipmaps: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter })
+    this.over.texture.colorSpace = THREE.SRGBColorSpace; this.over.scissorTest = true
     this.across = phone ? 8 : 16
     const down = phone ? 12 : 14
     this.slots = Array.from({ length: this.across * down }, () => ({ key: -1, level: 0, used: -1 }))
@@ -55,10 +60,10 @@ export class Pages {
       name: 'ground', world: true,
       // flat pieces come without normals
       vertex: 'if (dot(N, N) < .5) N = vec3(0., 1., 0.);',
-      uniforms: { cPages: { value: t }, cPageA: { value: this.target.textures[0] }, ...(phone ? {} : { cPageB: { value: this.target.textures[1] } }), cPlace: this.place },
+      uniforms: { cPages: { value: t }, cPageA: { value: this.target.textures[0] }, ...(phone ? {} : { cPageB: { value: this.target.textures[1] } }), cPlace: this.place, cOver: { value: this.over.texture } },
       defines: phone ? { C_FLAT: 1 } : {},
       fragmentHead: /* glsl */ `
-        uniform highp usampler2D cPages; uniform sampler2D cPageA;
+        uniform highp usampler2D cPages; uniform sampler2D cPageA, cOver;
         #ifndef C_FLAT
         uniform sampler2D cPageB;
         #endif
@@ -80,7 +85,10 @@ export class Pages {
           s.mirror = .05 + .2 * smoothstep(.5, .3, s.roughness);
           // the foot of a kerb is dirtier than its top
           s.albedo *= mix(.62, 1., smoothstep(.2, .9, vNormal.y));
-        } else { s.albedo = vec3(.2, .18, .14); s.sunWarm = 11.; }`,
+        } else {
+          vec2 o = vWorld.xz / ${2 * OVER}. + .5; s.sunWarm = 11.; s.roughness = .92;
+          s.albedo = max(abs(o.x - .5), abs(o.y - .5)) < .499 ? textureLod(cOver, vec2(o.x, 1. - o.y), 0.).rgb : vec3(.26, .215, .145);
+        }`,
     })
   }
 
@@ -118,11 +126,20 @@ export class Pages {
     return out.sort((a, b) => a.d - b.d)
   }
 
+  /** One quarter of the small picture of everything. */
+  overview(r: THREE.WebGLRenderer, quarter: number): void {
+    const x = quarter & 1, z = quarter >> 1, e = this.eye, half = OVER / 2, before = r.getRenderTarget(), clear = r.autoClear
+    e.left = -half; e.right = half; e.top = half; e.bottom = -half; e.position.set((x - 0.5) * OVER, 100, (z - 0.5) * OVER); e.updateProjectionMatrix(); e.updateMatrixWorld()
+    // north is up in the picture
+    this.over.viewport.set(x * TILE, (1 - z) * TILE, TILE, TILE); this.over.scissor.copy(this.over.viewport)
+    r.autoClear = false; r.setRenderTarget(this.over); this.draw(r, e, false); r.setRenderTarget(before); r.autoClear = clear
+  }
+
   /** lets a mesh go to the chip without drawing any of it */
   warm(r: THREE.WebGLRenderer): void {
     const before = r.getRenderTarget(), clear = r.autoClear
     this.eye.position.set(9e5, 100, 9e5); this.eye.updateMatrixWorld(); this.target.scissor.set(0, 0, 1, 1); this.target.viewport.set(0, 0, 1, 1)
-    r.autoClear = false; r.setRenderTarget(this.target); this.draw(r, this.eye); r.setRenderTarget(before); r.autoClear = clear
+    r.autoClear = false; r.setRenderTarget(this.target); this.draw(r, this.eye, true); r.setRenderTarget(before); r.autoClear = clear
   }
 
   /** Call it before the picture is drawn; `metres` is the size of a pixel on the ground. */
@@ -146,12 +163,14 @@ export class Pages {
       missing.push(p)
       let up = 1
       for (; up <= level; up++) { const s = this.at.get(Pages.key(level - up, p.x >> up, p.z >> up)); if (s !== undefined) { this.slots[s]!.used = this.tick; break } }
-      if (up > level) { const u = Math.min(3, level), x = p.x >> u, z = p.z >> u; rough.set(Pages.key(level - u, x, z), [level - u, x, z]) }
+      // outside the small picture a coarse page has to come first
+      if (up > level) { const u = Math.min(3, level), x = p.x >> u, z = p.z >> u, side = SIDE / 2 ** (level - u); if (Math.max(Math.abs(x + 0.5), Math.abs(z + 0.5)) * side > OVER) rough.set(Pages.key(level - u, x, z), [level - u, x, z]) }
     }
     const before = r.getRenderTarget(), clear = r.autoClear
     r.autoClear = false
-    if (!all || missing.length > this.most) for (const [l, x, z] of rough.values()) this.bake(r, l, x, z)
-    const now = Math.min(missing.length, all ? this.most : this.each)
+    let room = all ? this.most : this.each
+    if (!all || missing.length > this.most) for (const [l, x, z] of rough.values()) if (room > 0) { this.bake(r, l, x, z); room-- }
+    const now = Math.min(missing.length, room)
     for (let i = 0; i < now; i++) this.bake(r, level, missing[i]!.x, missing[i]!.z)
     // with nothing else to do, look a little ahead
     if (!missing.length) {
@@ -189,6 +208,7 @@ export class Pages {
     e.updateProjectionMatrix(); e.updateMatrixWorld()
     this.target.viewport.set(px, py, PAGE, PAGE); this.target.scissor.set(px, py, PAGE, PAGE)
     r.setRenderTarget(this.target)
-    this.draw(r, e)
+    // over a metre a pixel nothing is left of a kerb or a line
+    this.draw(r, e, level > 1)
   }
 }

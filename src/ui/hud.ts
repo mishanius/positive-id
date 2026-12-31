@@ -1,4 +1,5 @@
 import type { CityData, HudState, Quality, SensorMode } from '../contracts.ts'
+import { outlook } from './areas.ts'
 import { clamp, el, flag } from './dom.ts'
 import { Hints } from './hints.ts'
 import { SmallMap } from './map.ts'
@@ -49,6 +50,8 @@ export interface HudActions {
   pan(dx: number, dy: number, x?: number, y?: number): void
   /** more than 1 zooms in. With a place (0..1 from the top left, like lock): the ground there stays under the fingers. Without: towards the cross */
   zoom(factor: number, x?: number, y?: number): void
+  /** a tap on the small map, or the key Tab: the camera goes to this place, in metres of the world */
+  goto?(x: number, z: number): void
   /** the pause button for touch. Without it an Escape key press is sent to the window */
   pause?(): void
 }
@@ -57,7 +60,7 @@ export class Hud {
   readonly settings: Settings
   private store = new Store()
   private sight = new Sight()
-  private map = new SmallMap()
+  private map = new SmallMap((x, z) => this.go(x, z))
   private hints = new Hints(this.store)
   private panel: Panel
   private menu: Menu
@@ -70,6 +73,8 @@ export class Hud {
   private mapped = false
   /** seconds until the counts are written again */
   private wait = 0
+  /** what the counts, the map and the buttons take from the picture at the sides and at the top */
+  private air = { x: 74, y: 250 }
   private before = { killed: 0, flying: false, locked: false }
 
   constructor(private root: HTMLElement, private on: HudActions) {
@@ -89,6 +94,12 @@ export class Hud {
     addEventListener('contextmenu', (e) => { if (this.touch) e.preventDefault() })
     addEventListener('gesturestart', (e) => e.preventDefault())
     addEventListener('keydown', (e) => {
+      // the mouse belongs to the camera while playing, so a computer needs a key for what a finger does on the map
+      if (e.code === 'Tab' && this.phase === 'playing') {
+        e.preventDefault()
+        const h = this.areas[this.next = (this.next + 1) % Math.max(1, this.areas.length)]
+        if (h) this.go(h.x, h.z)
+      }
       if (e.code !== 'KeyS' || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return
       this.settings.sound = !this.settings.sound
       this.store.save()
@@ -115,8 +126,11 @@ export class Hud {
     this.wait = 0.05
     this.sight.words(s)
     this.panel.update(s, near)
-    this.map.draw(s)
-    this.hints.update(s)
+    const look = outlook(s)
+    this.areas = s.hints ?? []
+    this.map.draw(s, look)
+    this.sight.point(look, s.lock.state === 'locked' || s.lock.state === 'blocked' || s.missiles.inFlight, this.air)
+    this.hints.update(s, look)
     this.feel(s)
   }
 
@@ -133,6 +147,11 @@ export class Hud {
     this.menu.show(s)
     this.size()
   }
+
+  /** the marked areas, and which one the key Tab went to last */
+  private areas: NonNullable<HudState['hints']> = []
+  private next = -1
+  private go(x: number, z: number): void { if (this.phase === 'playing') this.on.goto?.(x, z) }
 
   private hands(touch: boolean): void {
     if (touch === this.touch) return
@@ -151,7 +170,9 @@ export class Hud {
     flag(this.root, 'touch', this.touch)
     flag(this.root, 'wide', w > h)
     this.sight.size(w, h, dpr)
-    this.panel.size()
+    const p = u / (this.touch ? 12 : 13), upright = h >= w
+    this.air = { x: (upright ? 102 : 150) * p, y: (upright ? Math.min(h * 0.33 / p, 250) : 74) * p }
+    this.panel.size(this.touch)
     this.map.size(dpr)
     this.menu.size()
   }

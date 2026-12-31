@@ -9,7 +9,7 @@ from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
 from meshes import ATLAS
-from rig import BODY, ID, unit
+from rig import ID, unit
 from shapes import ring_faces
 
 

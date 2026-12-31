@@ -248,7 +248,7 @@ function balconies(f: Frame, d: Design, wall: Wall, k: number): void {
 function balconyFront(f: Frame, d: Design, u0: number, u1: number, D: number, openL: boolean, openR: boolean, sideL: boolean, sideR: boolean, closed: boolean, h: number): void {
   const w = f.w, s = d.style, t = 0.1, high = 0.98
   const kind = closed ? 'solid' : s.rail, body = kind === 'solid' ? high : kind === 'half' ? 0.48 : 0.06
-  const wallPaint = () => { w.paint(d.b.colour === 7 ? MAT.concrete : MAT.plaster, s.wall, 0, d.seed) }
+  const wallPaint = () => { w.paint(d.b.colour === 7 ? MAT.concrete : MAT.plaster, s.front, 0, d.seed) }
   wallPaint()
   f.front(u0, 0, u1, body, D, 0.25, 0.55); w.ao = 0.7; f.back(u0 + (openL ? 0 : t), 0, u1 - (openR ? 0 : t), body, D - t); w.ao = 1
   if (sideL) { f.left(u0, 0, D, 0, body); w.ao = 0.7; f.right(u0 + t, 0, D - t, 0, body); w.ao = 1 }
@@ -407,7 +407,7 @@ function shop(f: Frame, d: Design, c: Column, a0: number, b0: number, a1: number
   // the board over the window
   w.paint(MAT.sign, colour, h & 7, h & 0xffff)
   const v0 = b1 + 0.06, v1 = Math.min(b1 + 0.6, d.rise - 0.03)
-  w.e2 = 0; f.front(c.u0 + 0.06, v0, c.u1 - 0.06, v1, 0.16)
+  panel(f, c.u0 + 0.06, v0, c.u1 - 0.06, v1, 0.16)
   w.paint(MAT.metal, colour); f.top(c.u0 + 0.06, c.u1 - 0.06, 0, 0.16, v1); f.left(c.u0 + 0.06, 0, 0.16, v0, v1); f.right(c.u1 - 0.06, 0, 0.16, v0, v1)
   if (part(h, 2) < 0.62) {
     const out = 1.1 + 0.6 * part(h, 3)

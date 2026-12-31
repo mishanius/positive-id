@@ -20,7 +20,7 @@ void main() {
   if (t1 <= t0) discard;
   float turn = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * uFrame, vec2(.06711056, .00583715)))), n = float(STEPS), dt = (t1 - t0) / n, through = 1., warm = 0.;
   vec3 light = vec3(0.), towards = way * dt; float mu = dot(way, sfSunDir), phase = .62 + .55 * pow(max(mu, 0.), 4.) + .22 * mu * mu;
-  float young = exp(-uAge * .8), fine = mix(.86, .62, smoothstep(0., 10., uAge));
+  float fine = mix(.86, .62, smoothstep(0., 10., uAge));
   for (int i = 0; i < STEPS; i++) {
     float t = t0 + (float(i) + turn) * dt; vec3 p = uEye + way * t, u = (p - uMin) / uSize; vec4 g = texture(tGrid, u);
     if (g.r < .02) continue;
@@ -31,11 +31,11 @@ void main() {
     float n = big.r * .5 + small.r * .32 + tiny.r * .18, edge = (1. - n) * fine; rho *= .03 + .97 * smoothstep(edge - .05, edge + .2, thin * (.5 + .55 * big.g));
     if (rho < .0008) continue;
     float soft = clamp((ground - t) * .9, 0., 1.), kill = exp(-rho * uThick * dt * soft), here = through * (1. - kill);
-    float hot = g.a; 
-    if (uThermal > .5) { warm += here * (hot * hot * 900. * (.6 + .8 * n) + 5. * hot + mix(1.6, -.8, smoothstep(0., 6., uAge))); }
+    float hot = max(g.a * 2. - 1., 0.), burnt = min(g.a * 2., 1.);
+    if (uThermal > .5) { warm += here * (hot * hot * 900. * (.6 + .8 * n) + 5. * hot + burnt * 6. * exp(-uAge * .35) + mix(1.6, -.8, smoothstep(0., 6., uAge))); }
     else {
       // dust of the street is pale, burnt things are nearly black, and the first seconds are dark in the middle
-      vec3 dust = mix(mix(vec3(.47, .385, .29), vec3(.34, .285, .225), n), mix(vec3(.6, .56, .5), vec3(.42, .39, .35), n), uPlaster), soot = vec3(.028, .026, .025); vec3 skin = mix(dust, soot, clamp(uSmoke + hot * 1.15 + young * .32 * (1. - n), 0., 1.));
+      vec3 dust = mix(mix(vec3(.54, .45, .345), vec3(.39, .33, .265), n), mix(vec3(.6, .56, .5), vec3(.42, .39, .35), n), uPlaster), soot = mix(vec3(.075, .066, .057), vec3(.028, .026, .025), max(uSmoke, hot)); vec3 skin = mix(dust, soot, clamp(smoothstep(.12, .85, burnt + .35 * (.5 - n)), 0., .96));
       // each billow has a bright side and a dark one: is it getting thicker or thinner towards the sun?
       float powder = 1. - .3 * exp(-rho * 1.4), s = g.g * clamp(1. - 3.4 * (texture(tNoise, w * .072 + sfSunDir * .055).r - big.r), .22, 1.7) * (.6 + .5 * n);
       light += here * (skin * (sfSunColor * s * phase * powder * 1.15 + uSky * (.35 + .75 * g.b) + uBounce * (1. - g.b * .6)) + glow(clamp(hot * (1.25 - .7 * n + .3 * small.g), 0., 1.)) * mix(24., 7., uFire));
@@ -81,7 +81,7 @@ export class Volumes {
     clouds.sort((a, b) => middle.copy(b.size).multiplyScalar(0.5).add(b.min).distanceToSquared(camera.position) - middle.copy(a.size).multiplyScalar(0.5).add(a.min).distanceToSquared(camera.position))
     for (const c of clouds) {
       u.tGrid!.value = c.texture; v('uMin').copy(c.min); v('uSize').copy(c.size); u.uPeak!.value = c.peak; u.uThick!.value = c.thickness; u.uFine!.value = c.kind === 'fire' ? 2.7 : 1; u.uFire!.value = c.kind === 'fire' ? 1 : 0; u.uAge!.value = c.kind === 'fire' ? 3 : c.age
-      u.uSmoke!.value = c.kind === 'fire' ? 1 : 0.12; u.uPlaster!.value = c.kind === 'wall' ? 1 : 0
+      u.uSmoke!.value = c.kind === 'fire' ? 1 : 0; u.uPlaster!.value = c.kind === 'wall' ? 1 : 0
       // what the billows drift with: the wind, and upwards where it burns
       v('uDrift').copy(wind).multiplyScalar(c.age * 0.7).add(middle.set(c.source.x, c.source.y + (c.kind === 'fire' ? c.age * 2.7 : 3.2 * (1 - Math.exp(-c.age * 0.5)) * 2 + c.age * 0.35), c.source.z))
       this.march.draw(renderer, this.half)

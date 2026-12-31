@@ -1,7 +1,14 @@
 import type { CityData, HudState } from '../contracts.ts'
+import type { Outlook } from './areas.ts'
 import { el } from './dom.ts'
 
-/** The small map: north is up, streets as faint lines, the piece of ground in the picture, and the drone at the edge it looks in from. */
+/** Amber for an area that waits, the colour of the own system for the one the camera looks into. */
+const AMBER = '255 184 56', OWN = '61 242 201'
+
+/**
+ * The small map: north is up, streets as faint lines, the piece of ground in the picture, the drone at the edge it looks in from,
+ * and the areas in which somebody armed is thought to be. A tap on it takes the camera there.
+ */
 export class SmallMap {
   readonly root = el('canvas.map')
   private c = this.root.getContext('2d')!
@@ -9,6 +16,16 @@ export class SmallMap {
   private city: CityData | null = null
   private side = 0; private dpr = 1
   private last = ''
+
+  constructor(go: (x: number, z: number) => void) {
+    this.root.setAttribute('role', 'button')
+    this.root.setAttribute('aria-label', 'Map: tap to look there')
+    this.root.addEventListener('pointerdown', (e) => {
+      e.preventDefault()
+      const r = this.root.getBoundingClientRect(), half = this.city?.half ?? 600, at = (v: number) => (Math.min(1, Math.max(0, v)) * 2 - 1) * half
+      go(at((e.clientX - r.left) / r.width), at((e.clientY - r.top) / r.height))
+    })
+  }
 
   load(city: CityData): void { this.city = city; this.paint() }
 
@@ -30,7 +47,7 @@ export class SmallMap {
     c.lineJoin = c.lineCap = 'round'
     c.strokeStyle = '#fff'
     for (const l of this.city.lanes) {
-      c.globalAlpha = l.speed > 9 ? 0.5 : 0.28
+      c.globalAlpha = l.speed > 9 ? 0.36 : 0.2
       c.lineWidth = (l.speed > 9 ? 1 : 0.8) * (this.dpr / m)
       c.beginPath()
       for (let i = 0; i < l.p.length; i += 2) c.lineTo(l.p[i], l.p[i + 1])
@@ -38,16 +55,25 @@ export class SmallMap {
     }
   }
 
-  draw(s: HudState): void {
-    const f = s.footprint
+  draw(s: HudState, look: Outlook): void {
+    const f = s.footprint, hints = s.hints ?? []
     if (!this.city || !this.side || f.length < 8) return
-    const key = f.map((v) => v.toFixed(0)).join() + s.sight.azimuth.toFixed(2)
+    const key = f.map((v) => v.toFixed(0)).join() + s.sight.azimuth.toFixed(2) + look.inside + hints.map((h) => `${h.x.toFixed(0)},${h.z.toFixed(0)},${h.r.toFixed(0)},${h.fresh.toFixed(2)}`).join()
     if (key === this.last) return
     this.last = key
     const { c, dpr, city } = this, px = this.root.width, m = px / (2 * city.half), at = (v: number) => (v + city.half) * m
     c.clearRect(0, 0, px, px)
     c.drawImage(this.streets, 0, 0)
-    const x = at((f[0] + f[2] + f[4] + f[6]) / 4), y = at((f[1] + f[3] + f[5] + f[7]) / 4)
+    hints.forEach((h, i) => {
+      const mine = i === look.inside, tone = mine ? OWN : AMBER, r = h.r * m
+      const soft = c.createRadialGradient(at(h.x), at(h.z), 0, at(h.x), at(h.z), r)
+      soft.addColorStop(0, `rgb(${tone} / .34)`); soft.addColorStop(1, `rgb(${tone} / .2)`)
+      c.beginPath(); c.arc(at(h.x), at(h.z), r, 0, 7); c.fillStyle = soft; c.fill()
+      c.lineWidth = (mine ? 2 : 1.5) * dpr; c.strokeStyle = `rgb(${tone} / .9)`; c.stroke()
+      // a new report: one calm ring that grows out of the area
+      if (h.fresh > 0) { c.beginPath(); c.arc(at(h.x), at(h.z), r * (1 + 0.8 * (1 - h.fresh)), 0, 7); c.lineWidth = 1.5 * dpr; c.strokeStyle = `rgb(${tone} / ${(h.fresh * 0.9).toFixed(2)})`; c.stroke() }
+    })
+    const x = at(look.x), y = at(look.z)
     const ax = Math.sin(s.sight.azimuth), ay = Math.cos(s.sight.azimuth)
     // the drone flies far outside the map: it is shown where its line of sight comes in
     const edge = 5 * dpr

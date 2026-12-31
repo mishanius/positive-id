@@ -52,7 +52,7 @@ function strip(f: Frame, d: Design, a: Column, b: Column, from: number, to: numb
   const hole = a.hole ?? (a.kind === K.open ? ([0.36, 0, wide, d.rise - 0.5] as const) : null)
   if (!hole && !s.band) { paint(w, d, from, a.accent); f.front(a.u0, y0, b.u1, y1, 0, 0.12, 0.12); return }
   const stone = from < s.stoneFloors, skin = d.b.kind === 'industrial' ? 3 : stone ? 1 : d.b.colour === 7 ? 2 : 0
-  const base = stone ? (a.accent && s.stoneFloors === 99 ? s.accent : s.stone) : a.accent ? s.accent : s.wall
+  const base = drawn && a.kind === K.balcony ? s.front : stone ? (a.accent && s.stoneFloors === 99 ? s.accent : s.stone) : a.accent ? s.accent : s.wall
   const light = s.trim[0] + s.trim[1] + s.trim[2] - (s.wall[0] + s.wall[1] + s.wall[2])
   const band = !s.band || stone || a.kind === K.balcony ? 0 : light > -0.05 ? 1 : light > -0.45 ? 3 : 2
   // 12: a balcony that is only drawn
@@ -85,7 +85,7 @@ function balconies(f: Frame, d: Design, wall: Wall, k: number): void {
       const closed = isClosed(d, h), kind = closed ? 'solid' : s.rail
       const body = kind === 'solid' ? 1.01 : kind === 'half' ? 0.5 : 0.08
       const sides = [q === c && !openL, last === e && !openR] as const
-      w.paint(d.b.colour === 7 ? MAT.concrete : MAT.plaster, s.wall, 0, d.seed)
+      w.paint(d.b.colour === 7 ? MAT.concrete : MAT.plaster, s.front, 0, d.seed)
       f.front(v0, -0.2, v1, body, D, 0.35, 0.5)
       if (sides[0]) f.left(v0, 0, D, -0.2, body)
       if (sides[1]) f.right(v1, 0, D, -0.2, body)

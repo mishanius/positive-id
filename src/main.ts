@@ -8,7 +8,7 @@ import { Waiting } from './game/waiting.ts'
 import { RAD } from './sim/math.ts'
 import { STEP, Town } from './sim/simulation.ts'
 import { sizes } from './sim/sizes.ts'
-import { Hud } from './ui/hud.ts'
+import { Hud, type HudActions } from './ui/hud.ts'
 import { createView } from './view/index.ts'
 
 const canvas = document.querySelector<HTMLCanvasElement>('#picture')!, base = import.meta.env.BASE_URL
@@ -20,7 +20,8 @@ const view = createView(), sound = new Sound()
 let game: Game | null = null, hands: Hands | null = null
 let button: -1 | 0 | 1 = 0
 
-const page = document.querySelector<HTMLElement>('#hud')!, hud = new Hud(page, {
+const page = document.querySelector<HTMLElement>('#hud')!
+const actions: HudActions & { goto(x: number, z: number): void } = {
   start: (mission) => { sound.unlock(); if (game) game.start(mission); else waiting.wish = mission },
   resume: () => { sound.unlock(); game?.resume(); hands?.capture(); awake() },
   restart: () => game?.restart(),
@@ -43,7 +44,9 @@ const page = document.querySelector<HTMLElement>('#hud')!, hud = new Hud(page, {
     if (x !== undefined && y !== undefined) { control.pinchX = ((x - 0.5) * innerWidth) / innerHeight; control.pinchY = y - 0.5 }
   },
   pause: () => game?.pause(),
-})
+  goto: (x, z) => game?.goto(x, z),
+}
+const hud = new Hud(page, actions)
 
 // ------------------------------------------------------------------------------------------ quality and the size of the picture
 

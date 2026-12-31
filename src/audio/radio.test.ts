@@ -40,7 +40,7 @@ const land = (s: HudState, happen: (e: GameEvent) => void, armed: number, unarme
 
 test('a shot from the lock to the hit', () => {
   const r = play(24, { 0.5: go, 3: (s) => { s.lock.state = 'locked' }, 5: fire, 15: (s, happen) => { land(s, happen, 1, 0); s.lock.state = 'off' } })
-  assert.deepEqual(r.words, ['start1', 'locked1', 'away1', 'hold1', 'time', 'five', 'good', 'left2'])
+  assert.deepEqual(r.words, ['start1', 'locked1', 'away1', 'hold1', 'five', 'good', 'left2'])
   assert.deepEqual(r.heard, ['lock', 'laser', 'launch', 'impact'])
   const five = r.said.find((c) => c.lines[0] === 'five')!
   assert.ok(Math.abs(five.t - 9.8) < 0.1, `five at ${five.t}`)
@@ -78,7 +78,16 @@ test('a weapon is confirmed when the game says so, and the greeting comes only o
 test('fuel, and the end of it', () => {
   const s = state(); s.mission.timeLeft = 122
   const r = play(70, { 0.5: go, 64: (q) => { q.phase = 'lost'; q.lostBecause = 'fuel' } }, s)
-  assert.deepEqual(r.words, ['start1', 'fuel2', 'time', 'fuel1', 'overFuel'])
+  assert.deepEqual(r.words, ['start1', 'fuel2', 'fuel1', 'overFuel'])
+})
+
+test('the marked areas: a word for who looks elsewhere, one for a new report, never more often than every 20 seconds', () => {
+  const north = (x: number, z: number): number[] => [x - 60, z - 50, x + 60, z - 50, x + 50, z + 50, x - 50, z + 50]
+  const s = Object.assign(state(), { hints: [{ x: 300, z: 0, r: 80, fresh: 0 }], footprint: north(0, 0) })
+  const r = play(70, { 0.5: go, 35: (q) => { q.hints![0].fresh = 1 }, 36: (q) => { q.hints![0].fresh = 0 }, 38: (q) => { q.hints![0].fresh = 1 }, 40: (q) => { q.footprint = north(300, 0) } }, s)
+  const map = r.said.filter((c) => c.lines[0] === 'area' || c.lines[0] === 'news')
+  assert.deepEqual(map.map((c) => c.lines[0]), ['area', 'news'])
+  assert.ok(map[0].t > 8 && map[0].t < 16 && Math.abs(map[1].t - 35.2) < 0.2, map.map((c) => c.t.toFixed(1)).join())
 })
 
 test('every recorded sound is used somewhere, and nothing else is asked for', () => {

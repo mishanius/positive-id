@@ -46,12 +46,15 @@ async function main(): Promise<void> {
       missile: { active: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, tgo: 0 }, laser: { on: false, x: 0, y: 0, z: 0 },
     }
     const t = performance.now()
-    view.draw(frame, 0.016); finish()
+    let heaviest = 0, pictures = 1
+    const draw = (): void => { view.draw(frame, 0.016); heaviest = Math.max(heaviest, view.stats().triangles) }
+    draw(); finish()
     const first = Math.round(performance.now() - t), again = performance.now()
     // the first picture settles light and levels, the second is the one to look at
-    for (let i = 0; i < 1 + v.repeat || (!city.settled && i < 60); i++) view.draw(frame, 0.016)
+    // two more after everything is there, so that the numbers are those of a calm picture
+    for (let i = 0, rest = 2 + v.repeat; rest > 0 && i < 90; i++, pictures++) { draw(); if (city.settled) rest-- }
     finish()
-    return { first, ms: Math.round((performance.now() - again) / (1 + v.repeat)), ...view.stats(), settled: city.settled, gl: gl.getError(), errors: errors.splice(0) }
+    return { first, ms: Math.round((performance.now() - again) / (pictures - 1)), pictures, heaviest, ...view.stats(), settled: city.settled, gl: gl.getError(), errors: errors.splice(0) }
   }
   /** milliseconds of a picture with and without the city, the same view again and again */
   const bench = (s: Partial<Shot>): object => {

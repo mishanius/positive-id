@@ -5,15 +5,16 @@ import { Pass, target, type Target } from './pass.ts'
 const smallShader = /* glsl */ `
 uniform sampler2D tIn; uniform float uLog; uniform vec2 uRange;
 void main() {
-  float sum = 0.; vec2 px = 1. / vec2(64., 36.);
+  float sum = 0.; vec2 px = vec2(dFdx(uvAt.x), dFdy(uvAt.y));
   for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) { vec3 c = textureLod(tIn, uvAt + (vec2(x, y) - 1.5) * .25 * px, 0.).rgb; sum += uLog > .5 ? log2(max(dot(c, vec3(.2126, .7152, .0722)), 1e-7)) : c.r; }
-  // sixteen bits in two bytes: plain bytes are what every phone can read back
-  float v = clamp((sum / 16. - uRange.x) / uRange.y, 0., 1.) * 255.; o = vec4(floor(v) / 255., fract(v), 0., 1.);
+  // sixteen bits in two bytes: plain bytes are what every phone can read back; and once more in one, which can be blended
+  float v = clamp((sum / 16. - uRange.x) / uRange.y, 0., 1.) * 255.; o = vec4(floor(v) / 255., fract(v), v / 255., 1.);
 }`
 
 /** reads a small copy of the picture back without making anybody wait: the numbers are a few pictures old */
 class Probe {
-  private readonly small = target(64, 36, { type: THREE.UnsignedByteType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter })
+  readonly small: Target
+  private readonly w: number; private readonly h: number
   readonly pass: Pass
   private readonly bytes = new Uint8Array(64 * 36 * 4)
   private busy = false
@@ -21,21 +22,23 @@ class Probe {
   readonly values = new Float32Array(64 * 36)
   fresh = false
   /** `low` and `span`: the numbers that can occur, as binary logarithms with `log` */
-  constructor(log: boolean, private readonly low: number, private readonly span: number) {
+  constructor(log: boolean, private readonly low: number, private readonly span: number, upright: boolean) {
+    this.w = upright ? 36 : 64; this.h = upright ? 64 : 36
+    this.small = target(this.w, this.h, { type: THREE.UnsignedByteType })
     this.pass = new Pass('probe', smallShader, { tIn: { value: null }, uLog: { value: log ? 1 : 0 }, uRange: { value: new THREE.Vector2(low, span) } })
   }
 
   look(renderer: THREE.WebGLRenderer, picture: THREE.Texture, now = false): void {
-    if (this.busy && !now) return
     this.pass.uniforms.tIn!.value = picture
     this.pass.draw(renderer, this.small)
+    if (this.busy && !now) return
     const sort = () => {
       for (let i = 0; i < this.values.length; i++) this.values[i] = this.low + (this.span * (this.bytes[i * 4]! + this.bytes[i * 4 + 1]! / 255)) / 255
       this.values.sort(); this.fresh = true; this.busy = false
     }
-    if (now) { renderer.readRenderTargetPixels(this.small, 0, 0, 64, 36, this.bytes); sort(); return }
+    if (now) { renderer.readRenderTargetPixels(this.small, 0, 0, this.w, this.h, this.bytes); sort(); return }
     this.busy = true
-    renderer.readRenderTargetPixelsAsync(this.small, 0, 0, 64, 36, this.bytes).then(sort, () => { this.busy = false })
+    renderer.readRenderTargetPixelsAsync(this.small, 0, 0, this.w, this.h, this.bytes).then(sort, () => { this.busy = false })
   }
   at(q: number): number { return this.values[Math.min(this.values.length - 1, Math.floor(q * this.values.length))]! }
 }
@@ -68,7 +71,7 @@ void main() {
 }`
 
 const dayShader = SHIMMER + /* glsl */ `
-uniform sampler2D tIn, tGlow; uniform vec3 uWhite; uniform float uExposure, uSoft, uSharp, uTime, uNoise, uGlow, uColour, uBlack, uVeil;
+uniform sampler2D tIn, tGlow, tLocal; uniform vec3 uWhite; uniform float uExposure, uSoft, uSharp, uTime, uNoise, uGlow, uColour, uBlack, uVeil, uLocal;
 float hash(vec3 p) { p = fract(p * vec3(.1031, .1030, .0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
 /* straight for most of the range, like video; only the last part of the highlights bends over, and very bright things lose their colour */
 vec3 curve(vec3 c) {
@@ -79,12 +82,20 @@ vec3 curve(vec3 c) {
   c = mix(c, c * c * (3. - 2. * c), .36);
   return uBlack + (1. - uBlack) * c;
 }
+/* how bright the surroundings are, in stops: a very coarse copy of the picture, blended smoothly */
+float around(vec2 uv) {
+  vec2 s = vec2(textureSize(tLocal, 0)), p = uv * s - .5, f = fract(p); p = floor(p) + .5;
+  vec2 a = f * f, b = a * f, w0 = (-b + 3. * a - 3. * f + 1.) / 6., w1 = (3. * b - 6. * a + 4.) / 6., w2 = (-3. * b + 3. * a + 3. * f + 1.) / 6., w3 = b / 6., g0 = w0 + w1, g1 = w2 + w3, h0 = (w1 / g0 - 1. + p) / s, h1 = (w3 / g1 + 1. + p) / s;
+  return (g0.y * (g0.x * texture(tLocal, h0).b + g1.x * texture(tLocal, vec2(h1.x, h0.y)).b) + g1.y * (g0.x * texture(tLocal, vec2(h0.x, h1.y)).b + g1.x * texture(tLocal, h1).b)) * 28. - 20.;
+}
 void main() {
   vec2 size = vec2(textureSize(tIn, 0)), px = 1. / size, at = shimmer(uvAt, size); vec3 a = texture(tIn, at).rgb, b = vec3(0.), d = vec3(0.);
   for (int i = 0; i < 4; i++) { vec2 q = vec2(i & 1, i >> 1) * 2. - 1.; b += texture(tIn, at + q * px * .85).rgb; d += texture(tIn, at + vec2((i & 1) == 0 ? q.y : 0., (i & 1) == 0 ? 0. : q.y) * px * 2.1).rgb; }
   b *= .25; d *= .25;
   a = max(a - uVeil, 0.); b = max(b - uVeil, 0.); d = max(d - uVeil, 0.);
-  vec3 k = uExposure * uWhite, glow = texture(tGlow, uvAt).rgb * uGlow;
+  // the electronics lift what differs from its surroundings, so that walls in sun and shade stand apart even through two kilometres of air
+  float own = log2(max(dot((b + d) * .5, vec3(.2126, .7152, .0722)), 1e-7)), lift = exp2(clamp(own - log2(max(exp2(around(uvAt)) - uVeil, 1e-7)), -2.2, 1.6) * uLocal);
+  vec3 k = uExposure * uWhite * lift, glow = texture(tGlow, uvAt).rgb * uGlow;
   vec3 soft = mix(a, b, uSoft), c = curve((soft + glow) * k), wide = curve(((b + d) * .5 + glow) * k);
   float edge = dot(c - wide, vec3(.299, .587, .114));
   // a video signal carries colour more coarsely than brightness
@@ -100,21 +111,21 @@ void main() {
 }`
 
 export class DayCamera {
-  private readonly probe = new Probe(true, -20, 28)
+  private readonly probe: Probe
   private readonly glow: Target[] = []
   private readonly bright = new Pass('bright', brightShader, { tIn: { value: null }, uOver: { value: 1 } })
   private readonly down = new Pass('down', downShader, { tIn: { value: null } })
   private readonly up = new Pass('up', upShader, { tIn: { value: null } }, { blending: THREE.AdditiveBlending, transparent: true })
   private readonly out = new Pass('day', dayShader, {
     tIn: { value: null }, tGlow: { value: null }, uWhite: { value: new THREE.Vector3(1, 1, 1) }, uExposure: { value: 1 }, uSoft: { value: 0.62 }, uSharp: { value: 1.1 }, uVeil: { value: 0 }, uTime: { value: 0 },
-    uNoise: { value: 0.012 }, uGlow: { value: 0.05 }, uColour: { value: 0.93 }, uBlack: { value: 0.012 }, uShimmer: { value: 0 }, uClock: { value: 0 },
+    uNoise: { value: 0.012 }, uGlow: { value: 0.05 }, uColour: { value: 1.12 }, uBlack: { value: 0.012 }, uShimmer: { value: 0 }, uClock: { value: 0 }, tLocal: { value: null }, uLocal: { value: 0.2 },
   })
   /** stops of light, and the light that lies over everything and is taken off as black */
   stops: number | null = null
   veil = 0
 
   /** `glows`: light runs over around very bright things; a phone does without */
-  constructor(width: number, height: number, private readonly glows: boolean) { if (glows) for (let i = 1; i <= 5; i++) this.glow.push(target(width / 2 ** i, height / 2 ** i)) }
+  constructor(width: number, height: number, private readonly glows: boolean) { this.probe = new Probe(true, -20, 28, height > width); if (glows) for (let i = 1; i <= 5; i++) this.glow.push(target(width / 2 ** i, height / 2 ** i)) }
   /** the steps before the last one, and the last one, which draws to the page */
   get passes(): Pass[] { return this.glows ? [this.probe.pass, this.bright, this.down, this.up] : [this.probe.pass] }
   get last(): Pass { return this.out }
@@ -143,12 +154,12 @@ export class DayCamera {
       for (let i = 4; i > 0; i--) { this.up.uniforms.tIn!.value = this.glow[i]!.texture; this.up.draw(renderer, this.glow[i - 1]!) }
       u.tGlow!.value = this.glow[0]!.texture
     } else u.uGlow!.value = 0
-    u.tIn!.value = picture.texture; (u.uWhite!.value as THREE.Vector3).copy(white); u.uExposure!.value = exposure; u.uVeil!.value = this.veil; u.uTime!.value = time
+    u.tLocal!.value = this.probe.small.texture; u.tIn!.value = picture.texture; (u.uWhite!.value as THREE.Vector3).copy(white); u.uExposure!.value = exposure; u.uVeil!.value = this.veil; u.uTime!.value = time
     const high = THREE.MathUtils.clamp(Math.log2(exposure / 2) / 3.5, 0, 1)
-    u.uNoise!.value = 0.016 + 0.085 * high * high; u.uColour!.value = 0.93 - 0.5 * high; u.uBlack!.value = 0.012 + 0.03 * high
+    u.uNoise!.value = 0.016 + 0.085 * high * high; u.uColour!.value = 1.12 - 0.65 * high; u.uBlack!.value = 0.012 + 0.03 * high
     this.out.draw(renderer, to)
   }
-  dispose(): void { for (const t of this.glow) t.dispose() }
+  dispose(): void { for (const t of [this.probe.small, ...this.glow]) t.dispose() }
 }
 
 // ------------------------------------------------------------------------------------------------------------ thermal
@@ -195,7 +206,7 @@ void main() {
 }`
 
 export class ThermalCamera {
-  private readonly probe = new Probe(false, -64, 256)
+  private readonly probe: Probe
   private readonly detector: Target; private readonly half: Target; private readonly wide: Target; private readonly halo: Target; private readonly spare: Target
   private readonly read = new Pass('detector', detectorShader, { tIn: { value: null }, uFrame: { value: 0 }, uGrain: { value: 0.075 } })
   private readonly gauss = new Pass('gauss', gaussShader, { tIn: { value: null }, uStep: { value: new THREE.Vector2() }, uTop: { value: 1e4 } })
@@ -212,6 +223,7 @@ export class ThermalCamera {
   private readonly curve = new THREE.DataTexture(new Uint16Array(BINS), BINS, 1, THREE.RedFormat, THREE.HalfFloatType)
 
   constructor(width: number, height: number) {
+    this.probe = new Probe(false, -64, 256, height > width)
     const k = Math.min(1, SHORT / Math.min(width, height)), w = width * k, h = height * k
     this.curve.minFilter = this.curve.magFilter = THREE.LinearFilter
     this.out.uniforms.tCurve!.value = this.curve
@@ -265,5 +277,5 @@ export class ThermalCamera {
     }
     this.curve.needsUpdate = true
   }
-  dispose(): void { this.curve.dispose(); for (const t of [this.detector, this.half, this.wide, this.halo, this.spare]) t.dispose() }
+  dispose(): void { this.curve.dispose(); for (const t of [this.probe.small, this.detector, this.half, this.wide, this.halo, this.spare]) t.dispose() }
 }

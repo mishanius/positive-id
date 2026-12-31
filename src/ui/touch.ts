@@ -17,7 +17,7 @@ export function fingers(own: HTMLElement, playing: () => boolean, on: HudActions
     if (!playing()) return
     // no mouse events, no page zoom, no selection after this
     if (e.cancelable) e.preventDefault()
-    if ((e.target as Element).closest?.('button, .lens') && own.contains(e.target as Node)) return
+    if ((e.target as Element).closest?.('button, .lens, .map') && own.contains(e.target as Node)) return
     for (const t of e.changedTouches) down.set(t.identifier, { x: t.clientX, y: t.clientY })
     tap = down.size === 1
     since = e.timeStamp; way = 0

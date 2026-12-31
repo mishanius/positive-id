@@ -85,7 +85,7 @@ async function main(): Promise<void> {
     gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px)
     const { drawCalls, triangles } = view.stats(), { stops, black, heat } = view.light0()
     const most = [...by].sort((a, b) => b[1] - a[1]).slice(0, 9).map(([k, v]) => `${k} ${Math.round(v / 1000)}k`).join(', ')
-    return { most, ms: Math.round((performance.now() - t1) / n), drawCalls, triangles, stops: stops && +stops.toFixed(2), black, heat: heat.map((h) => h && +h.toFixed(1)), step, gl: gl.getError(), errors: errors.splice(0) }
+    return { ...(q.has('light') ? { light: view.light0() } : {}), most, ms: Math.round((performance.now() - t1) / n), drawCalls, triangles, stops: stops && +stops.toFixed(2), black, heat: heat.map((h) => h && +h.toFixed(1)), step, gl: gl.getError(), errors: errors.splice(0) }
   }
   /** the map of the warm ground for one hour, as a picture: only what never moves throws a shade on it */
   const warm = (time: TimeOfDay) => {
@@ -97,6 +97,8 @@ async function main(): Promise<void> {
     view.draw(still, 0)
     return new Bake((city?.half ?? 600) + 60, view['shadow'].roof, 2048).make(view.renderer, view.scene, time, (camera) => { view.parts.update(still, camera, () => 0.25); return [...view.collect()] })
   }
+  // the city hands itself over in portions, one a picture: the first picture that counts comes after them
+  for (let i = 0; i < 16; i++) shoot('view=district&n=0')
   Object.assign(window, { shoot, warm, memory: () => memory(view), result: { loaded, programs, names: (view.renderer.info.programs ?? []).map((p) => p.name).sort().join(', '), errors: errors.splice(0) } })
 }
 main().catch((e: Error) => Object.assign(window, { result: { failed: e.stack } }))

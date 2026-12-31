@@ -21,7 +21,8 @@ const browser = await chromium.launch({ executablePath: process.env.CHROME, args
 const context = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 2, hasTouch: true, isMobile: true })
 const page = await context.newPage(), t0 = Date.now(), log = (...a) => console.log(((Date.now() - t0) / 1000).toFixed(1), ...a)
 page.on('pageerror', (e) => log('ERROR', e.message.slice(0, 300)))
-page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') log('console', m.text().slice(0, 200)) })
+const said = new Map()
+page.on('console', (m) => { if (m.type() !== 'error' && m.type() !== 'warning') return; const t = m.text().replace(/0x[0-9a-f]+/g, '').slice(0, 200), n = (said.get(t) ?? 0) + 1; said.set(t, n); if (n === 1) log('console', t) })
 await page.addInitScript(() => { window.__heard = []; const start = AudioBufferSourceNode.prototype.start; AudioBufferSourceNode.prototype.start = function (when = 0, from = 0, length) { window.__heard.push([performance.now() / 1000, from]); return start.call(this, when, from, length) }
   window.__mouse = []; for (const t of ['mousedown', 'mouseup', 'mousemove', 'click', 'dblclick']) addEventListener(t, (e) => window.__mouse.push(`${t} ${e.target.className || e.target.id || e.target.tagName}`), true) })
 const shot = async (name) => { await page.screenshot({ path: `${process.env.OUT}/play-${tag}-${name}.png` }); log('picture', name) }
@@ -35,12 +36,23 @@ await page.waitForTimeout(1500); await shot('1-menu')
 const cdp = await context.newCDPSession(page)
 const touch = (type, points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) })
 const state = () => page.evaluate(() => { const s = window.__pid.state(); return { phase: s.phase, zoom: +s.zoom.toFixed(2), lock: s.lock.state, mode: s.mode, foot: s.footprint.map(Math.round), left: s.missiles.left, flying: s.missiles.inFlight, tgo: +s.missiles.tgo.toFixed(1), messages: s.messages.map((m) => m.text) } })
-const middle = (f) => [(f[0] + f[2] + f[4] + f[6]) / 4, (f[1] + f[3] + f[5] + f[7]) / 4]
+// the place under the cross is where the diagonals of the ground in the picture meet
+const middle = ([ax, az, bx, bz, cx, cz, dx, dz]) => { const px = cx - ax, pz = cz - az, qx = dx - bx, qz = dz - bz, t = ((bx - ax) * qz - (bz - az) * qx) / (px * qz - pz * qx); return [ax + px * t, az + pz * t] }
 const press = async (selector, hold = 60) => { const b = await page.locator(selector).first().boundingBox(); const p = [b.x + b.width / 2, b.y + b.height / 2]; await touch('touchStart', [p]); await page.waitForTimeout(hold); const down = await page.evaluate((s) => document.querySelector(s).classList.contains('down'), selector); await touch('touchEnd', []); return down }
 
 await page.tap('.title .main'); await page.waitForTimeout(1200); log('after Start', JSON.stringify(await state())); await shot('2-brief')
 await page.tap('.brief .main'); await page.waitForTimeout(1500); let s = await state(); log('playing', JSON.stringify(s)); await shot('3-wide')
 await page.evaluate(() => { window.__mouse.length = 0 })
+
+// the marked areas: a tap on the map takes the camera into the one that is furthest away
+const areas = await page.evaluate(() => (window.__pid.state().hints ?? []).map((a) => ({ x: a.x, z: a.z, r: a.r })))
+log('areas', areas.map((a) => `${a.x.toFixed(0)}, ${a.z.toFixed(0)} r ${a.r.toFixed(0)}`).join(' | '))
+if (areas.length) {
+  const [mx, mz] = middle(s.foot), a = areas.sort((p, q) => Math.hypot(q.x - mx, q.z - mz) - Math.hypot(p.x - mx, p.z - mz))[0], m = await page.locator('.map').boundingBox(), at = (v) => (v + 600) / 1200
+  await touch('touchStart', [[m.x + at(a.x) * m.width, m.y + at(a.z) * m.height]]); await page.waitForTimeout(60); await touch('touchEnd', []); await page.waitForTimeout(1800)
+  s = await state(); const now = middle(s.foot)
+  log('tap on the map: from', Math.hypot(a.x - mx, a.z - mz).toFixed(0), 'm to', Math.hypot(a.x - now[0], a.z - now[1]).toFixed(0), 'm from the middle of the area'); await shot('3-map')
+}
 
 // a drag: the ground under the finger has to stay under the finger
 const before = middle(s.foot)
@@ -85,5 +97,6 @@ log('mouse events made by fingers on the picture:', JSON.stringify((await page.e
 log('stats', JSON.stringify(await page.evaluate(() => window.__pid.stats())))
 const table = Object.fromEntries([...fs.readFileSync(path.join(process.env.DIST, 'table.txt'), 'utf8').matchAll(/(\w+): \[([\d.]+), ([\d.]+)\]/g)].map((m) => [m[1], +m[2]]))
 log('sounds', (await page.evaluate(() => window.__heard)).map(([t, from]) => `${t.toFixed(1)} ${Object.keys(table).find((k) => Math.abs(table[k] - from) < 0.01) ?? from.toFixed(2)}`).join(', '))
+for (const [t, n] of said) if (n > 1) log(`${n} times:`, t.slice(0, 120))
 if (missing.size) log('missing files', [...missing].join(' '))
 await browser.close(); server.close()

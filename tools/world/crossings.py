@@ -60,6 +60,7 @@ def find(net, asphalt, islands, walls) -> list[Crossing]:
         if a.forward and a.road.rank >= 2:
             count[a.a] = count.get(a.a, 0) + 1
             count[a.b] = count.get(a.b, 0) + 1
+    ring_at = {n: a.road.width / 2 for a in net.arms if a.road.ring for n in (a.a, a.b)}
     for a in net.arms:
         r = a.road
         if not a.forward or r.rank < 2 or r.ring or a.line.length < 14:
@@ -69,7 +70,8 @@ def find(net, asphalt, islands, walls) -> list[Crossing]:
                 continue
             line = a.line.reverse() if flip else a.line
             half, found = r.width / 2, None
-            for s in np.arange(3.0, min(34.0, 0.55 * line.length), 0.5):
+            # behind a roundabout there has to be room for one waiting car
+            for s in np.arange(ring_at[node] + 6.0 if node in ring_at else 3.0, min(34.0, 0.55 * line.length), 0.5):
                 good = True
                 for k in (0.0, LENGTH + 0.6):
                     q, d = line.interpolate(s + k), tangent(line, s + k)

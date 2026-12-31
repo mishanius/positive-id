@@ -29,6 +29,7 @@ const base = (): HudState => ({
   drone: { altitude: 1284, heading: 2.2, speed: 45 },
   sight: { azimuth: 0.72, depression: 0.78, range: 1836, lat: 31.79812, lon: 34.64021 },
   footprint: [-60, 90, 95, 60, 130, 180, -40, 215], messages: [],
+  hints: [{ x: 60, z: 150, r: 90, fresh: 0 }, { x: -330, z: -260, r: 90, fresh: 0.55 }, { x: 390, z: -120, r: 130, fresh: 0 }],
 })
 const say = (text: string, tone: HudState['messages'][number]['tone']): HudState['messages'] => [{ text, tone, age: 0.3 }]
 const person = { x: 0.502, y: 0.497, w: 0, h: 0, blockedFor: 0 }
@@ -39,6 +40,7 @@ const flight = (tgo: number): Partial<HudState> => ({ ...near, lock: { state: 'l
 const result = (o: Partial<NonNullable<HudState['result']>>): HudState['result'] => ({ shots: 4, hits: 3, armedKilled: 3, unarmedKilled: 0, seconds: 221, score: 2480, grade: 'A', ...o })
 
 const STATES: Record<string, () => Partial<HudState>> = {
+  guide: () => ({ zoom: 12, fov: 3.4, footprint: [-190, 300, -150, 285, -138, 325, -180, 342] }),
   menu: () => ({ phase: 'menu' }),
   brief: () => ({ phase: 'brief' }),
   search: () => ({}),

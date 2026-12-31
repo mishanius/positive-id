@@ -13,6 +13,7 @@ ${DEFINES}
 ${HASH}
 ${TEXTURES}
 uint cSeed;
+float luminance3(vec3 c) { return dot(c, vec3(.2126, .7152, .0722)); }
 /* how far a pixel reaches along a wall and up it */
 vec2 cPx;
 
@@ -103,7 +104,7 @@ void cGlass(inout Surface s, vec2 f, float y, uint h, int kind, float share) {
     vec3 cloth = mix(vec3(.46, .45, .43), mix(vec3(.4, .31, .22), vec3(.25, .3, .36), t.x), step(.7, r.z)) * folds * (t.z < .35 ? .62 : 1.);
     room = mix(room, cloth, drawn * .85);
   }
-  s.albedo = room; s.roughness = .07; s.metal = 0.; s.mirror = .7; s.sunWarm = 3.; s.heat = -.5 + 1.8 * smoothstep(.72, 1., t.w); s.ao = 1.;
+  s.albedo = room; s.roughness = .07; s.metal = 0.; s.mirror = .7; s.sunWarm = 1.5; s.heat = -3. + 5. * smoothstep(.78, 1., t.w); s.ao = 1.;
   // panes are never quite in one plane: each mirrors another piece of the sky
   s.normal = normalize(vNormal + (cT * (r.x - .5) + vec3(0., r.y - .5, 0.)) * .025);
   if (sfNight > .01) {
@@ -176,7 +177,7 @@ void cFacade(inout Surface s, vec2 wall) {
     vec4 t = cParts(cHash(h, 21u)); int tone = habits < 16 || t.x * 255. < 139.5 ? (habits >> 2) & 3 : int(t.y * 255. + .5) % 6;
     vec3 cloth = tone == 0 ? vec3(.62, .59, .52) : tone == 1 ? vec3(.55, .50, .41) : tone == 2 ? vec3(.66, .65, .61) : tone == 3 ? vec3(.42, .41, .38) : tone == 4 ? vec3(.17, .11, .07) : vec3(.16, .20, .16);
     vec3 slat = (kind == 7 || kind == 10 ? vec3(.36, .37, .37) : cloth) * cSlats(wall.y, kind == 7 || kind == 10 ? .09 : .046);
-    s.albedo = mix(s.albedo, slat * sunny, shut); s.roughness = mix(s.roughness, .6, shut); s.mirror = mix(s.mirror, .05, shut);
+    s.albedo = mix(s.albedo, slat * sunny, shut); s.roughness = mix(s.roughness, .6, shut); s.mirror = mix(s.mirror, .05, shut); s.sunWarm = mix(s.sunWarm, 5.5 * sunny, shut);
   }
 }
 
@@ -255,7 +256,7 @@ const SURFACE = /* glsl */ `
     } else if (m == M_SHUTTER) {
       bool gate = int(vMat.y + .5) == 1; float step = gate ? .09 : .046, f = fract(q.y / step), fine = 1. - smoothstep(.22, .5, cPx.y / step);
       s.albedo = paint * cSlats(q.y, step) * (.9 + .2 * cNoise(q / 5.).r) * (1. - .35 * dirt * cNoise(vec2(q.x / 3., q.y / 40.)).g);
-      s.normal = normalize(vNormal + vec3(0., 1., 0.) * (f - .5) * .5 * fine); s.roughness = .55; s.sunWarm = 9.;
+      s.normal = normalize(vNormal + vec3(0., 1., 0.) * (f - .5) * .5 * fine); s.roughness = .55; s.sunWarm = gate ? 9. : 5.5;
     } else if (m == M_LOUVER) {
       s.albedo = paint * (.88 + .2 * cNoise(q / 3.).r) * (1. - .3 * dirt); s.roughness = .6;
       if (int(vMat.y + .5) == 1) { float gap = 1. - cLines(q.y + .02, .22, .1, cPx.y); s.albedo *= mix(1., .22, gap); s.ao *= 1. - .5 * gap; s.heat += 1.5 * gap; }
@@ -304,7 +305,16 @@ const SURFACE = /* glsl */ `
     else if (m == M_AWNING) {
       float stripe = int(vMat.y + .5) == 1 ? cLines(vUv.x, .5, .25, sfPixel) : 0.;
       s.albedo = mix(paint, vec3(.66, .64, .6), stripe) * (.84 + .3 * cNoise(q / 6.).g); s.translucency = .25; s.sunWarm = 11.;
-    } else if (m == M_SIGN) { s.albedo = paint * (.94 + .1 * cNoise(q / 4.).r); s.roughness = .4; s.sunWarm = 9.; s.emission = paint * sfNight * .01 * step(.45, fract(float(cSeed) * .137)); }
+    } else if (m == M_SIGN) {
+      // block letters that belong to no alphabet and no shop: a bar on top, a stem at the right, more by chance
+      vec4 r = cParts(cHash(cSeed, 17u)); float n = 4. + floor(r.x * 6.), px = sfPixel; vec2 at = vec2((vExt.z - .5) * 4. + .5 * n * .27, (vExt.w - .5) * .55 + .16) / vec2(.27, .32), k = fract(at); float cell = floor(at.x);
+      uint bits = cHash(cSeed, uint(max(cell, 0.)) + 40u); vec2 e = vec2(px / .27, px / .32);
+      float top = smoothstep(.74 - e.y, .74 + e.y, k.y), right = smoothstep(.60 - e.x, .60 + e.x, k.x), left = 1. - smoothstep(.16 - e.x, .16 + e.x, k.x), low = 1. - smoothstep(.20 - e.y, .20 + e.y, k.y);
+      float ink = max(max(top, right), max((bits & 1u) > 0u ? left * step(k.y, (bits & 8u) > 0u ? .55 : 1.) : 0., (bits & 6u) == 2u ? low : 0.)) * step(k.x, .82) * step(.0, at.x) * step(at.x, n) * step(0., at.y) * step(at.y, 1.);
+      ink = mix(ink, .3 * step(abs(at.x - n * .5), n * .5) * step(abs(at.y - .5), .5), smoothstep(.05, .12, px));
+      vec3 letter = luminance3(paint) > .3 ? (r.y < .5 ? vec3(.32, .03, .025) : vec3(.03, .05, .16)) : r.y < .7 ? vec3(.74, .73, .69) : vec3(.70, .52, .10);
+      s.albedo = mix(paint * (.9 + .16 * cNoise(q / 4.).r), letter, ink); s.roughness = .4; s.sunWarm = 9.; s.emission = s.albedo * sfNight * .02 * step(r.z, .45);
+    }
     else if (m == M_RAIL) {
       s.albedo = paint * .62; s.roughness = .12; s.mirror = .5;
       if (int(vMat.y + .5) == 1) { float b = cLines(q.y, .13, .045, cPx.y); s.albedo = mix(vec3(.06), paint, b); s.roughness = .6; s.mirror = .05; }

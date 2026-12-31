@@ -33,7 +33,17 @@ void main() {
 #ifdef BLASTS
   vec2 at = uvAt * 2. - 1.; vec3 P = uEye + z * (uAhead + at.x * uRight + at.y * uUp);
   for (int i = 0; i < uMarks; i++) {
-    vec3 v = P - uMark[i].xyz, up = uMarkUp[i].xyz; float R = uMark[i].w, h = dot(v, up), r = length(v) / R; if (r > 3.2) continue;
+    vec3 v = P - uMark[i].xyz, up = uMarkUp[i].xyz; float R = uMark[i].w, h = dot(v, up), r = length(v) / R;
+    // the shock runs over the ground and lifts the dust that lies there
+    float young = uMarkUp[i].w;
+    if (young < .55) { float far_ = length(v - h * up) - 24. * (1. - exp(-young * 4.2)), front = exp(-far_ * far_ * (far_ > 0. ? 2.5 : .16)) * smoothstep(.55, .05, young) * smoothstep(2.5, .3, abs(h));
+#ifdef DAY
+      c.rgb = mix(c.rgb, (c.rgb * .5 + uLight * vec3(.3, .27, .225)), front * .62);
+#else
+      c.r += front * 3.;
+#endif
+    }
+    if (r > 3.2) continue;
     vec3 side = abs(up.y) > .7 ? vec3(1., 0., 0.) : vec3(0., 1., 0.), a = normalize(cross(side, up)), b = cross(up, a); vec2 q = vec2(dot(v, a), dot(v, b)); float turn = atan(q.y, q.x), seed = float(i) * 17.3 + uMark[i].x, flat_ = smoothstep(.55, .12, abs(h));
     // streaks away from the middle, torn edges, and pale dust farther out
     float rays = noise(vec2(turn * 7. + seed, r * 1.3)) * .6 + noise(vec2(turn * 19. + seed, r * 2.)) * .4, spots = cloudy(q * 2.3 + seed);

@@ -74,6 +74,15 @@ const b = await page.locator('.turn button').first().boundingBox()
 await touch('touchStart', [[1, b.x + 20, b.y + 20]]); await page.waitForTimeout(200); await touch('touchEnd', []); await page.waitForTimeout(50)
 check((await page.evaluate(() => window.__calls)).join() === 'circle(-1),circle(0)', `fly left: ${(await page.evaluate(() => window.__calls)).join()}`)
 
+// in full screen the browser sends the start of a touch as "cannot be cancelled": also then no click may follow
+await page.evaluate(() => window.__show('menu')); await page.waitForTimeout(200)
+await page.tap('.title .main'); await page.waitForTimeout(300); await page.tap('.brief .main'); await page.waitForTimeout(600)
+await page.evaluate(() => { window.__clicks = 0; for (const t of ['click', 'mousedown']) addEventListener(t, () => { window.__clicks++ }, true); window.__calls.length = 0 })
+const film = await page.locator('.film button').nth(1).boundingBox()
+for (const [x, y] of [[film.x + 20, film.y + 20], [200, 330]]) { await touch('touchStart', [[1, x, y]]); await page.waitForTimeout(60); await touch('touchEnd', []); await page.waitForTimeout(400) }
+check(await page.evaluate(() => window.__clicks === 0 && window.__calls.join() === 'mode(whot),lock(0.513, 0.391)'), `full screen ${await page.evaluate(() => !!document.fullscreenElement)}: ${(await page.evaluate(() => window.__calls)).join(' ')} and ${await page.evaluate(() => window.__clicks)} clicks`)
+await page.evaluate(() => document.fullscreenElement && document.exitFullscreen()); await page.waitForTimeout(300)
+
 // the list of missions scrolls under the thumb and does not start anything
 await page.setViewportSize({ width: 360, height: 520 }); await page.evaluate(() => { window.__show('menu'); window.__calls.length = 0 }); await page.waitForTimeout(300)
 const r = await page.locator('.rows').boundingBox()

@@ -36,6 +36,11 @@ The game is played **on a phone**, in the browser, upright or sideways, with the
   the page is hidden or a call comes in; sound starts with the first tap; small vibration on lock and hit where the phone offers it.
 - Never a blur filter of the page over the moving picture: it makes phones slow and hot.
 
+## 0c. Hints on the small map
+
+Finding somebody in a whole city is too hard without help. So the small map always shows **areas in which armed people are thought to be**: soft round areas, never the exact
+point. One area for each armed man or group; it is gone when nobody in it is left. A tap on the small map takes the camera there. The rest is the player's eye.
+
 ## 1. Rules of the game
 
 1. The player sees only through the camera: a wide view of the city down to a 15 m wide patch of street.

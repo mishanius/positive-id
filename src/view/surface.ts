@@ -148,6 +148,11 @@ vec3 sfReflection(vec3 r, float rough) {
   return textureLod(sfSky, vec2(atan(r.z, r.x) * .15915494 + .5, acos(clamp(r.y, -1., 1.)) * .31830989), sqrt(rough) * sfSkyLod).rgb;
 }
 float sfDither(vec2 p) { return fract(52.9829189 * fract(dot(p + 5.588238 * sfFrame, vec2(.06711056, .00583715)))); }
+#ifdef SF_LEAN
+/* a phone has only one map */
+float sfTap(int k, vec2 uv) { return textureLod(sfShadowA, uv, 0.).r; }
+bool sfInMap(vec3 P, out int k, out vec3 q) { k = 0; q = (sfShadowM[0] * vec4(P, 1.)).xyz; return max(abs(q.x - .5), abs(q.y - .5)) < .498; }
+#else
 float sfTap(int k, vec2 uv) { return k == 0 ? textureLod(sfShadowA, uv, 0.).r : textureLod(sfShadowB, uv, 0.).r; }
 
 /* where P lies in the finer of the two maps that holds it; false: in none, so nothing is known to stand in the sun */
@@ -157,6 +162,7 @@ bool sfInMap(vec3 P, out int k, out vec3 q) {
   k = 1; q = (sfShadowM[1] * vec4(P, 1.)).xyz;
   return max(abs(q.x - .5), abs(q.y - .5)) < .498;
 }
+#endif
 /* on a tilted surface the depth changes from tap to tap: this is by how much for one metre right and up in the light's view */
 vec2 sfSlope(vec3 n) { vec3 l = sfShadowAxes * n; return clamp(l.xy / max(l.z, .05), -14., 14.); }
 

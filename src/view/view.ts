@@ -24,7 +24,7 @@ export type LoadParts = (city: CityData, onProgress: (p: number) => void, phone:
 const LEVELS: Record<Quality | 'safe', { shadow: number; samples: number; slices: number; steps: number; wide: number }> = {
   high: { shadow: 4096, samples: 4, slices: 3, steps: 5, wide: 2560 },
   medium: { shadow: 3072, samples: 4, slices: 2, steps: 4, wide: 1760 },
-  low: { shadow: 1536, samples: 2, slices: 0, steps: 3, wide: 1040 },
+  low: { shadow: 2048, samples: 2, slices: 0, steps: 3, wide: 1366 },
   // ?quality=safe: no shadows and nothing that a weak chip could stumble over
   safe: { shadow: 0, samples: 0, slices: 0, steps: 3, wide: 844 },
 }
@@ -84,9 +84,8 @@ export class GameView implements View {
     canvas.addEventListener('webglcontextrestored', () => { this.gone = false; this.sky.forget(); this.warmth.forget(); this.last = '' })
     this.renderer.info.autoReset = false
     this.camera.matrixAutoUpdate = true
-    this.shadow = new SunShadow(this.level.shadow)
+    this.shadow = new SunShadow(this.level.shadow, this.phone)
     this.shadow.know(city.buildings ?? [])
-    this.shadow.single = this.phone
     if (this.strict && this.phone) this.count()
     this.warmth = new Warmth(import.meta.env.BASE_URL, (city.half ?? 600) + 60, this.phone ? 1024 : 2048)
     // files count up to six sevenths, the rest is for the shaders
@@ -100,7 +99,7 @@ export class GameView implements View {
 
   /** every shader is built before it is needed: on a phone first only those of the menu, the others one by one while the menu stands */
   private async prepare(onProgress: (p: number) => void): Promise<void> {
-    const r = this.renderer, warm = new WarmUp(r, this.level.samples), shade = this.shade
+    const r = this.renderer, warm = new WarmUp(r, this.level.samples, this.phone), shade = this.shade
     const first = [...warm.passes([this.sky.pass, ...this.day.passes, ...(shade ? [shade.toZ, shade.shade, shade.blur, this.join.passes[0]!] : [])], [this.day.last]), ...warm.meshes(this.parts.objects)]
     const second = [...warm.passes(this.thermal.passes, [this.thermal.last]), ...warm.passes([this.join.passes[1]!, this.join.passes[2]!, this.effects.volumes.march]), ...warm.meshes([this.effects.object])]
     await warm.run(first, this.phone ? 2 : 12, (p) => onProgress(p * 0.9))
@@ -146,10 +145,14 @@ export class GameView implements View {
     this.fitPicture()
   }
 
+  /** for test pictures: as large as a strong phone or a good screen would draw it, however slow this machine is */
+  fullSize(on: boolean): void { this.full = on; this.fitPicture() }
+  private full = false
+
   private fitPicture(): void {
     const { width, height, dpr } = this.page
     this.pace.limit(Math.min(Math.max(dpr, 1), 1.5, this.level.wide / Math.max(width, height)), this.phone ? 0.825 : 0.62)
-    const k = this.still ? Math.min(dpr, 2560 / width) : this.pace.size, w = Math.round(width * k), h = Math.round(height * k)
+    const k = this.still ? Math.min(dpr, 2560 / width) : this.full ? Math.min(dpr, 2) : this.pace.size, w = Math.round(width * k), h = Math.round(height * k)
     if (w === this.width && h === this.height && this.light) return
     this.width = w; this.height = h
     if (!this.renderer) return
@@ -211,7 +214,7 @@ export class GameView implements View {
   draw(state: FrameState, dt: number): void {
     if (this.gone) return
     this.chore()
-    if (!this.still && this.pace.step()) this.fitPicture()
+    if (!this.still && !this.full && this.pace.step()) this.fitPicture()
     if (this.pace.tired) { this.pace.tired = false; if (this.ease < 2) { this.ease++; this.shadow.setSize(this.level.shadow); this.make() } }
     const r = this.renderer, thermal = state.camera.mode !== 'day'
     this.frame++

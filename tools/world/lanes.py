@@ -406,12 +406,15 @@ def build(net: Net, allowed, walls, crossings=()) -> list[Lane]:
             if (l.kind != 'lane' or l.line.length >= SHORT or a.a is None or a.b is None or id(a) in back or a.a in ends or a.b in ends
                     or a.twin is not None and id(a.twin) in back):
                 continue
-            into, on = [w for w in ways if w.target is l], list(l.next)
+            # not round and round inside the junction
+            into, on = [w for w in ways if w.target is l and w.source is not l], [w for w in l.next if w.target is not l]
             fresh = []
             for i in into:
                 made = []
                 for o in on:
                     x, y = i.source, o.target
+                    if x is y:
+                        continue
                     pts = smooth(np.vstack([i.pts, l.pts[1:], o.pts[1:]]))
                     t = Lane(pts, min(x.width, y.width), turn_speed(pts, min(max(x.speed, y.speed), 12.5)), 'turn', None, x.index, x.rank, i.node | o.node)
                     t.source, t.target = x, y
@@ -423,7 +426,24 @@ def build(net: Net, allowed, walls, crossings=()) -> list[Lane]:
                 fresh += good
             ways[:] = [w for w in ways if w.target is not l and w.source is not l] + fresh
             gone.add(id(l))
-        return [l for l in plain if id(l) not in gone]
+        stay = [l for l in plain if id(l) not in gone]
+        # four short pieces form a square: of several ways to the same lane the shortest is right, and none goes round the middle
+        def circles_round(w: Lane) -> bool:
+            d = np.diff(w.pts, axis=0)
+            a = np.unwrap(np.arctan2(d[:, 1], d[:, 0]))
+            return abs(a[-1] - a[0]) > 3.6 or not w.line.is_simple
+        short: dict[tuple[int, int], Lane] = {}
+        for w in sorted(ways, key=lambda w: (circles_round(w), w.line.length)):
+            short.setdefault((id(w.source), id(w.target)), w)
+        good = [w for w in short.values() if not circles_round(w)]
+        leads, fed = {id(w.source) for w in good}, {id(w.target) for w in good}
+        for w in short.values():        # a lane that would lose its only way keeps it
+            if circles_round(w) and (id(w.source) not in leads or id(w.target) not in fed):
+                good.append(w)
+        ways[:] = [w for w in ways if any(w is g for g in good)]
+        for l in stay:
+            l.next = [w for w in ways if w.source is l]
+        return stay
 
     def own(l: Lane, w: Lane) -> bool:
         """Ways that may touch: neighbours in one street, and what begins or ends in it."""

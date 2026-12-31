@@ -7,6 +7,8 @@ export interface Mission {
   light: TimeOfDay
   minutes: number
   missiles: number
+  /** radius of the areas on the small map in which armed men are thought to be, in metres */
+  hint: number
   /** everything about people, cars and armed men; the seed comes with every start */
   setup: Omit<Setup, 'seed'>
 }
@@ -16,32 +18,32 @@ const PARKED = 850
 /** All numbers of the game in one place. It starts easy and gets fuller and trickier; there are about two missiles for every target. */
 export const MISSIONS: Mission[] = [
   {
-    name: 'First light', light: 'morning', minutes: 8, missiles: 8,
+    name: 'First light', light: 'morning', minutes: 10, missiles: 8, hint: 80,
     brief: 'Three armed men walk in the streets below you. They carry their weapons openly. Find them, be sure, and stop them.',
     setup: { people: 60, driving: 24, parked: PARKED, alike: 0.05, gathered: 0.35, night: false, foot: 3, pickups: 0, cars: 0, skill: 0, area: 260 },
   },
   {
-    name: 'Rush hour', light: 'noon', minutes: 8, missiles: 8,
+    name: 'Rush hour', light: 'noon', minutes: 10, missiles: 8, hint: 80,
     brief: 'Two armed men are on foot. Two more stand in the back of a pickup, somewhere in the traffic.',
     setup: { people: 90, driving: 70, parked: PARKED, alike: 0.1, gathered: 0.4, night: false, foot: 2, pickups: 1, cars: 0, skill: 0, area: 330 },
   },
   {
-    name: 'Market day', light: 'afternoon', minutes: 7, missiles: 10,
+    name: 'Market day', light: 'afternoon', minutes: 8, missiles: 10, hint: 100,
     brief: 'Five armed men hide among many people. Look twice: a broom, a tube or an umbrella looks a lot like a rifle from up here.',
-    setup: { people: 260, driving: 45, parked: PARKED, alike: 0.3, gathered: 0.93, night: false, foot: 5, pickups: 0, cars: 0, skill: 1, area: 420 },
+    setup: { people: 220, driving: 45, parked: PARKED, alike: 0.28, gathered: 0.86, night: false, foot: 5, pickups: 0, cars: 0, skill: 1, area: 420 },
   },
   {
-    name: 'Blackout', light: 'night', minutes: 7, missiles: 12,
+    name: 'Blackout', light: 'night', minutes: 8, missiles: 12, hint: 100,
     brief: 'No street light burns. Five are on foot, and two ride in a car like any other: from time to time one of them leans out. Use the thermal camera.',
     setup: { people: 100, driving: 40, parked: PARKED, alike: 0.16, gathered: 0.5, night: true, foot: 5, pickups: 0, cars: 1, skill: 1, area: 480 },
   },
   {
-    name: 'Dust', light: 'dust', minutes: 7, missiles: 16,
+    name: 'Dust', light: 'dust', minutes: 8, missiles: 16, hint: 100,
     brief: 'Dust has come in from the desert and the day camera is nearly blind. Six are on foot, four ride in a pickup and in a car.',
     setup: { people: 140, driving: 60, parked: PARKED, alike: 0.22, gathered: 0.55, night: false, foot: 6, pickups: 1, cars: 1, skill: 1, area: 520 },
   },
   {
-    name: 'Endless watch', light: 'dusk', minutes: 6, missiles: 8,
+    name: 'Endless watch', light: 'dusk', minutes: 8, missiles: 8, hint: 120,
     brief: 'They keep coming, and every wave is larger. Each wave brings two new missiles and more fuel. How long can you hold?',
     setup: { people: 130, driving: 50, parked: PARKED, alike: 0.2, gathered: 0.5, night: false, foot: 3, pickups: 0, cars: 0, skill: 1, area: 480 },
   },

@@ -10,8 +10,8 @@ The bones holdR, holdL and holdBack are the frames of carried things:
 import numpy as np
 
 import motion as mo
-from motion import FPS, Seq, fingers, fist, gait, grip, loop, mix, reach, smooth
-from rig import BODY, ID, PARENT, about, basis, below, unit
+from motion import Seq, fingers, fist, gait, grip, loop, mix, reach, smooth
+from rig import BODY, ID, PARENT, about, basis, unit
 
 X, Y, Z = np.eye(3)
 RIFLE_FORE = 0.285  # from the grip to where the left hand holds

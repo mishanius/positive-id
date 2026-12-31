@@ -105,8 +105,9 @@ export async function buildGround(data: CityData, bin: ArrayBuffer, common: Reco
   const object = new THREE.Group()
   // painted one after the other without depth; each by itself, so that nobody else's drawing order can turn them round
   let parts: THREE.Mesh[] = []
-  const pages = new Pages((r, eye) => {
+  const pages = new Pages((r, eye, fine) => {
     for (const mesh of parts) {
+      if (!fine && mesh !== land) continue
       const shown = mesh.visible, worn = mesh.material
       mesh.visible = true; mesh.material = baking
       r.render(mesh, eye)
@@ -123,7 +124,7 @@ export async function buildGround(data: CityData, bin: ArrayBuffer, common: Reco
   const go = (...now: THREE.Mesh[]) => (r: THREE.WebGLRenderer): void => { parts = now; pages.warm(r); parts = [land, lying, stones] }
   return {
     object, pages, layerAt, setWide(wide) { plain.visible = wide; land.visible = stones.visible = !wide },
-    portions: [(r) => r.initTexture(near), (r) => { r.initTexture(zone); r.initTexture(line) }, go(land), go(lying, stones, plain)],
+    portions: [(r) => r.initTexture(near), (r) => { r.initTexture(zone); r.initTexture(line) }, go(land), go(lying, stones, plain), ...[0, 1, 2, 3].map((k) => (r: THREE.WebGLRenderer) => pages.overview(r, k))],
   }
 }
 
@@ -315,7 +316,7 @@ function shore(data: CityData, bin: ArrayBuffer): Float32Array {
 function kerbs(data: CityData): { geometry: THREE.BufferGeometry; ranges: Range[] } {
   const blocks = new Map<number, number[]>(), w = new MeshWriter(), ranges: Range[] = [], half = 0.075, top = 0.152, low = -0.12
   data.curbs.forEach((c, i) => {
-    const m = c.p.length >> 2 << 1, key = Math.floor((c.p[m]! + 2000) / 200) * 64 + Math.floor((c.p[m + 1]! + 2000) / 200), list = blocks.get(key)
+    const m = c.p.length >> 2 << 1, key = Math.floor((c.p[m]! + 2000) / 100) * 64 + Math.floor((c.p[m + 1]! + 2000) / 100), list = blocks.get(key)
     if (list) list.push(i); else blocks.set(key, [i])
   })
   for (const list of blocks.values()) {
@@ -399,8 +400,8 @@ async function decals(data: CityData, bin: ArrayBuffer, layerAt: (x: number, z: 
     if (Math.abs(a[0]) < HALF && Math.abs(a[1]) < HALF && trail(a[0], a[1], a[0] + Math.sin(t) * l, a[1] + Math.cos(t) * l, r.range(0.35, 0.7))) done++
   }
   await breathe()
-  along(19, 0.34, (x, z, h) => { const b = r.range(0.5, 1.7), [px, pz] = shift(x, z, h, r.range(-0.9, 0.9)); put(DECAL.patch, px, pz, r.chance(0.8) ? h : h + Math.PI / 2, r.chance(0.3) ? r.range(6, 15) : r.range(1, 4.5), b, 0.003) })
-  along(13, 0.36, (x, z, h) => { const [px, pz] = shift(x, z, h, r.range(-1.6, 1.6)); put(DECAL.crack, px, pz, r.chance(0.62) ? h + r.range(-0.1, 0.1) : h + Math.PI / 2 + r.range(-0.25, 0.25), r.range(2.2, 7.5), 0.6, 0.0045) })
+  along(16, 0.42, (x, z, h) => { const b = r.range(0.5, 1.7), [px, pz] = shift(x, z, h, r.range(-0.9, 0.9)); put(DECAL.patch, px, pz, r.chance(0.8) ? h : h + Math.PI / 2, r.chance(0.3) ? r.range(6, 15) : r.range(1, 4.5), b, 0.003) })
+  along(11, 0.48, (x, z, h) => { const [px, pz] = shift(x, z, h, r.range(-1.6, 1.6)); put(DECAL.crack, px, pz, r.chance(0.62) ? h + r.range(-0.1, 0.1) : h + Math.PI / 2 + r.range(-0.25, 0.25), r.range(2.2, 7.5), 0.6, 0.0045) })
   await breathe()
   along(60, 0.12, (x, z, h) => put(DECAL.skid, x, z, h + r.range(-0.03, 0.03), r.range(5, 14), 1.8, 0.005))
   for (const [x, z, h] of data.parking) if (r.chance(0.5)) { const k = r.chance(0.8) ? 1.2 : -1, [px, pz] = [x + Math.sin(h) * k * r.range(0.8, 1.2), z + Math.cos(h) * k * r.range(0.8, 1.2)]; put(DECAL.oil, px + r.range(-0.2, 0.2), pz + r.range(-0.2, 0.2), r.range(0, 3), r.range(0.5, 1.5), r.range(0.4, 1), 0.006) }
@@ -459,9 +460,9 @@ async function decals(data: CityData, bin: ArrayBuffer, layerAt: (x: number, z: 
   return inBlocks(w.geometry('normal', 'aExt'))
 }
 
-/** Rectangles sorted into squares of 160 m, so that a page draws only its own; inside a square they keep their order: the later one lies on top. */
+/** Rectangles sorted into squares of 100 m, so that a page draws only its own; inside a square they keep their order: the later one lies on top. */
 function inBlocks(geometry: THREE.BufferGeometry): { geometry: THREE.BufferGeometry; ranges: Range[] } {
-  const S = 160, p = geometry.getAttribute('position').array, count = p.length / 12, blocks = new Map<number, number[]>()
+  const S = 100, p = geometry.getAttribute('position').array, count = p.length / 12, blocks = new Map<number, number[]>()
   for (let i = 0; i < count; i++) { const key = Math.floor((p[i * 12]! + p[i * 12 + 6]!) / 2 / S) * 4096 + Math.floor((p[i * 12 + 2]! + p[i * 12 + 8]!) / 2 / S), list = blocks.get(key); if (list) list.push(i); else blocks.set(key, [i]) }
   const index = new Uint32Array(count * 6), ranges: Range[] = []
   let at = 0

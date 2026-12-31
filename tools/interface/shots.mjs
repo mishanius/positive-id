@@ -21,12 +21,12 @@ const SIZES = {
   tablet: { w: 768, h: 1024, dpr: 1, touch: true }, tabletside: { w: 1180, h: 820, dpr: 1, touch: true },
   laptop: { w: 1280, h: 720, dpr: 1 }, desk: { w: 1920, h: 1080, dpr: 1 }, big: { w: 2560, h: 1440, dpr: 1 },
 }
-const STATES = ['loading', 'waiting', 'menu', 'menu-how', 'menu-settings', 'menu-credits', 'brief', 'search', 'sure', 'locked', 'blocked', 'lost', 'flight', 'flightblocked', 'hit', 'killed', 'late', 'report', 'empty', 'paused', 'won', 'lostunarmed', 'lostfuel']
+const STATES = ['loading', 'waiting', 'menu', 'menu-how', 'menu-settings', 'menu-credits', 'brief', 'search', 'guide', 'sure', 'locked', 'blocked', 'lost', 'flight', 'flightblocked', 'hit', 'killed', 'late', 'report', 'empty', 'paused', 'won', 'lostunarmed', 'lostfuel']
 const [sizes = 'upright', states = 'all', stills = 'bright'] = process.argv.slice(2)
 // what has to be seen: a state that hides something important is a fault, however tidy it looks
 const PLAY = ['.arm', '.pip', '.time', '.armed', '.count', '.killed i', '.film button', '.thumb', '.map', '.fire']
 const MUST = {
-  search: [], sure: ['WEAPON CONFIRMED'], locked: ['LOCKED', 'WEAPON CONFIRMED', '.corner'], blocked: ['VIEW BLOCKED', '.corner'], lost: ['LOCK LOST'],
+  search: ['AMBER AREAS ON THE MAP: LOOK THERE'], guide: ['.guide svg', '.guide span'], sure: ['WEAPON CONFIRMED'], locked: ['LOCKED', 'WEAPON CONFIRMED', '.corner'], blocked: ['VIEW BLOCKED', '.corner'], lost: ['LOCK LOST'],
   flight: ['LASER ON: KEEP IT ON TARGET', 'SEC', '.ring', '.corner'], flightblocked: ['LASER BLOCKED', 'VIEW BLOCKED', '.ring', '.corner'], hit: ['TARGET HIT'],
   killed: ['UNARMED PERSON KILLED', '1 / 3'], late: ['1 ARMED LEFT', '3 / 3'], report: ['REPORT: ARMED MAN CLOSE TO YOUR CROSS'], empty: ['MISSED', '0 LEFT'],
 }
@@ -39,7 +39,7 @@ const measure = ({ notch, touch, must }) => {
   // what a scrolling list hides is not there
   const visible = (e) => { const r = e.getBoundingClientRect(), s = e.closest('.scroll, .rows')?.getBoundingClientRect(); return s ? { left: r.left, right: r.right, width: r.width, top: Math.max(r.top, s.top), bottom: Math.min(r.bottom, s.bottom), get height() { return this.bottom - this.top } } : r }
   const name = (e) => (e.textContent || e.getAttribute('aria-label') || e.className).trim().slice(0, 24)
-  const boxes = [...document.querySelectorAll('.hud button, .hud .lens, .hud .choice label')].filter(shown).map((e) => ({ e, n: name(e), r: visible(e) })).filter((b) => b.r.width > 1 && b.r.height > 1)
+  const boxes = [...document.querySelectorAll('.hud button, .hud .lens, .hud .map, .hud .choice label')].filter(shown).map((e) => ({ e, n: name(e), r: visible(e) })).filter((b) => b.r.width > 1 && b.r.height > 1)
   if (touch) for (const b of boxes) if (b.r.width < 47.5 || b.e.offsetHeight < 47.5) out.push(`button ${b.n}: ${b.r.width.toFixed(0)} x ${b.r.height.toFixed(0)}`)
   const joined = (a, b) => a.e.parentElement === b.e.parentElement && /film|rows|list|choice/.test(a.e.parentElement.className)
   if (touch) for (const [i, a] of boxes.entries()) for (const b of boxes.slice(i + 1)) {

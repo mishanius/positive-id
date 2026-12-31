@@ -12,7 +12,7 @@ import numpy as np
 from PIL import Image
 
 from meshes import ATLAS
-from rig import BODY, CACHE, ID
+from rig import BODY, CACHE
 
 SIZE = 1024
 MEAN = 0.4

@@ -88,8 +88,8 @@ const LEAF = /* glsl */ `
 int species = int(vKind + .5) / 2; vec4 trait = uTrait[species];
 vec3 leaf = mix(uDark[species], uLight[species], tone); leaf = mix(leaf, uYoung[species], .55 * young * tone);
 // each tree has its own green: dark and bluish, fresh, dusty grey, or yellow from the dry summer
-vec3 own = vTint.w < .34 ? vec3(.72, .8, .86) : vTint.w < .62 ? vec3(1.02, 1.08, .92) : vTint.w < .82 ? vec3(1.3, 1.16, 1.12) : vec3(1.62, 1.3, .8);
-leaf *= mix(vec3(1.), own, trait.x) * (.82 + .4 * vTint.x);
+vec3 own = vTint.w < .34 ? vec3(.72, .8, .86) : vTint.w < .62 ? vec3(.98, 1.02, .9) : vTint.w < .82 ? vec3(1.16, 1.06, 1.06) : vec3(1.34, 1.1, .78);
+leaf *= mix(vec3(1.), own, trait.x) * (.8 + .34 * vTint.x);
 // a palm whose heart has died is brown; a bush in flower is pink
 if (vTint.z > trait.y) leaf = mix(vec3(.06, .04, .022), vec3(.27, .185, .1), clamp(tone, 0., 1.));
 if (vTint.z < trait.z) leaf = mix(leaf, vTint.x < .6 ? vec3(.5, .035, .2) : vec3(.62, .34, .3), smoothstep(.52, .68, tone) * smoothstep(.25, .6, shade));
@@ -97,8 +97,8 @@ if (wood) { leaf = mix(vec3(.05, .042, .034), mix(vec3(.2, .16, .12), vec3(.24, 
 else if (dry) { leaf = mix(vec3(.07, .045, .025), vec3(.3, .2, .11), clamp(tone, 0., 1.)); s.roughness = .8; s.translucency = .15; }
 else { s.translucency = trait.w; s.roughness = uGloss[species]; }
 s.albedo = leaf * mix(.17, .98, shade); s.ao = mix(.12, 1., shade);
-// leaves are about as warm as the air, those in the shade cooler; wood keeps a little of the day
-s.heat = wood ? -.5 : -2.9 + .8 * tone; s.sunWarm = wood ? 6. : 3.; s.mirror = .04;
+// by day leaves drink and stay cooler than the air, most of all in the shade; by night they keep the air's temperature. Wood keeps a little of the day
+s.heat = wood ? -.5 : mix(-2.9 + .8 * tone, .5 + .5 * shade, sfNight); s.sunWarm = wood ? 6. : 3.; s.mirror = .04;
 `
 
 export class Trees {

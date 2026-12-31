@@ -19,8 +19,9 @@ class Map {
   u = 0; v = 0; halfU = 1; halfV = 1; low = 0; high = 1
   private stepU = 0; private stepV = 0
 
-  constructor(public size: number) {
-    const depth = new THREE.DepthTexture(size, size, THREE.UnsignedIntType)
+  /** `short`: sixteen bits for the depth. That is half a centimetre here, and half the memory */
+  constructor(public size: number, short: boolean) {
+    const depth = new THREE.DepthTexture(size, size, short ? THREE.UnsignedShortType : THREE.UnsignedIntType)
     depth.minFilter = depth.magFilter = THREE.NearestFilter
     // only the depth is wanted; the smallest colour that a target can have goes with it
     this.target = new THREE.WebGLRenderTarget<THREE.Texture>(size, size, { format: THREE.RedFormat, depthTexture: depth, depthBuffer: true, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter })
@@ -65,8 +66,6 @@ export class SunShadow {
 
   /** the fine map is good enough for everything in the picture */
   private alone = false
-  /** a phone has no memory for a second one and takes it as it is */
-  single = false
 
   /** nothing in the city is higher */
   roof = 150
@@ -104,13 +103,14 @@ export class SunShadow {
   /** no shadows at all: the last way for a machine that can do nothing else */
   private off = false
 
-  constructor(size: number) { this.off = size === 0; this.fine = new Map(size || 256); this.wide = new Map((size || 256) / 2) }
+  /** `single`: a phone has no memory for a second map and takes the one as it is */
+  constructor(size: number, private readonly single: boolean) { this.off = size === 0; this.fine = new Map(size || 256, single); this.wide = new Map((size || 256) / 2, single) }
 
   setSize(size: number): void {
     this.off = size === 0
     if (!size || size === this.fine.size) return
     for (const m of [this.fine, this.wide]) { m.target.depthTexture?.dispose(); m.target.dispose() }
-    this.fine = new Map(size); this.wide = new Map(size / 2)
+    this.fine = new Map(size, this.single); this.wide = new Map(size / 2, this.single)
   }
 
   /** where the picture's corner rays pass the two heights, seen from the sun */

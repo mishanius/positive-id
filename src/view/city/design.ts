@@ -28,6 +28,8 @@ export interface Wall {
 }
 export interface Style {
   wall: RGB; accent: RGB; trim: RGB; stone: RGB
+  /** the parapets of the balconies: large, and the first thing an owner paints in another colour */
+  front: RGB
   /** the lowest floors that are clad in stone; 99: all */
   stoneFloors: number
   /** 0 none, 1 painted, 2 standing out from the wall */
@@ -108,11 +110,14 @@ function makeStyle(b: Building, r: Rand, own: Rand): Style {
   const again = own.next(), base = b.kind === 'villa' || b.roof === 'tiled' ? own.pick([WALL[0]!, WALL[0]!, WALL[1]!, WALL[2]!, WALL[6]!, lin(0.5, 0.33, 0.24), lin(0.52, 0.42, 0.2), lin(0.42, 0.32, 0.24)]) : again < 0.62 ? WALL[c]! : mix(WALL[c]!, WALL[own.int(3)]!, own.range(0.35, 0.85))
   const wall = shade(mix(base, [0.72, 0.68, 0.6], own.range(0, 0.14)), own.range(0.93, 1.035))
   const accents: RGB[] = [shade(wall, 0.86), lin(0.4, 0.39, 0.36), lin(0.36, 0.26, 0.17), lin(0.44, 0.27, 0.17), shade(wall, 0.8), lin(0.5, 0.42, 0.28), lin(0.3, 0.3, 0.3)]
+  // bolder ones, from the seventies and from the last renovation
+  const bold: RGB[] = [lin(0.40, 0.21, 0.12), lin(0.48, 0.35, 0.15), lin(0.21, 0.28, 0.34), lin(0.26, 0.31, 0.23), lin(0.15, 0.145, 0.14), lin(0.30, 0.19, 0.13), lin(0.42, 0.42, 0.40), lin(0.47, 0.30, 0.22)]
+  const loud = own.next(), accent = c === 5 ? BAND : loud < 0.34 ? own.pick(bold) : own.chance(0.6) ? accents[r.int(accents.length)]! : own.pick(accents)
   const railDice = r.next()
   const rail = tall ? (railDice < 0.45 ? 'glass' : railDice < 0.7 ? 'solid' : railDice < 0.88 ? 'half' : 'bars') : railDice < 0.66 ? 'solid' : railDice < 0.82 ? 'half' : railDice < 0.94 ? 'bars' : 'glass'
   const deck = own.next(), tone = own.int(4)
   return {
-    wall, accent: c === 5 ? BAND : own.chance(0.6) ? accents[r.int(accents.length)]! : own.pick(accents), stone: shade(r.pick(STONE), own.range(0.95, 1.05)),
+    wall, accent, front: own.chance(0.22) ? lin(0.62, 0.61, 0.57) : own.chance(0.24) ? accent : wall, stone: shade(r.pick(STONE), own.range(0.95, 1.05)),
     trim: c === 5 ? BAND : own.chance(0.5) ? shade(wall, 1.06) : own.pick([lin(0.62, 0.6, 0.54), lin(0.42, 0.4, 0.36), shade(wall, 0.87)]),
     stoneFloors: c === 4 ? 1 + r.int(3) : tall && c !== 3 && c !== 7 && c !== 0 && r.chance(0.5) ? 99 : 0,
     band: c === 5 ? 2 : r.chance(0.36) ? 0 : r.chance(0.55) ? 2 : 1,

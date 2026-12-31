@@ -8,8 +8,8 @@ import numpy as np
 from shapes import assemble, blob, box, left, move, of, part, plate, ring_faces, srgb, strap, sweep
 from rig import about, unit
 
-STEEL, STEEL_LIGHT = srgb(44, 45, 49), srgb(70, 71, 75)
-WOOD, WOOD_DARK = srgb(150, 86, 42), srgb(80, 42, 25)
+STEEL, STEEL_LIGHT = srgb(36, 37, 40), srgb(58, 59, 63)
+WOOD, WOOD_DARK = srgb(106, 62, 38), srgb(58, 34, 24)
 BLACK, RUBBER = srgb(28, 28, 30), srgb(38, 38, 38)
 OLIVE, ALUMINIUM = srgb(82, 88, 58), srgb(176, 180, 184)
 X, Y, Z = np.eye(3)
@@ -95,18 +95,18 @@ def umbrella_open(ribs=8, radius=0.54):
             t = 2 * np.pi * i / n
             rib = i % 2 == 0
             r = radius * q * (1.0 if rib else 0.955)
-            y = top - drop * q ** 1.9 + (0 if rib else 0.018 * q)
+            y = top - drop * q ** 1.9 + (0 if rib else 0.026 * q - 0.012 * (1 - q))
             p.append((np.cos(t) * r, y, np.sin(t) * r))
     f = [(0, 1 + (i + 1) % n, 1 + i) for i in range(n)]
     f += [tuple(1 + v for v in t) for t in ring_faces(m, n)]
     p = np.array(p)
     cloth = part(p, f, srgb(186, 186, 186), 1.0)
     # the panels are a little darker near the rim and in the folds
-    cloth[2][:, :3] *= np.concatenate([[1.0], np.repeat(1 - 0.18 * rings ** 2, n) * np.tile([1.04, 0.94], len(rings) * ribs)])[:, None]
+    cloth[2][:, :3] *= np.concatenate([[1.0], np.repeat(1 - 0.18 * rings ** 2, n) * np.tile([0.86, 1.06], len(rings) * ribs)])[:, None]
     under = part(p - [0, 0.006, 0], [t[::-1] for t in f], srgb(120, 120, 120), 1.0)
     hook = [(0, -0.05, 0), (0, -0.1, 0), (0, -0.14, 0.012), (0, -0.155, 0.04), (0, -0.14, 0.068)]
     return assemble([cloth, of(sweep([(0, -0.05, 0), (0, top + 0.05, 0)], [0.0065, 0.004], 5, STEEL_LIGHT), 0.4), of(sweep(hook, 0.012, 6, WOOD_DARK), 0.5)]
-                    + [under], crease=50)
+                    + [under], crease=9)
 
 
 def umbrella_closed():
@@ -197,8 +197,13 @@ def backpack():
                     + [of(s, 0.8) for s in straps], crease=60)
 
 
+def phone():
+    """at the ear; x is towards the cheek"""
+    return assemble([of(box((-0.005, -0.077, -0.037), (0.004, 0.077, 0.037), BLACK * 0.6), 0.25), of(box((0.004, -0.072, -0.033), (0.0055, 0.072, 0.033), srgb(20, 22, 28)), 0.1)])
+
+
 THINGS = {'rifle': rifle, 'launcher': launcher, 'machinegun': machinegun, 'umbrella': umbrella_open, 'umbrellaClosed': umbrella_closed, 'guitarCase': guitar_case,
-          'broom': broom, 'surfboard': surfboard, 'tube': tube, 'beachChair': beach_chair, 'shoppingBags': shopping_bags, 'backpack': backpack}
+          'broom': broom, 'surfboard': surfboard, 'tube': tube, 'beachChair': beach_chair, 'shoppingBags': shopping_bags, 'backpack': backpack, 'phone': phone}
 
 HELD = [0, 0, 0, 0, 0, 0, 1]
 
@@ -225,6 +230,8 @@ POSES = {
     'beachChair': ('handR', {'*': HELD}),
     'shoppingBags': ('handR', {'*': HELD}),
     'backpack': ('back', {'*': HELD}),
+    # not in the contract: whoever phones with empty hands has one
+    'phone': ('handR', {'*': tilt(X, -28, (0.014, 0.012, 0.004))}),
 }
 
 if __name__ == '__main__':

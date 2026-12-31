@@ -4,7 +4,7 @@
  */
 import * as THREE from 'three'
 import { VEHICLES, type CityData, type TrafficState, type VehicleKind, type VehiclesData } from '../../contracts.ts'
-import { needed, surfaceMaterial } from '../surface.ts'
+import { needed, shared, surfaceMaterial } from '../surface.ts'
 import { Budget, few, join, loadPicture, loadShapes, type Shape } from './files.ts'
 
 /** vehicles.json holds a little more than the contract asks for: the picture, the flat part of the roof (z from, z to, half width, height), and more models of the same kind */
@@ -65,12 +65,14 @@ if (uRoof.w > 0. && paint > .5 && up > .8 && vOwn.y > uRoof.w && abs(id - .3) < 
   vec2 q = vec2(abs(vOwn.x) - uRoof.z, abs(vOwn.z - (uRoof.x + uRoof.y) * .5) - (uRoof.y - uRoof.x) * .5); float in_ = smoothstep(.012, -.012, length(max(q + .06, 0.)) - .06);
   if (in_ > .5) { glass = id < .34 ? 1. : 0.; paint = 0.; s.albedo = mix(vec3(.012), vec3(.36, .31, .24), dust * .06); s.metal = 0.; s.clearcoat = glass < .5 ? .8 : 0.; }
 }
-if (glass > .5) { s.roughness = .05 + .5 * dust * dust; s.albedo *= .9; }
+// a window has two faces that mirror
+if (glass > .5) { s.roughness = .05 + .4 * dust * dust; s.albedo *= .9; s.clearcoat = 1. - .5 * dust; }
 // °C against the air
-s.sunWarm = mix(4., 16., up) * mix(1., .6, glass); s.mirror = .04; s.heat = .3 + 45. * vColor.b * warm;
+// thin metal: hot in the sun, cold an hour after sunset
+s.sunWarm = mix(4., 16., up) * mix(1., .6, glass) * (1. - .9 * sfNight); s.mirror = .04; s.heat = .3 + 45. * vColor.b * warm;
 if (glass > .5) { s.mirror = .15; s.heat = -.5 + 3. * warm; }
 if (vRim > 0.) { // tread and rim: rims glow a little after braking
-  float tyre = smoothstep(1.64, 1.7, vRim); s.sunWarm = 6.; s.heat = mix(5. * warm + 20. * brakes * warm, 12. * warm, tyre); s.roughness = mix(.45, .92, tyre); if (tyre > .5) s.albedo = min(s.albedo, vec3(.05)) + .012 * dust;
+  float tyre = smoothstep(1.64, 1.7, vRim); s.sunWarm = 5. * (1. - .8 * sfNight); s.heat = mix(5. * warm + 20. * brakes * warm, 12. * warm, tyre); s.roughness = mix(.45, .92, tyre); if (tyre > .5) s.albedo = min(s.albedo, vec3(.05)) + .012 * dust;
 }
 // lamps
 if (vColor.a < .4) s.emission = vec3(1., .035, .02) * (brakes * 1.6 + lights * sfNight * .35);
@@ -78,17 +80,40 @@ else if (vColor.a < .7) { s.roughness = .12; s.emission = vec3(1., .9, .72) * li
 if (vCar.z < -.5) { // a burnt wreck: soot, rust and grey ash, no glass any more, hot for minutes
   float fire = -vCar.z - 1., n = sfFbm(vOwn.xz * 3. + vOwn.y * 2. + id * 40.);
   float open_ = max(vColor.g, smoothstep(.5, 0., vOwn.y)), ash = smoothstep(.45, .8, n) * up, rust = smoothstep(.4, .7, sfNoise(vOwn * 4.3 + id * 20.));
-  s.albedo = mix(vec3(.011, .0105, .01), vec3(.085, .042, .024), rust * .5); s.albedo = mix(s.albedo, vec3(.2, .195, .185), ash * .45) * (.6 + .5 * luminance(c)); if (vColor.g > .5) s.albedo = vec3(.004);
+  s.albedo = mix(vec3(.011, .0105, .01), vec3(.05, .032, .023), rust * .45); s.albedo = mix(s.albedo, vec3(.2, .195, .185), ash * .45) * (.6 + .5 * luminance(c)); if (vColor.g > .5) s.albedo = vec3(.004);
   s.roughness = .96; s.clearcoat = 0.; s.metal = 0.; s.mirror = .03; s.sunWarm = 9.;
   // embers only where one looks inside; the shell is hot all over and cools in minutes
-  s.heat = fire * (110. + 190. * n + 120. * open_); s.emission = vec3(1., .24, .035) * pow(fire, 3.) * open_ * smoothstep(.45, .8, sfNoise(vOwn * 7. + sfTime * .4)) * .5;
+  s.heat = fire * (110. + 190. * n + 120. * open_); s.emission = vec3(1., .22, .03) * pow(fire, 5.) * vColor.g * smoothstep(.55, .85, sfNoise(vOwn * 5. + vec3(0., -sfTime * .5, 0.))) * .3;
 }
 `
 
 interface Batch { meshes: THREE.Mesh<THREE.InstancedBufferGeometry>[]; data: Record<'aPlace' | 'aState' | 'aLook' | 'aSize', THREE.InstancedBufferAttribute>; count: number; triangles: number }
 
+/** the headlamps of driving cars on the road: the picture under this card is multiplied by how much brighter it gets, so nothing shows by day */
+const beam = {
+  vertex: /* glsl */ `
+attribute vec4 aPlace; varying vec2 vAt; varying float vAway;
+void main() {
+  vAt = vec2(position.x * 5.5, position.y * 27. + 2.1); float c = cos(aPlace.w), s = sin(aPlace.w); vec3 P = aPlace.xyz + vec3(vAt.x * c + vAt.y * s, .17, vAt.y * c - vAt.x * s);
+  vAway = distance(P, cameraPosition); gl_Position = projectionMatrix * viewMatrix * vec4(P, 1.);
+}`,
+  fragment: /* glsl */ `
+uniform vec3 sfSh[9], sfSunColor, sfSunDir; uniform int sfMode; uniform float sfNight; varying vec2 vAt; varying float vAway;
+void main() {
+  float light = 0.;
+  for (int i = -1; i < 2; i += 2) { vec2 q = vec2(vAt.x - .62 * float(i), vAt.y - 2.1); float r = length(q) + .6, side = q.x / r * 3.1; light += exp(-side * side) * smoothstep(0., 3.5, q.y) * 34. / (r * r + 38.) * smoothstep(27., 12., q.y); }
+  vec3 there = sfSh[0] + sfSh[1] + sfSunColor * max(sfSunDir.y, 0.) / 3.14159;
+  gl_FragColor = vec4(sfMode == 0 ? vec3(1., .93, .8) * light * .0016 * smoothstep(.2, .5, sfNight) / max(dot(there, vec3(.333)), 1e-6) : vec3(0.), 0.);
+}`,
+}
+
 export class Vehicles {
   readonly object = new THREE.Group()
+  private readonly beams = new THREE.Mesh(new THREE.InstancedBufferGeometry(), new THREE.ShaderMaterial({
+    name: 'headlamps', uniforms: { sfSh: shared.sfSh, sfSunColor: shared.sfSunColor, sfSunDir: shared.sfSunDir, sfMode: shared.sfMode, sfNight: shared.sfNight }, vertexShader: beam.vertex, fragmentShader: beam.fragment,
+    transparent: true, depthWrite: false, toneMapped: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.DstColorFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
+  }))
+  private readonly lamps = new THREE.InstancedBufferAttribute(new Float32Array(4 * 128), 4)
   /** by kind, then model, then level */
   private readonly kinds: { batches: Batch[][]; size: [number, number, number, number]; radius: number }[] = []
   private far!: Batch
@@ -116,6 +141,9 @@ export class Vehicles {
       })
     }
     made.far = made.boxes()
+    const { beams, lamps } = made, card = new THREE.PlaneGeometry(2, 1).translate(0, 0.5, 0)
+    beams.geometry.index = card.index; beams.geometry.setAttribute('position', card.getAttribute('position')); beams.geometry.setAttribute('aPlace', lamps.setUsage(THREE.DynamicDrawUsage)); beams.geometry.instanceCount = 0
+    beams.geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e5); beams.frustumCulled = false; beams.visible = false; made.object.add(beams)
     made.weight = made.kinds.map((k) => [...k.batches[0]!.map((b) => b.triangles), made.far.triangles])
     return made
   }
@@ -179,6 +207,7 @@ export class Vehicles {
     if (this.scale.length < n) { const b = new Float32Array(traffic.x.length).fill(-1); b.set(this.burnt); this.burnt = b; this.scale = new Float32Array(b.length); this.seen = new Uint8Array(b.length) }
     for (const b of all) b.count = 0
     budget.clear()
+    let lit = 0; const lamps = this.lamps.array, dark = shared.sfNight.value > 0.2 && shared.sfMode.value === 0
     for (let i = 0; i < n; i++) {
       const x = traffic.x[i]!, y = traffic.y[i]!, z = traffic.z[i]!, k = traffic.kind[i]!, kind = this.kinds[k]!, seen = needed(x, y + kind.size[1] / 2, z, kind.radius)
       if (!traffic.wrecked[i]) this.burnt[i] = -1; else if (this.burnt[i]! < 0) this.burnt[i] = time
@@ -194,6 +223,7 @@ export class Vehicles {
       const kind = this.kinds[traffic.kind[i]!]!, scale = this.scale[i]! / stretch
       let level = seen === 1 ? 2 : 0
       while (level < FAR && scale < FROM[level]!) level++
+      if (dark && lit < 128 && traffic.speed[i]! > 0.05 && !traffic.wrecked[i]) { const k = lit++ * 4; lamps[k] = traffic.x[i]!; lamps[k + 1] = traffic.y[i]!; lamps[k + 2] = traffic.z[i]!; lamps[k + 3] = traffic.heading[i]! }
       const id = (i * 0.61803399) % 1, models = kind.batches, b = level === FAR ? this.far : models[level > 1 ? 0 : Math.floor(((i * 0.754877) % 1) * models.length)]![level]!
       if (b.count >= b.data.aPlace.count) this.grow(b, b.data.aPlace.count * 2)
       const k = b.count++ * 4, place = b.data.aPlace.array, state = b.data.aState.array, look = b.data.aLook.array, colour = traffic.colour[i]!
@@ -202,6 +232,8 @@ export class Vehicles {
       look[k] = colour >> 16; look[k + 1] = (colour >> 8) & 255; look[k + 2] = colour & 255; look[k + 3] = id * 255
       if (level === FAR) b.data.aSize.array.set(kind.size, k)
     }
+    this.beams.visible = lit > 0; this.beams.geometry.instanceCount = lit
+    if (lit) { this.lamps.clearUpdateRanges(); this.lamps.addUpdateRange(0, lit * 4); this.lamps.needsUpdate = true }
     for (const b of all) {
       for (const m of b.meshes) { m.visible = b.count > 0; m.geometry.instanceCount = b.count }
       if (b.count) for (const k of ['aPlace', 'aState', 'aLook', 'aSize'] as const) { if (k === 'aSize' && b !== this.far) continue; const a = b.data[k]; a.clearUpdateRanges(); a.addUpdateRange(0, b.count * 4); a.needsUpdate = true }

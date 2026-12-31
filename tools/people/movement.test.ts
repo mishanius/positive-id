@@ -24,7 +24,7 @@ test('nobody without a weapon moves as if he had one, and nothing harmless turns
   for (const clip of CLIPS.filter((c) => !/Rifle|standBed|leanWindow/.test(c))) for (const thing of CARRIED.filter((_, i) => !isWeapon(i))) {
     const to = movementOf(clip, thing)
     assert.doesNotMatch(to.clip, /Rifle/)
-    assert.ok(!isWeapon(CARRIED.indexOf(to.thing)))
+    assert.ok(!['rifle', 'launcher', 'machinegun'].includes(to.thing))
   }
 })
 

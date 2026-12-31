@@ -261,6 +261,11 @@ export interface HudState {
   unarmedLimit: 3
   drone: { altitude: number; heading: number; speed: number }
   sight: { azimuth: number; depression: number; range: number; lat: number; lon: number }
+  /**
+   * Areas on the small map in which armed people are thought to be: a circle each, round about and never exact. `x`, `z` is the middle of
+   * the circle, not the place of a person; `fresh` 1 right after a new report, falling to 0.
+   */
+  hints?: { x: number; z: number; r: number; fresh: number }[]
   /** the ground the camera sees, four corners x, z, for the small map */
   footprint: number[]
   messages: { text: string; tone: 'info' | 'good' | 'warn' | 'bad'; age: number }[]

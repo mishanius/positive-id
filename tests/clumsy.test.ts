@@ -18,6 +18,7 @@ test('clumsy hands: tapping, dragging, zooming, locking and firing at random nev
       if (rng.chance(0.05)) c.zoom = Math.exp(rng.range(-3, 3))
       if (rng.chance(0.1)) { c.panX = rng.range(-2, 2); c.panY = rng.range(-2, 2) }
       if (rng.chance(0.03)) c.lock = true
+      if (rng.chance(0.01)) game.goto(rng.range(-900, 900), rng.range(-900, 900))
       if (rng.chance(0.01)) c.circle = (rng.int(3) - 1) as -1 | 0 | 1
       if (rng.chance(0.02)) game.fire()
       if (rng.chance(0.002)) { const w = rng.range(320, 2600); game.screen(w, w * rng.range(0.4, 2.2)) }

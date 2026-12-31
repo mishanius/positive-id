@@ -19,14 +19,16 @@ export interface Control {
   tap: boolean; tapX: number; tapY: number
   /** a click: lock what is under the cross, or let go */
   lock: boolean
+  /** a tap on the small map: fly there, and widen the view so that the area can be seen */
+  go: boolean; goX: number; goZ: number
   fire: boolean
   circle: -1 | 0 | 1
 }
 export const still = (): Control => ({
-  panX: 0, panY: 0, drag: false, fromX: 0, fromY: 0, toX: 0, toY: 0, zoom: 1, pinch: 1, pinchX: 0, pinchY: 0, tap: false, tapX: 0, tapY: 0, lock: false, fire: false, circle: 0,
+  panX: 0, panY: 0, drag: false, fromX: 0, fromY: 0, toX: 0, toY: 0, zoom: 1, pinch: 1, pinchX: 0, pinchY: 0, tap: false, tapX: 0, tapY: 0, lock: false, go: false, goX: 0, goZ: 0, fire: false, circle: 0,
 })
 /** Forgets what happens only once; what is held down stays. */
-export function settle(c: Control): void { c.panX = c.panY = c.fromX = c.fromY = c.toX = c.toY = c.pinchX = c.pinchY = 0; c.zoom = c.pinch = 1; c.drag = c.tap = c.lock = c.fire = false }
+export function settle(c: Control): void { c.panX = c.panY = c.fromX = c.fromY = c.toX = c.toY = c.pinchX = c.pinchY = 0; c.zoom = c.pinch = 1; c.drag = c.tap = c.lock = c.go = c.fire = false }
 
 /**
  * Something the camera can follow: its middle, its speed, whether anything of it can be seen past the buildings, and how far
@@ -39,8 +41,8 @@ export interface Mark { kind: 'person' | 'car'; id: number }
 export const WIDE = 30, NARROW = 0.45
 /** seconds without view before the lock says so, and seconds after that in which it comes back by itself */
 const PATIENCE = 0.6, MEMORY = 2
-/** how long the camera glides to a place that was tapped */
-const GLIDE = 0.25
+/** seconds the camera glides to a place that was tapped, in the picture and on the small map */
+const GLIDE = 0.25, JOURNEY = 0.6
 const SPEED = 45, FAST = 110
 
 /** The aircraft on its circle, the camera that holds a spot of ground, and the lock that follows a target. */
@@ -72,7 +74,7 @@ export class Drone {
   private goal: Vec3 = [0, 0, 0]
   /** angles the cross still has to go: right, up; and the start and the seconds of a glide */
   private right = 0; private up = 0
-  private right0 = 0; private up0 = 0; private gliding = -1
+  private right0 = 0; private up0 = 0; private gliding = -1; private glide = GLIDE
   private zoom = 14
   private vx = 0; private vz = 0
   /** from the middle of the target to the part of it that is in view */
@@ -233,8 +235,9 @@ export class Drone {
     this.right = this.up = 0; this.gliding = -1
   }
 
-  /** From here the cross glides to a new goal in a quarter of a second. */
-  private glideTo(x: number, y: number, z: number): void {
+  /** From here the cross glides to a new goal. */
+  private glideTo(x: number, y: number, z: number, seconds = GLIDE): void {
+    this.glide = seconds
     this.goal[0] = x; this.goal[1] = y; this.goal[2] = z
     this.lag()
     this.right0 = this.right; this.up0 = this.up; this.gliding = 0
@@ -270,6 +273,13 @@ export class Drone {
     // the mouse in the lock: small movements are ignored, a strong push takes the camera away
     this.push = this.push * Math.exp(-dt / 0.3) + flat(c.panX, c.panY)
     if (this.mark && this.push > (this.state === 'locked' ? 0.4 : 0.06)) this.drop()
+    if (c.go) {
+      if (this.mark) this.drop()
+      const at: Vec3 = [c.goX, 0, c.goZ]
+      this.fence(at)
+      this.glideTo(at[0], this.world.ground.height(at[0], at[2]), at[2], JOURNEY)
+      if (this.zoom < 6) this.zoom = 8
+    }
     if (c.lock || c.tap) {
       const x = c.tap ? c.tapX : 0, y = c.tap ? c.tapY : 0, m = c.lock && this.mark ? null : find(x, y, c.tap)
       if (m && !(this.mark && m.kind === this.mark.kind && m.id === this.mark.id)) this.take(m, prey(m))
@@ -283,7 +293,7 @@ export class Drone {
     if (this.state === 'lost' && (this.sinceLost += dt) > 2.5) this.state = 'off'
 
     if (this.gliding >= 0) {
-      const left = 1 - smooth((this.gliding += dt) / GLIDE)
+      const left = 1 - smooth((this.gliding += dt) / this.glide)
       this.right = this.right0 * left; this.up = this.up0 * left
       if (left <= 0) this.gliding = -1
     } else {

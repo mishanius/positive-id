@@ -46,12 +46,14 @@ vec4 look = uLook[cell]; vec3 tint = vColor.rgb;
 if (tint.r > .9 && tint.g < .1 && tint.b > .9) tint = uOwn[int(vSeed * 97.) % OWNS]; else if (tint.r < .1 && tint.g > .9 && tint.b > .9) tint = uSecond[int(vSeed * 61.) % SECONDS];
 s.albedo = texture(tAtlas, vUv).rgb * tint; s.ao = vColor.a; s.roughness = look.x; s.metal = look.y; s.sunWarm = look.z; s.mirror = look.w;
 s.heat = uWarm[cell] + (cell == 0 ? uPaintWarm : 0.);
+// thin metal, plastic and cloth forget the day at once, stone and wood do not
+if (cell != 5 && cell != 7) s.sunWarm *= 1. - .85 * sfNight;
 // years on a roof: dust on what faces up, dirt towards the ground
 float up = max(vNormal.y, 0.), dirt = sfNoise(vOwn * 3.1 + vSeed * 70.);
 s.albedo = mix(s.albedo, vec3(.42, .37, .29) * (.4 + luminance(s.albedo)), up * .3 * dirt * (cell == 12 ? .3 : 1.));
 s.albedo *= mix(.62 + .3 * dirt, 1., smoothstep(0., .35, vOwn.y));
 if (cell == 8) s.translucency = .4;
-if (cell == 11) { s.translucency = .2; s.heat += .6 * dirt; }
+if (cell == 11) { s.translucency = .2; s.heat = mix(s.heat + .6 * dirt, .6, sfNight); }
 if (cell == 10) {
   if (uSignal > .5) { // red, green, yellow in turn
     float t = fract(sfTime / 34. + vSeed), which = tint.r > .5 ? (tint.g > .2 ? 2. : 0.) : 1.; bool on = t < .48 ? which < .5 : t < .93 ? which == 1. : which > 1.5;

@@ -1,9 +1,10 @@
 import type { HudState, SensorMode, TimeOfDay, Vec3 } from '../contracts.ts'
 import { settle, still, WIDE } from '../sim/drone.ts'
-import { RAD } from '../sim/math.ts'
+import { RAD, TAU } from '../sim/math.ts'
 import { Simulation, STEP, type Town } from '../sim/simulation.ts'
 import type { Sizes } from '../sim/sizes.ts'
 import { MENU, MISSIONS, wave } from './missions.ts'
+import { type Area, Reports } from './reports.ts'
 
 type Tone = HudState['messages'][number]['tone']
 /** the mission is lost when more than this many unarmed people are dead */
@@ -11,7 +12,8 @@ const LIMIT = 3
 const MODES: SensorMode[] = ['day', 'whot', 'bhot']
 /** seconds between the last hit and the end of the mission: the player wants to see it */
 const ENDING = 3
-const WHERE = ['RIGHT', 'UP RIGHT', 'UP', 'UP LEFT', 'LEFT', 'DOWN LEFT', 'DOWN', 'DOWN RIGHT']
+/** field of view with which a mission begins: one can see an area and the people in it */
+const START = 9
 
 /** What the overlay shows before anything has happened. */
 export const nothing = (): HudState => ({
@@ -39,8 +41,7 @@ export class Game {
   /** counts down after the decisive hit */
   private ending = -1
   private pending: { at: number; text: string; tone: Tone }[] = []
-  /** seconds since the player last found or hit somebody */
-  private lonely = 0
+  private reports: Reports | null = null
   private confirmed = new Set<number>()
   private lockWas = 'off'
   private menuTime = 0
@@ -61,7 +62,7 @@ export class Game {
     this.sim.screen(this.width, this.height)
     h.phase = 'menu'; h.mission = { number: 0, name: '', brief: '', timeLeft: 0 }
     delete h.result; delete h.lostBecause
-    this.light = 'afternoon'; this.menuTime = 0
+    this.light = 'afternoon'; this.menuTime = 0; this.reports = null
     this.reset(0)
   }
 
@@ -75,18 +76,52 @@ export class Game {
     h.missiles.left = h.missiles.total = m.missiles
     delete h.result; delete h.lostBecause
     this.wave = 1
+    this.reports = new Reports(this.sim, m.hint, seed)
+    this.look()
     this.mode = m.light === 'night' ? 'whot' : 'day'
     this.reset(this.sim.armed.men.length)
   }
 
   private reset(armed: number): void {
     const h = this.hud
-    this.seconds = this.shots = this.hits = this.armedKilled = this.lonely = 0
+    this.seconds = this.shots = this.hits = this.armedKilled = 0
     this.ending = -1; this.pending = []; this.confirmed.clear(); this.lockWas = 'off'
     h.armed.left = h.armed.total = armed; h.unarmedKilled = 0; h.messages.length = 0
+    h.hints = this.reports?.areas ?? []
     h.missiles.inFlight = false; h.laser.on = h.laser.blocked = false
     settle(this.control); this.control.circle = 0
     this.show()
+  }
+
+  /**
+   * The mission begins over the area of an armed man: the nearest one that no house and no tree hides while the drone flies
+   * the first sixty degrees of its circle, about 40 seconds.
+   */
+  private look(): void {
+    const { sim } = this, { armed, drone } = sim, { world } = this.town, from = Math.atan2(drone.position[2] - drone.centre[1], drone.position[0] - drone.centre[0])
+    const far = (p: { x: number; z: number }): number => Math.hypot(p.x - armed.x, p.z - armed.z)
+    let best = -1, at: Area | null = null, angle = 0
+    for (const p of [...armed.men].sort((a, b) => far(a) - far(b)).slice(0, 3)) {
+      const area = this.reports!.about(p)
+      if (!area) continue
+      for (let i = 0; i < 24; i++) {
+        let free = -far(p) / 400
+        for (let k = 0; k < 6; k++) {
+          const a = from + (i / 24) * TAU + k * 0.2
+          if (!world.between(p.x, p.y + 1.2, p.z, area.x + Math.cos(a) * 1500, 1300, area.z + Math.sin(a) * 1500, true)) free += k ? 1 : 2
+        }
+        if (free > best) { best = free; at = area; angle = from + (i / 24) * TAU }
+      }
+    }
+    if (at) drone.place(at.x, at.z, angle, START * 1.6)
+    drone.screen(this.width, this.height)
+  }
+
+  /** The player has tapped on the small map. Not while a missile needs the locked target. */
+  goto(x: number, z: number): void {
+    const { drone, missile } = this.sim, c = this.control
+    if (this.hud.phase !== 'playing' || (missile.active && drone.mark)) return
+    c.go = true; c.goX = x; c.goZ = z
   }
 
   resume(): void { if (this.hud.phase === 'brief' || this.hud.phase === 'paused') this.hud.phase = 'playing' }
@@ -111,11 +146,12 @@ export class Game {
     if (h.phase !== 'playing') { settle(control); control.circle = 0 }
     if (h.phase === 'menu') this.wander()
     // while the player reads, the camera comes closer
-    if (h.phase === 'brief' && sim.drone.short > 6) control.pinch = 1 + 0.22 * STEP
+    if (h.phase === 'brief' && sim.drone.short > START) control.pinch = 1 + 0.2 * STEP
     const before = sim.events.length
     if (control.fire) { h.missiles.left--; this.shots++ }
     sim.step(control)
     settle(control)
+    this.reports?.step(STEP)
     if (h.phase === 'playing') this.rules(before)
     for (const m of h.messages) m.age += STEP
     while (h.messages.length && h.messages[0].age > 6) h.messages.shift()
@@ -140,14 +176,13 @@ export class Game {
     h.mission.timeLeft = Math.max(0, h.mission.timeLeft - STEP)
     this.armedKilled += armed; h.unarmedKilled += unarmed; h.armed.left -= armed
     if (impact) {
-      if (armed) { this.hits++; this.lonely = 0 }
+      if (armed) this.hits++
       if (unarmed) this.say(unarmed === 1 ? 'UNARMED PERSON KILLED' : `${unarmed} UNARMED PEOPLE KILLED`, 'bad')
       if (armed) this.say(armed === 1 ? 'TARGET HIT' : `${armed} TARGETS HIT`, 'good', unarmed ? 1.6 : 0)
       else if (!unarmed) this.say('MISSED', 'warn')
       if (armed && h.armed.left > 0) this.say(`${h.armed.left} ARMED LEFT`, 'info', unarmed ? 3.4 : 1.8)
     }
     this.watchLock()
-    this.report()
 
     if (this.ending >= 0) { if ((this.ending -= STEP) < 0) this.finish(); return }
     const lost = h.unarmedKilled > LIMIT ? 'unarmed' : sim.missile.active || h.armed.left <= 0 ? undefined : h.missiles.left <= 0 ? 'missiles' : h.mission.timeLeft <= 0 ? 'fuel' : undefined
@@ -165,27 +200,7 @@ export class Game {
     }
     const sure = this.sim.resting >= 1
     this.hud.confirmed = sure
-    if (sure && !this.confirmed.has(this.sim.suspect)) { this.confirmed.add(this.sim.suspect); this.lonely = 0; this.say('WEAPON CONFIRMED', 'good') }
-  }
-
-  /** Who searches for long without success gets a report by radio: how far, and in which direction of the picture. */
-  private report(): void {
-    const { sim } = this, patience = this.hud.mission.number <= 2 ? 40 : 75
-    if (sim.missile.active || sim.drone.mark) return
-    this.lonely += STEP
-    if (this.lonely < patience) return
-    let best = -1, near = Infinity
-    const [x, , z] = sim.drone.target
-    for (const p of sim.armed.men) {
-      const d = Math.hypot(p.x - x, p.z - z)
-      if (p.alive && p.visible && d < near) { near = d; best = p.id }
-    }
-    if (best < 0) return
-    this.lonely = patience - 30
-    const p = sim.crowd.list[best], [vx, , vz] = sim.drone.view, h = Math.hypot(vx, vz), dx = p.x - x, dz = p.z - z
-    const up = (dx * vx + dz * vz) / h, right = (-dx * vz + dz * vx) / h
-    if (near < 25) this.say('REPORT: ARMED MAN CLOSE TO YOUR CROSS', 'info')
-    else this.say(`REPORT: ARMED MAN ${Math.round(near / 10) * 10} M ${WHERE[(Math.round(Math.atan2(up, right) / (Math.PI / 4)) + 8) % 8]}`, 'info')
+    if (sure && !this.confirmed.has(this.sim.suspect)) { this.confirmed.add(this.sim.suspect); this.say('WEAPON CONFIRMED', 'good') }
   }
 
   private nextWave(): void {
@@ -194,7 +209,6 @@ export class Game {
     h.armed.left += n; h.armed.total += n
     h.missiles.left += w.missiles; h.missiles.total = h.missiles.left; h.mission.timeLeft += w.seconds
     this.say(`WAVE ${this.wave}: ${n} ARMED MEN, ${w.missiles} NEW MISSILES`, 'info', 3)
-    this.lonely = 0
   }
 
   private finish(): void {

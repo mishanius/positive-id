@@ -7,9 +7,9 @@ import * as THREE from 'three'
 export const GRID = 40
 /** size of the picture of its shadow */
 export const SHADE = 48
-const MOST = 460
+const MOST = 560
 /** what is known of a puff */
-const X = 0, Y = 1, Z = 2, VX = 3, VY = 4, VZ = 5, R = 6, GROW = 7, MASS = 8, HEAT = 9, AGE = 10, LIFE = 11, DRAG = 12, LIFT = 13, COOL = 14, F = 15
+const X = 0, Y = 1, Z = 2, VX = 3, VY = 4, VZ = 5, R = 6, GROW = 7, MASS = 8, HEAT = 9, AGE = 10, LIFE = 11, DRAG = 12, LIFT = 13, COOL = 14, SOOT = 15, F = 16
 
 export type CloudKind = 'blast' | 'wall' | 'fire'
 
@@ -21,7 +21,7 @@ export class Cloud {
   /** the box around the cloud */
   readonly min = new THREE.Vector3()
   readonly size = new THREE.Vector3(1, 1, 1)
-  /** density in the grid is stored from 0 to this */
+  /** the grid holds: density, sunlight, skylight, and what it is made of: 0 pale dust .. 0.5 black smoke .. 1 fire. Density is stored from 0 to this */
   peak = 1
   /** shadow: how much sun comes through, seen from the sun; centre and half size in the light's view */
   readonly shade = new Uint8Array(SHADE * SHADE)
@@ -56,11 +56,11 @@ export class Cloud {
 
   private rnd(): number { this.seed = (this.seed * 48271) % 2147483647; return this.seed / 2147483647 }
 
-  private puff(x: number, y: number, z: number, vx: number, vy: number, vz: number, r: number, grow: number, mass: number, heat: number, life: number, drag: number, lift: number, cool: number): void {
+  private puff(x: number, y: number, z: number, vx: number, vy: number, vz: number, r: number, grow: number, mass: number, heat: number, life: number, drag: number, lift: number, cool: number, soot: number): void {
     // when all places are taken the oldest faint one makes room
     let i = this.count
     if (i >= MOST) { let best = 0; for (let k = 0, w = -1; k < MOST; k++) { const a = this.p[k * F + AGE]! / this.p[k * F + LIFE]!; if (a > w) { w = a; best = k } } i = best } else this.count++
-    this.p.set([x, y, z, vx, vy, vz, r, grow, mass, heat, 0, life, drag, lift, cool], i * F)
+    this.p.set([x, y, z, vx, vy, vz, r, grow, mass, heat, 0, life, drag, lift, cool, soot], i * F)
   }
 
   start(kind: CloudKind, at: THREE.Vector3, normal: THREE.Vector3, seed: number): void {
@@ -76,14 +76,18 @@ export class Cloud {
       const v = [n.y * u[2]! - n.z * u[1]!, n.z * u[0]! - n.x * u[2]!, n.x * u[1]! - n.y * u[0]!], ca = Math.cos(a) * s, sa = Math.sin(a) * s
       return [n.x * c + u[0]! * ca + v[0]! * sa, n.y * c + u[1]! * ca + v[1]! * sa, n.z * c + u[2]! * ca + v[2]! * sa]
     }
-    // the ball of fire and what it tears up at once
-    for (let i = 0; i < 74; i++) { const [x, y, z] = dir(1), v = 9 + 27 * Math.sqrt(r()); this.puff(at.x + n.x * 0.6, at.y + n.y * 0.6 + 0.2, at.z + n.z * 0.6, x * v, y * v * 0.95, z * v, 0.8 + r() * 0.6, 0.32 + r() * 0.26, 9 + r() * 9, 0.75 + r() * 0.25, 26 + r() * 16, 6.4 + r() * 2, 3.4, 2.6 + r()) }
-    // jets of earth and broken asphalt
-    for (let j = 0; j < 24; j++) { const [x, y, z] = dir(0.75), v = 13 + 24 * r() * r(); for (let k = 0; k < 6; k++) { const f = 0.3 + 0.7 * (k + r()) / 6; this.puff(at.x, at.y + 0.2, at.z, x * v * f, y * v * f, z * v * f, 0.28 + 0.1 * k, 0.6 + r() * 0.6, 0.45 + r() * 0.5, 0.28, 5 + r() * 7, 2.4 + r() * 0.8, -4.5, 5) } }
+    // the ball of fire: it breaks out in a few lobes, never evenly, and turns to black smoke
+    const lobe = [r() * 6.3, r() * 6.3, 2 + Math.floor(r() * 2)]
+    for (let i = 0; i < 84; i++) {
+      const [x, y, z] = dir(1), k = 0.35 + 1.25 * Math.abs(Math.sin(lobe[2]! * Math.atan2(z, x) + lobe[0]!) * Math.cos(3.7 * y + lobe[1]!)), v = (7 + 32 * Math.sqrt(r())) * k, dust = i % 5 > 2
+      this.puff(at.x + n.x * 0.6, at.y + n.y * 0.6 + 0.2, at.z + n.z * 0.6, x * v, y * v, z * v, 0.7 + r() * 0.6, 0.26 + r() * 0.24, 15 + r() * 13, dust ? 0.3 : 0.8 + r() * 0.2, 22 + r() * 16, 6.2 + r() * 2.2, 3.4, 1.9 + r() * 1.7, dust ? 0.15 : 0.95)
+    }
+    // spikes of earth and broken asphalt, thrown far
+    for (let j = 0; j < 30; j++) { const [x, y, z] = dir(0.8), v = 17 + 34 * r() * r(), dark = 0.35 + 0.5 * r(); for (let k = 0; k < 7; k++) { const f = 0.22 + 0.78 * (k + r()) / 7; this.puff(at.x, at.y + 0.2, at.z, x * v * f, y * v * f, z * v * f, 0.26 + 0.09 * k, 0.45 + r() * 0.5, 0.8 + r() * 1.1, 0.42 * r(), 4 + r() * 6, 2.3 + r() * 0.8, -5, 6, dark) } }
     // the ring of dust that runs along the ground
-    if (!wall) for (let i = 0; i < 96; i++) { const a = (i + r()) / 96 * 6.2832, v = 11 + 10 * r(); this.puff(at.x + Math.cos(a) * 1.5, at.y + 0.35 + r() * 0.4, at.z + Math.sin(a) * 1.5, Math.cos(a) * v, 0.8 + r() * 1.6, Math.sin(a) * v, 0.5 + r() * 0.4, 0.7 + r() * 0.6, 0.8 + r() * 1.2, 0, 4 + r() * 5, 2 + r() * 0.7, 0, 1) }
+    if (!wall) for (let i = 0; i < 104; i++) { const a = (i + r()) / 104 * 6.2832, v = 12 + 11 * r(); this.puff(at.x + Math.cos(a) * 1.5, at.y + 0.35 + r() * 0.4, at.z + Math.sin(a) * 1.5, Math.cos(a) * v, 0.5 + r() * 1.3, Math.sin(a) * v, 0.5 + r() * 0.4, 0.6 + r() * 0.6, 1.5 + r() * 2, 0, 5 + r() * 6, 1.9 + r() * 0.7, 0, 1, 0.04) }
     // the slow heavy dust that makes the column
-    for (let i = 0; i < 62; i++) { const [x, y, z] = dir(0.9), v = 4 + 12 * r(); this.puff(at.x + x * r() * 2, at.y + 0.5 + y * r() * 2, at.z + z * r() * 2, x * v * 0.42, y * v + (wall ? 2 + 6 * r() : 4 + 9 * r()), z * v * 0.42, 1.2 + r(), 0.22 + r() * 0.26, 30 + r() * 26, 0.26 * r(), 30 + r() * 18, 1.25 + r() * 0.5, 3.4, 1.3) }
+    for (let i = 0; i < 66; i++) { const [x, y, z] = dir(0.9), v = 4 + 12 * r(); this.puff(at.x + x * r() * 2, at.y + 0.5 + y * r() * 2, at.z + z * r() * 2, x * v * 0.42, y * v + (wall ? 2 + 6 * r() : 4 + 9 * r()), z * v * 0.42, 1.1 + r(), 0.2 + r() * 0.22, 44 + r() * 34, 0.26 * r(), 30 + r() * 18, 1.25 + r() * 0.5, 3.4, 1.3, r() < 0.3 ? 0.7 : 0.08 + r() * 0.2) }
   }
 
   /** `turn`: the light's right, up and towards-the-sun; `may`: there is time to fill the grid now. True when that was done */
@@ -95,8 +99,13 @@ export class Cloud {
       this.spawn += dt * (18 + 20 * this.burn)
       for (; this.spawn > 1; this.spawn--) {
         const a = this.rnd() * 6.2832, l = this.rnd() * 1.3, s = this.source, k = 0.5 + 0.5 * this.burn
-        this.puff(s.x + Math.cos(a) * l * 0.8, s.y + 0.6 + this.rnd() * 0.5, s.z + Math.sin(a) * l, 0, 1.6 + this.rnd() * 1.6, 0, 0.5 * k + this.rnd() * 0.3, 0.36 + this.rnd() * 0.24, 0.6 + 0.7 * k * this.rnd(), k * (0.8 + 0.2 * this.rnd()), 9 + this.rnd() * 8, 0.8, 5.2, 0.72 + this.rnd() * 0.45)
+        this.puff(s.x + Math.cos(a) * l * 0.8, s.y + 0.6 + this.rnd() * 0.5, s.z + Math.sin(a) * l, 0, 1.6 + this.rnd() * 1.6, 0, 0.5 * k + this.rnd() * 0.3, 0.36 + this.rnd() * 0.24, 0.6 + 0.7 * k * this.rnd(), k * (0.8 + 0.2 * this.rnd()), 9 + this.rnd() * 8, 0.8, 5.2, 0.72 + this.rnd() * 0.45, 1)
       }
+    }
+    // what was torn up burns for a few seconds more
+    if (this.kind === 'blast' && t < 5) {
+      this.spawn += dt * 20 * (1 - t / 5)
+      for (; this.spawn > 1; this.spawn--) { const a = this.rnd() * 6.2832, l = 1.5 * this.rnd(), s = this.source; this.puff(s.x + Math.cos(a) * l, s.y + 0.3, s.z + Math.sin(a) * l, 0, 1.2 + this.rnd() * 1.6, 0, 0.3 + this.rnd() * 0.25, 0.5 + this.rnd() * 0.3, 1.2 + 1.4 * this.rnd(), 0.75 + 0.25 * this.rnd(), 1.4 + this.rnd() * 1.4, 1, 5, 1 + this.rnd() * 0.6, 1) }
     }
     this.hottest = 0
     this.lowest.set(1e9, 1e9, 1e9); this.highest.set(-1e9, -1e9, -1e9)
@@ -143,7 +152,7 @@ export class Cloud {
     const sx = this.size.x / G, sy = this.size.y / G, sz = this.size.z / G, least = Math.max(sx, sy, sz) * 1.05
     d.fill(0); h.fill(0)
     for (let i = 0; i < this.count; i++) {
-      const o = i * F, r = Math.max(p[o + R]!, least), left = 1 - p[o + AGE]! / p[o + LIFE]!, m = (p[o + MASS]! * Math.min(left * 1.8, 1) * Math.min(p[o + AGE]! * 30, 1)) / (r * r * r), hot = p[o + HEAT]!
+      const o = i * F, r = Math.max(p[o + R]!, least), left = 1 - p[o + AGE]! / p[o + LIFE]!, m = (p[o + MASS]! * Math.min(left * 1.8, 1) * Math.min(p[o + AGE]! * 30, 1)) / (r * r * r), hot = 0.5 * p[o + SOOT]! + 0.5 * p[o + HEAT]!
       const x = (p[o + X]! - this.min.x) / sx - 0.5, y = (p[o + Y]! - this.min.y) / sy - 0.5, z = (p[o + Z]! - this.min.z) / sz - 0.5, rx = r / sx, ry = r / sy, rz = r / sz
       const x0 = Math.max(0, Math.ceil(x - rx)), x1 = Math.min(G - 1, Math.floor(x + rx)), y0 = Math.max(0, Math.ceil(y - ry)), y1 = Math.min(G - 1, Math.floor(y + ry)), z0 = Math.max(0, Math.ceil(z - rz)), z1 = Math.min(G - 1, Math.floor(z + rz))
       for (let c = z0; c <= z1; c++) { const ez = ((c - z) / rz) ** 2; for (let b = y0; b <= y1; b++) { const ey = ez + ((b - y) / ry) ** 2; if (ey >= 1) continue; const row = (c * G + b) * G; for (let a = x0; a <= x1; a++) { const e = ey + ((a - x) / rx) ** 2; if (e < 1) { const w = m * (1 - e) * (1 - e); d[row + a]! += w; h[row + a]! += w * hot } } } }
@@ -186,7 +195,7 @@ export class Cloud {
   }
 
   /** light lost in one metre of density 1 */
-  get thickness(): number { return this.kind === 'fire' ? 1.7 : 0.42 }
+  get thickness(): number { return this.kind === 'fire' ? 1.7 : 0.5 }
 
   private shadow(turn: THREE.Matrix3): void {
     const e = turn.elements, p = this.p, S = SHADE, D = this.depth

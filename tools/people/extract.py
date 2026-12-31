@@ -1,4 +1,4 @@
-"""Reads the FBX files of the library with Blender and writes plain numpy files into cache/npz.
+"""Reads the FBX files of the library with Blender and writes plain numpy files into cache/npz:  python extract.py [name ...]
 
 Everything leaves here in the axes of the game: metres, +y up, a person faces +z, the left hand is at +x.
 People:     positions, corner normals, uv, material, weights on the 80 bones, rest frames of the bones.
@@ -87,6 +87,7 @@ def movement(name):
 
 if __name__ == '__main__':
     os.makedirs(f'{CACHE}/npz', exist_ok=True)
-    for n in sys.argv[1:]:
+    from fetch import needed
+    for n in sys.argv[1:] or sorted(set.union(*needed())):
         if not os.path.exists(f'{CACHE}/npz/{n}.npz'):
             (person if os.path.exists(f'{CACHE}/fbx/{n}.fbx') else movement)(n)

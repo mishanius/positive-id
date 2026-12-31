@@ -76,7 +76,7 @@ void cAsphalt(inout Surface s, vec2 p, bool lot) {
   // roads are laid in sections of different age: greyer and coarser, or younger and darker
   vec4 age = cParts(cHash(uint(l.more.z) + 7u, uint(max(l.along, 0.) / 57.)));
   float old = drive ? age.x : a.r, worn = smoothstep(.40, .60, a.g * .4 + b.r * .35 + old * .25);
-  vec3 col = (lot ? vec3(1.12, 1.13, 1.08) : vec3(1.)) * mix(vec3(.100, .094, .082), vec3(.162, .150, .126), old * .7 + a.r * .3) * (.84 + .3 * b.g) * (.90 + .2 * c.r);
+  vec3 col = (lot ? vec3(1.12, 1.13, 1.08) : vec3(1.)) * mix(vec3(.092, .087, .076), vec3(.172, .159, .134), old * .7 + a.r * .3) * (.78 + .42 * b.g) * (.86 + .28 * c.r) * (.93 + .14 * e.r);
   float rough = .93;
   if (fine > 0.) { Tex x = cTex(worn < .5 ? L_ASPHALT : L_ASPHALT_WORN, p); col *= mix(vec3(1.), x.c * x.c * .6 + x.c * .4, fine); cGrain(s, x, .9 * fine); rough = mix(rough, x.r, fine); }
   if (drive) {
@@ -85,6 +85,8 @@ void cAsphalt(inout Surface s, vec2 p, bool lot) {
     float tracks = cBump1(abs(side) - .80, .27), oil = cBump1(side, .32) * (.4 + .9 * wait) * smoothstep(.2, .65, c.r + .25 * wait);
     col *= 1. - .27 * tracks * (.5 + .8 * b.r) - .40 * oil; rough -= .10 * tracks + .14 * oil;
     col *= 1. - .10 * smoothstep(2.5, 1.5, l.d);
+    // the joint between two strips of asphalt opens after some years and is poured with tar
+    float seam = 1. - smoothstep(.012, .03 + sfPixel, abs(l.d - 1.74 - .05 * (e.g - .5))); col *= 1. - .5 * seam * smoothstep(.35, .55, b.a * .5 + old * .5) * (1. - smoothstep(.06, .2, sfPixel));
     // drops of oil and spilt water, drawn out in the direction of travel
     float drops = smoothstep(.70, .80, cNoise(vec2(l.along / 4.7, l.across / 2.1) + age.y).a); col *= 1. - .22 * drops * (1. - smoothstep(.05, .3, sfPixel));
   } else if (!lot) col *= mix(1.06, .88, smoothstep(.35, .7, b.r));
@@ -294,7 +296,7 @@ void cDecal(inout Surface s, int kind, vec2 q, vec2 size, vec2 p) {
     s.albedo = mix(s.albedo, iron, lid); s.albedo = mix(s.albedo, vec3(.05), ring); s.roughness = mix(s.roughness, .5, lid); s.metal = .3 * lid; s.heat += 2.6 * lid; s.sunWarm = mix(s.sunWarm, 17., lid);
   } else if (kind == D_PATCH) {
     // dug up and closed again: new asphalt, sealed with tar round the edge
-    float in_ = cInside(q, size, px + .01), rim = in_ - cInside(q, size - .05, px + .01), tone = mix(.62, 1.12, r.z);
+    float in_ = cInside(q, size, px + .01), rim = in_ - cInside(q, size - .05, px + .01), tone = r.z < .62 ? mix(.50, .82, r.z / .62) : mix(1.08, 1.34, (r.z - .62) / .38);
     s.albedo = mix(s.albedo, s.albedo * tone * (.93 + .14 * n.r), in_); s.albedo = mix(s.albedo, vec3(.035), rim * .8 * smoothstep(.2, .5, n.g + .2)); s.roughness = mix(s.roughness, .5, rim * .6);
   } else if (kind == D_OIL) {
     float d = length(q / size) + .55 * (n.g - .5) + .25 * (m.r - .5), in_ = 1. - smoothstep(.35, .95, d); s.albedo *= 1. - (.28 + .45 * r.z) * in_; s.roughness -= .25 * in_;

@@ -24,8 +24,8 @@ const HAIR = {
   mask: [0x1d1e20, 0x24261f, 0x2e2f33],
 } as const
 const SHOES = [0x1c1c1e, 0x1c1c1e, 0x3a2a20, 0x5a4030, 0x6e6f72, 0xc9c8c4, 0xdedddA, 0x2a3346] as const
-/** open umbrellas, closed ones, backpacks, bags */
-const THINGS = [0x1f2126, 0x1f2126, 0x27344d, 0x8f2f30, 0x3d5a86, 0x4b5240, 0xb99a50, 0x9aa0a6, 0x6a3f6b, 0xd8d5cc] as const
+/** umbrellas, backpacks, hats */
+const THINGS = [0x1f2126, 0x1f2126, 0x27344d, 0x8f3a38, 0x3d5a86, 0x4b5240, 0x8a7d60, 0x9aa0a6, 0x5f4660, 0xd8d5cc, 0xcfc6b2] as const
 
 const linear = (v: number) => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4 }
 const part = (seed: number, k: number) => (seed * k + k * 0.0731) % 1

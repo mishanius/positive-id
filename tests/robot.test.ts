@@ -58,7 +58,7 @@ test('no fuel and no missiles lose, and every mission starts with what it promis
   while (game.hud.phase === 'playing') { if (!game.sim.missile.active) { game.sim.drone.pose({ x: -590, z: 0 }); game.fire() } game.step(); if (game.sim.time > 200) break }
   assert.equal(game.hud.lostBecause, 'missiles')
   game.start(1, 5); game.resume()
-  for (let k = 0; k < 60 * 482; k++) game.step()
+  for (let k = 0; k < 60 * (MISSIONS[0].minutes * 60 + 2); k++) game.step()
   assert.equal(game.hud.lostBecause, 'fuel')
 })
 

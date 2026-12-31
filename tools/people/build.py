@@ -1,6 +1,7 @@
 """Makes everything in public/people from the cache:  python build.py [id ...]
 
 With names only the pictures of these people are made again (`python build.py -` makes none). people.json is written last.
+From nothing (Python 3.11 with bpy 4.5, numpy, pillow):  python fetch.py && python extract.py && python build.py && python check.py
 """
 import json
 import os

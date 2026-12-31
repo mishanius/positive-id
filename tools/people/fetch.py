@@ -1,5 +1,6 @@
 """Downloads single files of the Microsoft Rocketbox library (MIT licence) into cache/.
 
+    python fetch.py                               everything that cast.py and clips.py need
     python fetch.py people Male_Adult_01 ...      mesh and pictures of people
     python fetch.py moves m_walk_neutral_02 ...   recorded movements
 """
@@ -55,5 +56,16 @@ def main(kind, names):
         list(ex.map(lambda j: get(f'https://raw.githubusercontent.com/{REPO}/master/{urllib.parse.quote(j[0])}', j[1]), jobs))
 
 
+def needed():
+    from cast import CAST
+    from clips import SOURCES
+    return {c['source'] for c in CAST}, {m for g in SOURCES.values() for m in g.values()}
+
+
 if __name__ == '__main__':
-    main(sys.argv[1], set(sys.argv[2:]))
+    if len(sys.argv) > 1:
+        main(sys.argv[1], set(sys.argv[2:]))
+    else:
+        who, moves = needed()
+        main('people', who)
+        main('moves', moves)

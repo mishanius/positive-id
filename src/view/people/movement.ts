@@ -10,8 +10,11 @@ export type Movement = Clip | 'carry' | 'idleUmbrella' | 'idleShoulder' | 'idleC
 const walks = (c: Clip) => c === 'walk' || c === 'walk2'
 const stands = (c: Clip) => c === 'idle' || c === 'idle2' || c === 'talk' || c === 'phone'
 
-export function movementOf(clip: Clip, thing: Carried): { clip: Movement; thing: Carried } {
-  const as = (c: Movement, t: Carried = thing) => ({ clip: c, thing: t })
+/** what can be seen in the hands: the things of the contract, and a phone */
+export type Shown = Carried | 'phone'
+
+export function movementOf(clip: Clip, thing: Carried): { clip: Movement; thing: Shown } {
+  const as = (c: Movement, t: Shown = thing) => ({ clip: c, thing: t })
   if (isWeapon(CARRIED.indexOf(thing))) {
     if (walks(clip) || clip === 'walkUmbrella') return as('walkRifle')
     if (stands(clip)) return as('idleRifle')
@@ -35,6 +38,8 @@ export function movementOf(clip: Clip, thing: Carried): { clip: Movement; thing:
       if (walks(clip) || clip === 'walkUmbrella' || (clip === 'walkShoulder' && thing !== 'surfboard')) return as('carry')
       if (stands(clip)) return as('idleCarry')
       return clip === 'walkShoulder' || clip === 'fall' || clip === 'lie' ? as(clip) : as(clip, 'none')
+    case 'none':
+      return as(clip, clip === 'phone' ? 'phone' : 'none')
     case 'umbrellaClosed':
       return clip === 'talk' || clip === 'phone' ? as('idle2') : as(clip)
     default:

@@ -167,6 +167,10 @@ def main(folder: pathlib.Path = WORLD) -> int:
     back = [i for i, d in enumerate(steps) if len(d) > 1 and (d[1:] * d[:-1]).sum(1).min() <= 0]
     want(not back, f'no way doubles back, not even in its last metre ({len(back)} do)')
 
+    want(all(l.is_simple for l in lines), f'no way crosses itself ({sum(not l.is_simple for l in lines)} do)')
+    pair = collections.Counter((i, k) for i, l in enumerate(N) for w in l['next'] for k in N[w]['next'] if l['kind'] == 'lane')
+    want(max(pair.values()) == 1, 'one way from a lane to the next one, not several')
+
     # two ways that cross or come too close need an order, unless they belong to one stream of cars
     before = [set() for _ in N]
     for i, l in enumerate(N):

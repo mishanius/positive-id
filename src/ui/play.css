@@ -67,6 +67,12 @@
 .message[data-tone='warn'] { color: var(--warn); }
 .message[data-tone='bad'] { color: #ff8a7d; }
 
+.guide { position: absolute; left: 0; top: 0; width: 0; height: 0; opacity: 0; color: var(--warn); transition: opacity 200ms; }
+.guide.show { opacity: 1; }
+.guide svg { left: -12px; top: -12px; width: 24px; height: 24px; }
+.guide path { fill: currentColor; stroke: rgb(0 0 0 / .75); stroke-width: 2.4; paint-order: stroke; }
+.guide span { position: absolute; left: -4em; width: 8em; top: 13px; text-align: center; white-space: nowrap; }
+
 .touched { position: absolute; width: 56px; height: 56px; margin: -28px; border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px rgb(0 0 0 / .5); animation: touched 360ms cubic-bezier(.2, .9, .2, 1) both; }
 @keyframes touched { from { transform: scale(.35); opacity: 1; } to { transform: none; opacity: 0; } }
 
@@ -130,31 +136,35 @@
 .thumb { position: absolute; left: calc(14 * var(--p)); top: 0; width: calc(42 * var(--p)); height: calc(26 * var(--p)); display: grid; place-items: center; background: #fff; color: var(--ink); font-size: calc(12 * var(--p)); text-shadow: none; box-shadow: 0 0 0 1px rgb(0 0 0 / .55); will-change: transform; }
 .lens.down .thumb { background: var(--own); }
 
-.map { position: absolute; right: var(--r); top: calc(var(--t) + 56 * var(--p)); width: calc(96 * var(--p)); height: calc(96 * var(--p)); background: rgb(3 14 12 / .42); }
+.map { position: absolute; right: var(--r); top: calc(var(--t) + 56 * var(--p)); width: calc(132 * var(--p)); height: calc(132 * var(--p)); background: rgb(3 14 12 / .5); pointer-events: auto; touch-action: none; cursor: pointer; }
 .air { display: none; }
 
 /* sideways: the left thumb looks, the right thumb acts */
 .wide .film { left: auto; right: calc(var(--r) + 100 * var(--p)); }
 .wide .turn { bottom: var(--b); }
 .wide .lens { bottom: calc(var(--b) + 60 * var(--p)); top: calc(var(--t) + 72 * var(--p)); height: auto; max-height: calc(300 * var(--p)); margin-top: auto; }
-.wide .map { width: calc(88 * var(--p)); height: calc(88 * var(--p)); }
+.wide .map { width: calc(120 * var(--p)); height: calc(120 * var(--p)); }
 
 /* ---------------------------------------------------------------- the hints of the first mission */
-.hints { position: absolute; left: 0; right: 0; top: calc(var(--t) + 172 * var(--p)); display: grid; justify-items: center; }
-.hints p { display: flex; align-items: baseline; gap: .6em; margin: 0; font-size: 1.35em; white-space: nowrap; transition: opacity 300ms 250ms; }
+.hints { position: absolute; left: var(--l); right: calc(var(--r) + 146 * var(--p)); top: calc(var(--t) + 58 * var(--p)); display: grid; justify-items: start; }
+.hints p { margin: 0; font-size: 1.35em; line-height: 1.3; transition: opacity 300ms 250ms; }
+.hints b { display: block; }
 .hints p + p { display: none; }
 .hints b { color: var(--own); }
+.hints .area b { color: var(--warn); }
 .hints .done { opacity: 0; }
 .hints .done span { text-decoration: line-through; }
 .hints.wait { visibility: hidden; }
-.wide .hints { top: calc(var(--t) + .9em); }
+.wide .hints { left: calc(var(--l) + 13em); right: calc(var(--r) + 13em); top: calc(var(--t) + .4em); justify-items: center; text-align: center; }
 
 /* ---------------------------------------------------------------- a computer: keys instead of thumbs, and room for all hints at once */
 .hud:not(.touch) :is(.pause, .turn, .unlock) { display: none; }
 .hud:not(.touch) .film button { width: auto; height: calc(34 * var(--p)); padding: 0 1em; }
 .hud:not(.touch) .lens { bottom: calc(var(--b) + 5em); top: auto; height: min(36vh, calc(300 * var(--p))); max-height: none; }
-.hud:not(.touch) .map { width: calc(150 * var(--p)); height: calc(150 * var(--p)); }
+.hud:not(.touch) .map { width: calc(180 * var(--p)); height: calc(180 * var(--p)); }
 .hud:not(.touch) .hints { left: var(--l); right: auto; top: calc(var(--t) + 48 * var(--p) + 2em); justify-items: start; gap: .7em; }
+.hud:not(.touch) .hints .area { grid-template-columns: auto; justify-items: start; gap: .1em; }
+.hud:not(.touch) .hints .area b { color: var(--warn); }
 .hud:not(.touch) .hints p { display: grid; grid-template-columns: 7em auto; align-items: center; gap: .8em; font-size: 1.15em; }
 .hud:not(.touch) .hints b { display: flex; gap: .3em; color: #fff; }
 .hints kbd { min-width: 1.9em; padding: .2em .5em; border: 1px solid rgb(255 255 255 / .75); background: var(--glass); font: inherit; font-size: .88em; text-align: center; }

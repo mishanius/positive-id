@@ -81,6 +81,8 @@ if (what === 'touch' || what === 'touch-wide') {
   if (what === 'touch-wide') shape.phone.viewport = { width: 844, height: 390 }
   const page = await open('phone'), cdp = await page.context().newCDPSession(page), { width: W, height: H } = page.viewportSize()
   const touch = (type, ...points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) })
+  // the game may be in full screen, where a window cannot be made smaller: the screen itself is turned
+  const turn = (width, height) => cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: true })
   const tap = async (x, y) => { await touch('touchStart', [x, y]); await page.waitForTimeout(60); await touch('touchEnd') }
   const button = async (name) => { const b = await page.locator(name).first().boundingBox(); if (!b) throw new Error(`no button ${name}`); await tap(b.x + b.width / 2, b.y + b.height / 2) }
   await page.waitForTimeout(1500)
@@ -114,10 +116,10 @@ if (what === 'touch' || what === 'touch-wide') {
     if (round === 0) {
       s = await state(page); say('flying', s.missiles, s.laser)
       // the phone is turned while the missile flies
-      await page.setViewportSize({ width: H, height: W }); await page.waitForTimeout(900)
+      await turn(H, W); await page.waitForTimeout(900)
       const t = await state(page); say('turned: zoom', s.zoom, '->', t.zoom, 'lock', t.lock.state, 'tgo', t.missiles.tgo)
       await shot(page, `${what}-turned`)
-      await page.setViewportSize({ width: W, height: H }); await page.waitForTimeout(500)
+      await turn(W, H); await page.waitForTimeout(500)
     }
     await page.evaluate(() => window.__pid.step(9.2)); await page.waitForTimeout(700)
     if (round === 0) await shot(page, `${what}-hit`)
@@ -154,7 +156,7 @@ if (what === 'mouse') {
     s = await state(page); say('round', round, lock, 'armed left', s.armed.left, 'unarmed', s.unarmedKilled, 'missiles', s.missiles.left, s.phase)
   }
   await page.evaluate(() => window.__pid.step(1)); await page.waitForTimeout(500); s = await state(page); say('end', s.phase, s.result ?? ''); await shot(page, 'mouse-end')
-  await page.evaluate(() => { window.__pid.start(1, 3); window.__pid.step(481) }); await page.waitForTimeout(500); s = await state(page); say('time over:', s.phase, s.lostBecause, s.result?.grade); await shot(page, 'mouse-lost')
+  await page.evaluate(() => { window.__pid.start(1, 3); window.__pid.step(window.__pid.state().mission.timeLeft + 1) }); await page.waitForTimeout(500); s = await state(page); say('time over:', s.phase, s.lostBecause, s.result?.grade); await shot(page, 'mouse-lost')
 }
 
 if (what === 'all') {
