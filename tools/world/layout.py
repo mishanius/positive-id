@@ -4,13 +4,13 @@ import math
 import numpy as np
 import shapely
 import shapely.ops
-from shapely.geometry import LineString, Polygon, box
+from shapely.geometry import LineString, Point, Polygon, box
 
 import crossings
 import lanes
 import parking
 import roads
-from geo import CLOSE, NEAR, areas, polygons, sea, seed_of, union, ways
+from geo import CLOSE, NEAR, areas, lines, polygons, sea, seed_of, union, ways
 
 WORLD = box(-15000, -15000, 15000, 15000)
 FOOT = {'footway': 2.4, 'path': 2.0, 'pedestrian': 6.0, 'steps': 3.0, 'cycleway': 2.6, 'corridor': 2.4}
@@ -111,6 +111,7 @@ class Layout:
         self.lawns, self.yards = self.plots(homes)
         self.theatre()
         self.door_paths = Polygon()
+        self.lay_market(290.0, -487.0)
 
     def plant_beds(self, edge, inland, walk):
         """Rounded beds with palms in the wide walk by the beach, one every 26 m, turned by turns to the sea and inland."""
@@ -143,6 +144,28 @@ class Layout:
                         for a in np.arange(0.2, 2 * math.pi, math.pi / 5)])
         self.seats = c.buffer(r - 6, quad_segs=12).difference(spokes)
         self.rim = union([c.buffer(r, quad_segs=12), spokes]).difference(self.low)
+
+    def lay_market(self, x: float, y: float) -> None:
+        """The open square between the shops of the centre: aisles to stroll in, and stalls on both sides of them."""
+        free = self.plaza.difference(union([self.walls.buffer(4), self.low.buffer(2), self.lots.buffer(2), self.drives.buffer(2)]))
+        free = free.intersection(Point(x, y).buffer(36)).buffer(-2).buffer(2)
+        self.market = max((p for p in polygons(free) if p.distance(Point(x, y)) < 3), key=lambda p: p.area)
+        ring = np.array(self.market.minimum_rotated_rectangle.exterior.coords)
+        u, v = ring[1] - ring[0], ring[2] - ring[1]
+        if np.hypot(*u) < np.hypot(*v):
+            u, v = v, u
+        c, u, v = ring[:4].mean(0), u / np.hypot(*u), v / np.hypot(*v)
+        inner = self.market.buffer(-1.5)
+        cut = lambda off: [g for g in lines(LineString([c - u * 60 + v * off, c + u * 60 + v * off]).intersection(inner)) if g.length > 7]
+        self.aisles = [g for off in (-12.4, -6.2, 0.0, 6.2, 12.4) for g in cut(off)]
+        self.aisles += [LineString([c + u * k - v * 13, c + u * k + v * 13]).intersection(inner) for k in (-16.0, 0.0, 16.0)]
+        self.stalls = []
+        for off in (-9.3, -3.1, 3.1, 9.3):
+            for g in cut(off):
+                for s in np.arange(1.6, g.length - 1.0, 3.1):
+                    q = g.interpolate(s + 0.5 * seed_of(s, off, 17))
+                    if min(abs((np.array(q.coords[0]) - c) @ u - k) for k in (-16.0, 0.0, 16.0)) > 2.2 and seed_of(q.x, q.y, 18) < 0.86:
+                        self.stalls.append((q.x, q.y, tuple(v if off > 0 else -v)))
 
     def slits(self, road):
         """Raised ground too thin to stand on, between two pieces of road: no kerb would fit round it."""
@@ -202,8 +225,9 @@ class Layout:
         asphalt = easy(union([r.line.simplify(0.8).buffer(r.width / 2 + 0.4, quad_segs=2) for r in far_roads]), 0.7)
         land = areas('land')
         pick = lambda test, t=2.0: easy(union([a.shape for a in land if test(a)]).buffer(0), t)
-        homes = union([h.p.buffer(9, join_style='mitre') for h in self.houses if not h.near and h.seed < 0.5])
-        paved = easy(union([r.line.simplify(0.8).buffer(r.width / 2 + 3.4, quad_segs=2) for r in far_roads if r.rank >= 2]), 0.9)
+        around = box(-1500, -1500, 1500, 1500)      # farther away a pavement is thinner than a pixel
+        homes = union([h.p.buffer(9, join_style='mitre') for h in self.houses if not h.near and h.seed < 0.5 and around.contains(h.centre)])
+        paved = easy(union([r.line.simplify(0.8).buffer(r.width / 2 + 3.4, quad_segs=2) for r in far_roads if r.rank >= 2 and around.intersects(r.line)]), 0.9)
         piers = union([w.shape.buffer(5, cap_style='flat') for w in ways('land') if w['man_made'] in ('pier', 'breakwater')]
                       + [a.shape for a in land if a['man_made'] in ('breakwater', 'pier')])
         return [

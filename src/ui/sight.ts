@@ -32,8 +32,12 @@ export class Sight {
   private box = { x: 0.5, y: 0.5, w: 0, h: 0 }
   private lock: HudState['lock']['state'] = 'off'
   private moved = 1
+  /** 0: nobody is held, 1: the gate is closed */
+  private grip = 0
   private shut = -1
   private calm = matchMedia('(prefers-reduced-motion: reduce)')
+  /** a word of the interface itself, shown in the place of the messages */
+  private own: HudState['messages'][number] | null = null
 
   constructor() {
     this.root.append(this.gate, ...this.arms, this.pip, this.ring, this.sure, this.laser, this.message)
@@ -55,14 +59,16 @@ export class Sight {
 
   /** Every picture. `near` is 0 for the widest view and 1 for the narrowest. */
   frame(s: HudState, near: number, dt: number): void {
-    // the arms open as the picture gets closer, so that they never lie on the hands of the person in the middle
-    const gap = this.snap(this.k * (9 + 25 * near))
+    this.follow(s.lock, dt)
+    // the arms open as the picture gets closer, so that they never lie on the hands of the person in the middle, and
+    // once more when the gate closes round somebody: then the camera follows by itself and the cross can step back
+    const open = 9 + 25 * near, held = this.grip
+    const gap = this.snap(this.k * (open + (48 - open) * held)), long = 1 - 0.5 * held
     if (gap !== this.gap) {
       this.gap = gap
-      for (const a of this.arms) a.style.transform = `rotate(${a.dataset.turn}deg) translate(-50%, ${gap}px)`
-      flag(this.root, 'near', near > 0.6)
+      for (const a of this.arms) a.style.transform = `rotate(${a.dataset.turn}deg) translate(-50%, ${gap}px) scaleY(${long.toFixed(3)})`
+      flag(this.root, 'is-near', near > 0.6)
     }
-    this.follow(s.lock, dt)
     const flying = s.missiles.inFlight
     if (flying || this.shut >= 0) {
       const done = flying ? clamp(1 - s.missiles.tgo / FLIGHT, 0, 1) : 1, shut = Math.round(done * 200) / 2
@@ -81,6 +87,7 @@ export class Sight {
     else if (this.moved >= 1) return
     this.moved = Math.min(1, this.moved + dt / (held ? 0.19 : 0.26))
     const e = quick(this.moved), still = this.calm.matches
+    this.grip = held ? e : 1 - e
     const scale = still ? 1 : held ? 1.9 - 0.9 * e : 1 + 0.35 * e
     const pad = 2 * this.k, least = 46 * this.k
     const w = (Math.max(least, this.box.w * this.w + pad * 2) * scale) / 2, h = (Math.max(least, this.box.h * this.h + pad * 2) * scale) / 2
@@ -91,16 +98,14 @@ export class Sight {
     this.gate.style.opacity = (held ? e : 1 - e).toFixed(2)
   }
 
-  /** A word of the interface itself, in the place of the messages. */
   note(text: string): void { this.own = { text, tone: 'info', age: 0 } }
-  private own: HudState['messages'][number] | null = null
 
   /** Words and colours, a few times a second. */
   words(s: HudState): void {
-    flag(this.root, 'flying', s.missiles.inFlight)
-    flag(this.root, 'on', s.laser.on)
-    flag(this.root, 'off', s.laser.blocked)
-    flag(this.root, 'sure', !!s.confirmed)
+    flag(this.root, 'is-flying', s.missiles.inFlight)
+    flag(this.root, 'is-lit', s.laser.on)
+    flag(this.root, 'is-dark', s.laser.blocked)
+    flag(this.root, 'is-sure', !!s.confirmed)
     if (s.laser.on) put(this.laser, s.laser.blocked ? 'LASER BLOCKED' : 'LASER ON: KEEP IT ON TARGET')
     if (this.own && (this.own.age += 0.05) > 2) this.own = null
     const m = this.own ?? s.messages.reduce<HudState['messages'][number] | null>((a, b) => (!a || b.age < a.age ? b : a), null)

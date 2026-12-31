@@ -106,7 +106,7 @@ export class Sky {
   private now: TimeOfDay | null = null
   private readonly map: Target = target(512, 256, { minFilter: THREE.LinearMipmapLinearFilter, generateMipmaps: true, wrapS: THREE.RepeatWrapping })
   private small: Target | null = null
-  private readonly pass = new Pass('sky', skyShader, {
+  readonly pass = new Pass('sky', skyShader, {
     uSun: shared.sfSunDir, uGround: { value: new THREE.Vector3() }, uTint: { value: new THREE.Vector3(0.6, 0.49, 0.33) }, uHaze: { value: 0.2 }, uClouds: { value: 0 },
     uPower: { value: SUN }, uNight: { value: 0 }, uDust: { value: 0 },
   })

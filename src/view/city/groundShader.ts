@@ -349,16 +349,19 @@ const SURFACE = /* glsl */ `
 
 /** The few things of surface.ts that this shader needs, for a picture without light: albedo and °C, normal, roughness and warmth by sun. */
 const STAGE = /* glsl */ `
-layout(location = 0) out highp vec4 oA; layout(location = 1) out highp vec4 oB;
+layout(location = 0) out highp vec4 oA;
+#ifndef C_FLAT
+layout(location = 1) out highp vec4 oB;
+#endif
 varying vec3 vWorld; varying vec2 vUv; varying vec4 vColor;
 struct Surface { vec3 albedo; vec3 normal; float roughness; float metal; float ao; float heat; float sunWarm; float mirror; };
 float sfPixel;
 float sfHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 `
 
-export function bakeMaterial(uniforms: Record<string, THREE.IUniform>): THREE.ShaderMaterial {
+export function bakeMaterial(uniforms: Record<string, THREE.IUniform>, phone: boolean): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
-    name: 'ground pages', uniforms, glslVersion: THREE.GLSL3, depthTest: false, depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
+    name: 'ground pages', uniforms, defines: phone ? { C_FLAT: 1 } : {}, glslVersion: THREE.GLSL3, depthTest: false, depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
     vertexShader: /* glsl */ `
       attribute vec4 color, aMat; varying vec3 vWorld; varying vec2 vUv; varying vec4 vColor; flat varying vec4 vMat;
       void main() { vWorld = position; vUv = uv; vColor = color; vMat = aMat; gl_Position = projectionMatrix * (viewMatrix * vec4(position, 1.)); }`,
@@ -368,7 +371,12 @@ export function bakeMaterial(uniforms: Record<string, THREE.IUniform>): THREE.Sh
         Surface s = Surface(vec3(.3), vec3(0., 1., 0.), .85, 0., 1., 0., 6., .05);
         {${SURFACE}}
         vec3 n = normalize(s.normal);
-        oA = vec4(s.albedo * mix(1., s.ao, .75), clamp((s.heat + 3.) / 8., 0., 1.)); oB = vec4(n.x * .5 + .5, n.z * .5 + .5, clamp(s.roughness, 0., 1.), clamp(s.sunWarm / 20., 0., 1.));
+        vec3 paint = s.albedo * mix(1., s.ao, .75);
+        #ifdef C_FLAT
+        oA = vec4(paint, clamp(s.sunWarm / 20., 0., 1.));
+        #else
+        oA = vec4(paint, clamp((s.heat + 3.) / 8., 0., 1.)); oB = vec4(n.x * .5 + .5, n.z * .5 + .5, clamp(s.roughness, 0., 1.), clamp(s.sunWarm / 20., 0., 1.));
+        #endif
       }`,
   })
 }

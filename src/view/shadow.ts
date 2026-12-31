@@ -7,7 +7,7 @@
 import * as THREE from 'three'
 import type { CameraState } from '../contracts.ts'
 import { shared, sight } from './surface.ts'
-import type { Target } from './pass.ts'
+import { type Target } from './pass.ts'
 
 /** objects with this layer throw a shadow */
 export const CASTS = 1

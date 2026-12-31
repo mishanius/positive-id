@@ -335,9 +335,13 @@ const SURFACE = /* glsl */ `
 
 export function wallMaterial(uniforms: Record<string, THREE.IUniform>, phone: boolean): ReturnType<typeof surfaceMaterial> {
   return surfaceMaterial({
-    name: 'houses', uniforms, world: true, ...(phone ? { defines: { C_PHONE: 1 } } : {}),
+    name: 'houses', uniforms, world: true, ...(phone ? { defines: { C_PHONE: 1, C_FLAT: 1 } } : {}),
     vertexHead: 'attribute vec4 aMat, aExt; flat varying vec4 vMat; varying vec4 vExt;',
-    vertex: 'vMat = aMat; vExt = aExt;',
+    // the buffers are packed (mesh.ts): positions in a box that the model matrix puts in its place, uv up to 128 m
+    vertex: /* glsl */ `
+      vMat = aMat; vExt = aExt; vUv = uv * 128.;
+      mat3 cBox3 = mat3(modelMatrix); P = (modelMatrix * vec4(P, 1.)).xyz;
+      N = normalize(N / vec3(dot(cBox3[0], cBox3[0]), dot(cBox3[1], cBox3[1]), dot(cBox3[2], cBox3[2])));`,
     // cT and cB: the directions of the wall's two axes; declared first, the functions above use them
     fragmentHead: `vec3 cT, cB;\n${HEAD}`,
     surface: SURFACE,

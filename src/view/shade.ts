@@ -56,9 +56,9 @@ export class ContactShade {
   private readonly depth = { value: null as THREE.Texture | null }
   /** depths closer than this belong to the same surface */
   readonly same = { value: 1 }
-  private readonly toZ = new Pass('depth', depthShader, { tDepth: this.depth, uLens: this.lens })
-  private readonly shade: Pass
-  private readonly blur = new Pass('shade blur', blurShader, { tShade: { value: null }, uStep: { value: new THREE.Vector2() }, uSame: this.same })
+  readonly toZ = new Pass('depth', depthShader, { tDepth: this.depth, uLens: this.lens })
+  readonly shade: Pass
+  readonly blur = new Pass('shade blur', blurShader, { tShade: { value: null }, uStep: { value: new THREE.Vector2() }, uSame: this.same })
 
   /** `exact`: the chip can draw into 32 bit numbers; with 16 there would be steps on the ground, then the shade is left out */
   constructor(width: number, height: number, slices: number, steps: number, readonly exact: boolean) {

@@ -53,8 +53,20 @@ export interface SurfaceSpec {
   polygonOffset?: number
 }
 
+/** random numbers in a cube: smooth noise is then one look-up instead of eight small calculations, which a phone builds and draws much faster */
+const GRAIN = 64
+function grain(): THREE.Data3DTexture {
+  const data = new Uint8Array(GRAIN ** 3)
+  let s = 20261231
+  for (let i = 0; i < data.length; i++) { s = (s * 48271) % 2147483647; data[i] = (s >> 7) & 255 }
+  const t = new THREE.Data3DTexture(data, GRAIN, GRAIN, GRAIN)
+  t.format = THREE.RedFormat; t.minFilter = t.magFilter = THREE.LinearFilter; t.wrapS = t.wrapT = t.wrapR = THREE.RepeatWrapping; t.unpackAlignment = 1; t.needsUpdate = true
+  return t
+}
+
 /** One value for all materials. GameView sets them; until then they are a clear afternoon. */
 export const shared = {
+  sfGrain: { value: grain() },
   /** 0 day camera, 1 thermal camera (writes °C against the air) */
   sfMode: { value: 0 },
   sfTime: { value: 0 },
@@ -103,20 +115,12 @@ struct Surface {
   vec3 albedo; vec3 normal; float roughness; float metal; float ao; float clearcoat; float translucency; vec3 emission; float alpha;
   /* °C above the air */ float heat; /* °C gained in full sun */ float sunWarm; /* 0..1, share of the cold sky it mirrors in thermal */ float mirror;
 };
-uniform float sfTime, sfNight;
+uniform float sfTime, sfNight; uniform sampler3D sfGrain;
 float sfPixel;
 float sfHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 float sfHash(vec3 p) { p = fract(p * .1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
-float sfNoise(vec2 p) {
-  vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
-  return mix(mix(sfHash(i), sfHash(i + vec2(1, 0)), f.x), mix(sfHash(i + vec2(0, 1)), sfHash(i + vec2(1, 1)), f.x), f.y);
-}
-float sfNoise(vec3 p) {
-  vec3 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
-  vec2 e = vec2(0, 1);
-  return mix(mix(mix(sfHash(i), sfHash(i + e.yxx), f.x), mix(sfHash(i + e.xyx), sfHash(i + e.yyx), f.x), f.y),
-             mix(mix(sfHash(i + e.xxy), sfHash(i + e.yxy), f.x), mix(sfHash(i + e.xyy), sfHash(i + e.yyy), f.x), f.y), f.z);
-}
+float sfNoise(vec3 p) { vec3 i = floor(p), f = p - i; return textureLod(sfGrain, (i + f * f * (3. - 2. * f) + .5) / 64., 0.).r; }
+float sfNoise(vec2 p) { return sfNoise(vec3(p, 32.)); }
 float sfFbm(vec2 p) {
   float v = 0., a = .5;
   for (int i = 0; i < 4; i++) { v += a * sfNoise(p); p = mat2(1.6, 1.2, -1.2, 1.6) * p + 17.3; a *= .5; }
@@ -172,13 +176,15 @@ const int SF_SEARCH = 6, SF_SOFT = 8;
 #else
 const int SF_SEARCH = 10, SF_SOFT = 14;
 #endif
-float sfSunlight(vec3 P, vec3 n) {
+/* memory: warm ground remembers, so for temperature the edge of a shadow is wide, whatever throws it */
+float sfSunlight(vec3 P, vec3 n, bool memory) {
   int k; vec3 q;
   if (!sfInMap(P, k, q)) return 1.;
   vec4 m = sfShadowP[k];
   vec2 slope = sfSlope(n);
-  float z = q.z * m.z, bias = m.w * (.6 + .8 * length(slope)) + .003;
-  float turn = 6.2831853 * sfDither(gl_FragCoord.xy), sum = 0., found = 0.;
+  float z = q.z * m.z, bias = m.w * (.6 + .8 * length(slope)) + (memory ? .05 : .003);
+  float turn = 6.2831853 * sfDither(gl_FragCoord.xy), sum = 0., found = 0., reach = max(.55, m.w * 2.5);
+  if (!memory) {
   for (int i = 0; i < SF_SEARCH; i++) {
     float t = (float(i) + .3) / float(SF_SEARCH), r = .9 * t * t + m.w * .7, a = turn + float(i) * 2.399963;
     vec2 o = r * vec2(cos(a), sin(a));
@@ -187,23 +193,9 @@ float sfSunlight(vec3 P, vec3 n) {
     if (gap > bias && r < gap * .0058 + 1.6 * m.w) { sum += gap; found += 1.; }
   }
   if (found < .5) return 1.;
-  float reach = max(sum / found * .0058, m.w * 1.15), lit = 0.;
-  for (int i = 0; i < SF_SOFT; i++) {
-    float r = reach * sqrt((float(i) + .5) / float(SF_SOFT)), a = turn + float(i) * 2.399963;
-    vec2 o = r * vec2(cos(a), sin(a));
-    lit += step(z + dot(slope, o) - sfTap(k, q.xy + o * m.xy) * m.z, bias);
+  reach = max(sum / found * .0058, m.w * 1.15);
   }
-  return lit / float(SF_SOFT);
-}
-
-/* warm ground remembers: for temperature the edge of a shadow is wide, whatever throws it */
-float sfSunMemory(vec3 P, vec3 n) {
-  int k; vec3 q;
-  if (!sfInMap(P, k, q)) return 1.;
-  vec4 m = sfShadowP[k];
-  vec2 slope = sfSlope(n);
-  float z = q.z * m.z, bias = m.w * (.6 + .8 * length(slope)) + .05, turn = 6.2831853 * sfDither(gl_FragCoord.xy), lit = 0.;
-  float reach = max(.55, m.w * 2.5);
+  float lit = 0.;
   for (int i = 0; i < SF_SOFT; i++) {
     float r = reach * sqrt((float(i) + .5) / float(SF_SOFT)), a = turn + float(i) * 2.399963;
     vec2 o = r * vec2(cos(a), sin(a));
@@ -237,10 +229,9 @@ vec3 sfVeil(vec3 V) { float t = max(dot(-V, sfSunDir), 0.); return sfAirColor * 
 float sfPeak(float a2, float nh) { float d = nh * nh * (a2 - 1.) + 1.; return a2 / (d * d); }
 
 /* light that reaches the camera; alpha: the share that is not light from the sky, which contact shade must leave alone */
-vec4 sfDayLight(Surface s, vec3 V) {
+vec4 sfDayLight(Surface s, vec3 V, float sun) {
   vec3 N = s.normal, L = sfSunDir, H = normalize(V + L);
   float nv = max(dot(N, V), .03), nl = dot(N, L), facing = dot(vNormal, L);
-  float sun = facing > 0. ? sfSunlight(vWorld, vNormal) : s.translucency > 0. ? sfSunlight(vWorld, L) : 0.;
   sun *= sfCloudShade(vWorld);
   vec3 paint = s.albedo * (1. - s.metal), f0 = mix(vec3(.04), s.albedo, s.metal);
 
@@ -274,12 +265,13 @@ vec4 sfDayLight(Surface s, vec3 V) {
   return vec4(colour, 1. - clear * luminance(sky) / max(luminance(colour), 1e-6));
 }
 
+/* the maps hold the root, so that the dark half has more steps */
+float sfRemembered(vec2 p) { float v = textureLod(sfWarm, p / sfWarmHalf * .5 + .5, 0.).r; return v * v; }
+
 /* the temperature the thermal camera reads, in °C against the air */
-float sfTemperature(Surface s, vec3 V) {
+float sfTemperature(Surface s, vec3 V, bool ground, float lit) {
   float up = vNormal.y, facing = dot(vNormal, sfSunDir), dark = 1.25 - .7 * clamp(luminance(s.albedo), 0., 1.);
-  // the ground remembers the last hour; everything above it, as far as we know, only the sun of now
-  bool ground = up > .7 && vWorld.y < .75 && max(abs(vWorld.x), abs(vWorld.z)) < sfWarmHalf;
-  float sun = sfHeat.x > 0. && facing > 0. ? (ground ? texture(sfWarm, vWorld.xz / sfWarmHalf * .5 + .5).r : sfSunMemory(vWorld, vNormal)) * min(facing * 1.35, 1.) : 0.;
+  float sun = sfHeat.x > 0. && facing > 0. ? (ground ? sfRemembered(vWorld.xz) : lit) * min(facing * 1.35, 1.) : 0.;
   // after sunset heavy things give back the day; thin ones and roofs under the open sky are cold soon
   float heavy = mix(.05, .4, smoothstep(3., 7., s.sunWarm)) * (1. - .7 * smoothstep(.5, .9, up) * smoothstep(2.6, 4., vWorld.y));
   float t = s.heat + s.sunWarm * dark * (sfHeat.x * sun + sfHeat.y * heavy) - 1.6 * sfNight * max(up, 0.) * s.ao;
@@ -349,16 +341,20 @@ const fragmentShader = (spec: SurfaceSpec) => /* glsl */ `${fragmentStart(spec, 
 #endif
   s.normal = normalize(s.normal);
   vec3 V = normalize(cameraPosition - vWorld);
-  if (sfMode == 0) {
+  // the ground remembers the last hour; everything above it, as far as we know, only the sun of now
+  bool sfThermal = sfMode != 0, sfGround = sfThermal && vNormal.y > .7 && vWorld.y < .75 && max(abs(vWorld.x), abs(vWorld.z)) < sfWarmHalf, sfFaces = dot(vNormal, sfSunDir) > 0.;
+  // asked for only once here: it is by far the longest piece, and every further call would double what has to be built
+  float sfSun = !sfGround && (sfFaces || !sfThermal && s.translucency > 0.) ? sfSunlight(vWorld, sfFaces ? vNormal : sfSunDir, sfThermal) : 0.;
+  if (!sfThermal) {
 #ifndef SF_MOVES
     s.albedo *= sfWeather(vWorld) * (1. + (sfGrit(vWorld) - .5) * .5 * (1. - s.clearcoat));
 #endif
-    sfOut = sfDayLight(s, V);
+    sfOut = sfDayLight(s, V, sfSun);
 #ifdef SF_CUTOUT
     sfOut.a = sfCover;
 #endif
     sfOut = linearToOutputTexel(sfOut);
-  } else sfOut = vec4(sfTemperature(s, V), 0., 0., sfCover);
+  } else sfOut = vec4(sfTemperature(s, V, sfGround, sfSun), 0., 0., sfCover);
 }`
 
 const depthShader = (spec: SurfaceSpec) =>

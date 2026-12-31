@@ -12,7 +12,8 @@ export type Target = THREE.WebGLRenderTarget<THREE.Texture>
 
 export class Pass {
   readonly material: THREE.RawShaderMaterial
-  private readonly scene = new THREE.Scene()
+  readonly scene = new THREE.Scene()
+  readonly eye = eye
 
   /** the shader gets `in vec2 uvAt` (0..1 from the bottom left) and writes `out vec4 o` */
   constructor(name: string, fragment: string, readonly uniforms: Record<string, THREE.IUniform>, options: Partial<THREE.ShaderMaterialParameters> = {}) {
@@ -29,6 +30,18 @@ export class Pass {
     renderer.setRenderTarget(target)
     renderer.render(this.scene, eye)
   }
+}
+
+/**
+ * Tells the chip what nobody will look at again: the colours of a shadow map, and the four samples of a dot once they are one.
+ * A phone draws in small tiles inside the chip, and this saves it the way to the memory, which costs most of its warmth.
+ */
+export function forget(renderer: THREE.WebGLRenderer, t: Target, what: 'colour' | 'samples'): void {
+  const gl = renderer.getContext() as WebGL2RenderingContext, made = renderer.properties.get(t) as { __webglFramebuffer?: WebGLFramebuffer; __webglMultisampledFramebuffer?: WebGLFramebuffer }
+  const frame = what === 'samples' ? made.__webglMultisampledFramebuffer : made.__webglFramebuffer
+  if (!frame) return
+  renderer.state.bindFramebuffer(gl.FRAMEBUFFER, frame)
+  gl.invalidateFramebuffer(gl.FRAMEBUFFER, what === 'samples' ? [gl.COLOR_ATTACHMENT0, gl.DEPTH_ATTACHMENT] : [gl.COLOR_ATTACHMENT0])
 }
 
 export function target(width: number, height: number, options: THREE.RenderTargetOptions = {}): Target {

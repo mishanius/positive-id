@@ -65,7 +65,12 @@ log('armed man in view', JSON.stringify(placed))
 await page.waitForTimeout(300)
 await touch('touchStart', [[w / 2 + 3, h / 2 + 2]]); await page.waitForTimeout(70); await touch('touchEnd', [])
 await page.waitForTimeout(700); s = await state(); log('tap:', s.lock, s.messages.join(', ')); await shot('4-locked')
-await page.waitForTimeout(1300); await shot('5-sure')
+// closer, until the game confirms the weapon: the cross and the gate must stay where they are
+await touch('touchStart', [[w / 2 - 25, h / 2 - 25], [w / 2 + 25, h / 2 + 25]])
+for (let i = 1; i <= 10; i++) { await touch('touchMove', [[w / 2 - 25 - i * 7, h / 2 - 25 - i * 7], [w / 2 + 25 + i * 7, h / 2 + 25 + i * 7]]); await page.waitForTimeout(30) }
+await touch('touchEnd', []); await page.waitForTimeout(2200)
+log('confirmed', JSON.stringify(await page.evaluate(() => { const seen = (q) => { let o = 1; for (let e = document.querySelector(q); e; e = e.parentElement) o *= +getComputedStyle(e).opacity; return +o.toFixed(2) }; return { state: window.__pid.state().confirmed, word: seen('p.sure'), cross: seen('.arm'), gate: seen('.corner'), zoom: +window.__pid.state().zoom.toFixed(0), lock: window.__pid.state().lock.state } })))
+await shot('5-sure')
 for (const [name, selector] of [['white', '.film button:nth-child(2)'], ['black', '.film button:nth-child(3)']]) { const down = await press(selector); await page.waitForTimeout(500); log(name, 'pressed state', down, 'mode', (await state()).mode); await shot(`6-${name}`) }
 await press('.film button:nth-child(1)')
 log('fire pressed state', await press('.fire')); await page.waitForTimeout(3500); s = await state(); log('flight', JSON.stringify(s)); await shot('7-flight')

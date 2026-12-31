@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Positive ID: last stop</title>
+<style>
+body { margin: 0; padding: max(24px, env(safe-area-inset-top)) 20px 40px; background: #0a0d10; color: #e8eeeb; font: 17px/1.5 ui-monospace, Menlo, monospace; -webkit-user-select: text; user-select: text }
+h1 { font-size: 20px; letter-spacing: .06em } b { color: #57e0c0 } pre { white-space: pre-wrap; word-break: break-word; background: #141a1e; padding: 14px; font-size: 15px }
+button { font: inherit; padding: 14px 18px; background: #57e0c0; color: #06110e; border: 0; min-height: 48px }
+</style>
+<h1>POSITIVE ID: WHERE IT STOPPED</h1>
+<p>Please send this text:</p>
+<pre id="t">nothing noted yet</pre>
+<p><button id="c">Copy the text</button></p>
+<script>
+// reads what the game noted before the phone closed it; loads nothing of the game
+var t = document.getElementById('t'), out = []
+try {
+  var r = JSON.parse(localStorage.getItem('pid.run') || 'null')
+  if (r) out.push('LAST STOP: ' + r.step, 'ended well: ' + (r.clean ? 'yes' : 'no') + ', falls: ' + r.falls, 'build ' + r.build + ', quality ' + r.quality, 'at ' + new Date(r.time).toLocaleTimeString(), 'errors: ' + (r.errors && r.errors.length ? r.errors.join(' | ').slice(0, 900) : 'none'))
+  else out.push('no note found on this phone')
+} catch (e) { out.push('cannot read: ' + e) }
+out.push('screen ' + screen.width + 'x' + screen.height + ' at ' + devicePixelRatio + ', cores ' + navigator.hardwareConcurrency, (navigator.userAgent.match(/OS [\d_]+|Version\/[\d.]+/g) || []).join(', '))
+t.textContent = out.join('\n')
+document.getElementById('c').onclick = function () { var b = this; navigator.clipboard.writeText(t.textContent).then(function () { b.textContent = 'Copied' }) }
+</script>
+</html>

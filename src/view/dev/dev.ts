@@ -3,6 +3,7 @@ import type { CityData, FrameState, PeopleData, SensorMode, TimeOfDay, Vec3 } fr
 import * as THREE from 'three'
 import { loadParts } from '../parts.ts'
 import { GameView } from '../view.ts'
+import { Bake } from './bake.ts'
 import { crowdOf, trafficOf } from './life.ts'
 import { standins } from './standins.ts'
 
@@ -82,6 +83,16 @@ async function main(): Promise<void> {
     const { drawCalls, triangles } = view.stats(), { stops, black, heat } = view.light0()
     return { ms: Math.round((performance.now() - t1) / n), drawCalls, triangles, stops: stops && +stops.toFixed(2), black, heat: heat.map((h) => h && +h.toFixed(1)), step, gl: gl.getError(), errors: errors.splice(0) }
   }
-  Object.assign(window, { shoot, memory: () => memory(view), result: { loaded, programs, names: (view.renderer.info.programs ?? []).map((p) => p.name).sort().join(', '), errors: errors.splice(0) } })
+  /** the map of the warm ground for one hour, as a picture: only what never moves throws a shade on it */
+  const warm = (time: TimeOfDay) => {
+    const none = new Float32Array(0), byte = new Uint8Array(0), still: FrameState = {
+      time: 0, timeOfDay: time, events: [], camera: { position: [0, 1500, 1500], target: [0, 0, 0], fov: 20, mode: 'day' }, missile: { active: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, tgo: 0 }, laser: { on: false, x: 0, y: 0, z: 0 },
+      crowd: { count: 0, x: none, y: none, z: none, heading: none, clip: byte, phase: none, avatar: byte, seed: none, prop: byte, visible: byte, alive: byte },
+      traffic: { count: 0, x: none, y: none, z: none, heading: none, kind: byte, colour: new Uint32Array(0), speed: none, steer: none, roll: none, heat: none, braking: byte, wrecked: byte },
+    }
+    view.draw(still, 0)
+    return new Bake((city?.half ?? 600) + 60, view['shadow'].roof, 2048).make(view.renderer, view.scene, time, (camera) => { view.parts.update(still, camera, () => 0.25); return [...view.collect()] })
+  }
+  Object.assign(window, { shoot, warm, memory: () => memory(view), result: { loaded, programs, names: (view.renderer.info.programs ?? []).map((p) => p.name).sort().join(', '), errors: errors.splice(0) } })
 }
 main().catch((e: Error) => Object.assign(window, { result: { failed: e.stack } }))

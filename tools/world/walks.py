@@ -56,7 +56,7 @@ class Walks:
         kerb = lines(shapely.line_merge(street.buffer(KERB, quad_segs=5).boundary.intersection(union([free, layout.drives.intersection(frame)]))))
         blocked = union([street.buffer(0.2), walls, layout.water.buffer(3), layout.lake.buffer(0.6), layout.tree_beds.buffer(0.3)])
         shapes = [f.shape for f in layout.foot + layout.trails] + layout.beach_walk
-        shapes += self.links_across(layout)
+        shapes += self.links_across(layout) + layout.aisles
         blocked = union([blocked, layout.beds.buffer(0.5)])
         foot = [part for s in shapes for part in lines(s.intersection(frame).difference(blocked))]
         base = [l.simplify(0.12) for l in kerb if l.length > 3] + [l.simplify(0.15) for l in foot if l.length > 2.5]

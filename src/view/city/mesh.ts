@@ -37,6 +37,9 @@ export class MeshWriter {
 
   reset(): void { this.count = 0; this.indices = 0; this.fromIndex = 0; this.fromVertex = 0; this.dirt = 0; this.ao = 1; this.warm = 0; this.e2 = 0; this.e3 = 0; this.grime = 1 }
 
+  /** back to plain values, whatever the last one has left behind */
+  calm(): void { this.dirt = 0; this.ao = 1; this.warm = 0; this.e2 = 0; this.e3 = 0; this.grime = 1 }
+
   paint(material: number, colour: RGB, kind = 0, seed = 0): this {
     this.m = material; this.k = kind; this.s0 = seed & 255; this.s1 = (seed >> 8) & 255
     this.r = colour[0] * 255; this.g = colour[1] * 255; this.b = colour[2] * 255
@@ -101,25 +104,47 @@ export class MeshWriter {
     return empty ? { start, count: 0, x: 0, y: 0, z: 0, r: 0 } : { start, count: this.indices - start, x: (x0 + x1) / 2, y: (y0 + y1) / 2, z: (z0 + z1) / 2, r: Math.hypot(x1 - x0, y1 - y0, z1 - z0) / 2 }
   }
 
-  /** positions alone, for shadows */
-  bare(): THREE.BufferGeometry {
+  /**
+   * The finished mesh in 28 bytes a corner: positions as 16-bit numbers in a box around it, which `matrix` puts back in its place (`even`: with the
+   * same step in all directions), uv in steps of 4 mm up to 128 m. The shader undoes both. `bare`: positions alone, for shadows.
+   */
+  packed(even: boolean, bare = false): { geometry: THREE.BufferGeometry; matrix: THREE.Matrix4 } {
+    const n = this.count, p = this.position, low = [Infinity, Infinity, Infinity], high = [-Infinity, -Infinity, -Infinity]
+    for (let i = 0; i < n * 3; i++) { const v = p[i]!, k = i % 3; if (v < low[k]!) low[k] = v; if (v > high[k]!) high[k] = v }
+    const c = low.map((v, k) => (n ? (v + high[k]!) / 2 : 0)), e = low.map((v, k) => (n ? Math.max(0.5, (high[k]! - v) / 2) : 1)), s = even ? e.map(() => Math.max(...e)) : e
+    const q = new Int16Array(n * 4)
+    for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) q[i * 4 + k] = Math.round(((p[i * 3 + k]! - c[k]!) / s[k]!) * 32767)
     const g = new THREE.BufferGeometry()
-    g.setAttribute('position', new THREE.BufferAttribute(this.position.slice(0, this.count * 3), 3)); g.setIndex(new THREE.BufferAttribute(this.index.slice(0, this.indices), 1))
-    return g
+    g.setAttribute('position', new THREE.BufferAttribute(q, 4, true))
+    if (!bare) {
+      const uv = new Int16Array(n * 2)
+      for (let i = 0; i < n * 2; i++) uv[i] = Math.round(Math.max(-1, Math.min(1, this.uv[i]! / 128)) * 32767)
+      g.setAttribute('normal', new THREE.BufferAttribute(this.normal.slice(0, n * 4), 4, true)); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2, true))
+      g.setAttribute('color', new THREE.BufferAttribute(this.color.slice(0, n * 4), 4, true)); g.setAttribute('aMat', new THREE.BufferAttribute(this.mat.slice(0, n * 4), 4)); g.setAttribute('aExt', new THREE.BufferAttribute(this.ext.slice(0, n * 4), 4, true))
+    }
+    const index = this.index.subarray(0, this.indices)
+    g.setIndex(new THREE.BufferAttribute(n < 65536 ? new Uint16Array(index) : index.slice(), 1))
+    g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), Math.hypot(...e.map((v, k) => v / s[k]!)))
+    return { geometry: g, matrix: new THREE.Matrix4().makeScale(s[0]!, s[1]!, s[2]!).setPosition(c[0]!, c[1]!, c[2]!) }
   }
 
-  geometry(): THREE.BufferGeometry {
-    const g = new THREE.BufferGeometry(), n = this.count
-    g.setAttribute('position', new THREE.BufferAttribute(this.position.slice(0, n * 3), 3))
-    g.setAttribute('normal', new THREE.BufferAttribute(this.normal.slice(0, n * 4), 4, true))
-    g.setAttribute('uv', new THREE.BufferAttribute(this.uv.slice(0, n * 2), 2))
-    g.setAttribute('color', new THREE.BufferAttribute(this.color.slice(0, n * 4), 4, true))
-    g.setAttribute('aMat', new THREE.BufferAttribute(this.mat.slice(0, n * 4), 4))
-    g.setAttribute('aExt', new THREE.BufferAttribute(this.ext.slice(0, n * 4), 4, true))
+  /** plain numbers in metres, for the ground, where a centimetre counts */
+  geometry(...without: string[]): THREE.BufferGeometry {
+    const g = new THREE.BufferGeometry(), n = this.count, add = (name: string, make: () => THREE.BufferAttribute): void => { if (!without.includes(name)) g.setAttribute(name, make()) }
+    add('position', () => new THREE.BufferAttribute(this.position.slice(0, n * 3), 3)); add('normal', () => new THREE.BufferAttribute(this.normal.slice(0, n * 4), 4, true))
+    add('uv', () => new THREE.BufferAttribute(this.uv.slice(0, n * 2), 2)); add('color', () => new THREE.BufferAttribute(this.color.slice(0, n * 4), 4, true))
+    add('aMat', () => new THREE.BufferAttribute(this.mat.slice(0, n * 4), 4)); add('aExt', () => new THREE.BufferAttribute(this.ext.slice(0, n * 4), 4, true))
     g.setIndex(new THREE.BufferAttribute(this.index.slice(0, this.indices), 1))
-    g.computeBoundingBox(); g.boundingSphere = g.boundingBox!.getBoundingSphere(new THREE.Sphere())
     return g
   }
+}
+
+/** Once the chip has a mesh for good the page need not keep it. */
+export function forget(g: THREE.BufferGeometry): THREE.BufferGeometry {
+  // whoever sorts or culls must not look for corners that are gone
+  g.boundingSphere ??= new THREE.Sphere(new THREE.Vector3(), 1e5)
+  for (const a of [...Object.values(g.attributes), g.index]) if (a instanceof THREE.BufferAttribute) a.onUpload(function (this: THREE.BufferAttribute) { this.array = new (this.array.constructor as Uint8ArrayConstructor)(0) })
+  return g
 }
 
 /**

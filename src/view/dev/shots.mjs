@@ -20,5 +20,8 @@ for (const shot of shots.length ? shots : ['page=']) {
   console.log(name, JSON.stringify(r).slice(0, 1500))
   if (/hit=|fire=/.test(query) && shot !== shots.at(-1)) await open()
 }
+if (/(^|&)warm/.test(load)) for (const hour of ['morning', 'noon', 'afternoon', 'dusk', 'dust']) {
+  const url = await p.evaluate((h) => window.warm(h), hour); fs.writeFileSync(`${process.env.OUT}/${hour}.png`, Buffer.from(url.split(',')[1], 'base64')); console.log('warm', hour, url.length)
+}
 if (/(^|&)memory/.test(load)) console.log('memory', JSON.stringify(await p.evaluate(() => window.memory()), null, 1))
 await b.close(); srv.close()

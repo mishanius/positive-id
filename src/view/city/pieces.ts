@@ -20,10 +20,13 @@ export class Pieces extends THREE.Mesh<THREE.BufferGeometry, THREE.Material> {
   readonly _colorsTexture = null
   private readonly ranges: Range[]
   private readonly shown: Uint8Array
+  private readonly bytes: number
 
   /** `all`: every piece is there from the start, otherwise none until `show` */
-  constructor(geometry: THREE.BufferGeometry, ranges: Range[], made: { material: THREE.Material; depth: THREE.Material }, casts: boolean, all = true) {
+  constructor(geometry: THREE.BufferGeometry, ranges: Range[], made: { material: THREE.Material; depth: THREE.Material }, casts: boolean, all = true, matrix?: THREE.Matrix4) {
     super(geometry, made.material)
+    this.bytes = geometry.getIndex()!.array.BYTES_PER_ELEMENT
+    if (matrix) { this.matrixAutoUpdate = false; this.matrix.copy(matrix); this.matrixWorldNeedsUpdate = true }
     this.ranges = ranges
     this._multiDrawStarts = new Int32Array(ranges.length); this._multiDrawCounts = new Int32Array(ranges.length)
     // nothing before somebody has decided: the first picture of a phone must not be the heaviest one
@@ -44,9 +47,10 @@ export class Pieces extends THREE.Mesh<THREE.BufferGeometry, THREE.Material> {
       let seen = true
       for (let k = 0; k < 6 && seen; k++) { const e = p[k]!; seen = e.normal.x * q.x + e.normal.y * q.y + e.normal.z * q.z + e.constant >= -q.r }
       if (!seen) continue
-      // byte offsets into 32-bit indices; pieces that follow each other are drawn as one
-      if (n && this._multiDrawStarts[n - 1]! + this._multiDrawCounts[n - 1]! * 4 === q.start * 4) this._multiDrawCounts[n - 1]! += q.count
-      else { this._multiDrawStarts[n] = q.start * 4; this._multiDrawCounts[n] = q.count; n++ }
+      // offsets are in bytes; pieces that follow each other are drawn as one
+      const at = q.start * this.bytes
+      if (n && this._multiDrawStarts[n - 1]! + this._multiDrawCounts[n - 1]! * this.bytes === at) this._multiDrawCounts[n - 1]! += q.count
+      else { this._multiDrawStarts[n] = at; this._multiDrawCounts[n] = q.count; n++ }
     }
     this._multiDrawCount = n
   }

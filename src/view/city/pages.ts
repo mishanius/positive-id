@@ -29,18 +29,23 @@ export class Pages {
   private readonly place = { value: new THREE.Vector4() }
   private tick = 0
   private level = -1
+  /** after a jump, until everything is there */
+  private hurry = false
   private readonly centre = new THREE.Vector2(1e9, 0)
 
   /** `draw`: draws the ground with the baking material through the camera it is given */
   private readonly draw: (r: THREE.WebGLRenderer, eye: THREE.Camera) => void
+  /** how many pages may be drawn for one picture, and for the first one after a jump */
   private readonly each: number
+  private readonly most: number
 
+  /** A phone gets one texture instead of two: no relief, and roughness and warmth are guessed from each other. */
   constructor(draw: (r: THREE.WebGLRenderer, eye: THREE.Camera) => void, phone: boolean) {
-    this.draw = draw; this.each = phone ? 2 : 6
+    this.draw = draw; this.each = phone ? 2 : 6; this.most = phone ? 14 : 999
     this.across = phone ? 8 : 16
     const down = phone ? 12 : 14
     this.slots = Array.from({ length: this.across * down }, () => ({ key: -1, level: 0, used: -1 }))
-    this.target = new THREE.WebGLRenderTarget<THREE.Texture>(this.across * PAGE, down * PAGE, { count: 2, depthBuffer: false, generateMipmaps: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter })
+    this.target = new THREE.WebGLRenderTarget<THREE.Texture>(this.across * PAGE, down * PAGE, { count: phone ? 1 : 2, depthBuffer: false, generateMipmaps: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter })
     this.target.textures[0]!.colorSpace = THREE.SRGBColorSpace
     this.target.scissorTest = true
     const t = (this.tableTexture = new THREE.DataTexture(this.table, TABLE, TABLE, THREE.RGBAIntegerFormat, THREE.UnsignedByteType))
@@ -50,9 +55,13 @@ export class Pages {
       name: 'ground', world: true,
       // flat pieces come without normals
       vertex: 'if (dot(N, N) < .5) N = vec3(0., 1., 0.);',
-      uniforms: { cPages: { value: t }, cPageA: { value: this.target.textures[0] }, cPageB: { value: this.target.textures[1] }, cPlace: this.place },
+      uniforms: { cPages: { value: t }, cPageA: { value: this.target.textures[0] }, ...(phone ? {} : { cPageB: { value: this.target.textures[1] } }), cPlace: this.place },
+      defines: phone ? { C_FLAT: 1 } : {},
       fragmentHead: /* glsl */ `
-        uniform highp usampler2D cPages; uniform sampler2D cPageA, cPageB;
+        uniform highp usampler2D cPages; uniform sampler2D cPageA;
+        #ifndef C_FLAT
+        uniform sampler2D cPageB;
+        #endif
         /* 1 / side of a page, 1 / size of the atlas */
         uniform vec4 cPlace;`,
       surface: /* glsl */ `
@@ -60,9 +69,15 @@ export class Pages {
         if (e.a > 0u) {
           vec2 f = fract(g * exp2(-float(e.b))); f.y = 1. - f.y;
           vec2 at = (vec2(e.xy) * ${PAGE}. + ${RIM}. + f * ${CORE}.) * cPlace.yz;
-          vec4 a = textureLod(cPageA, at, 0.), b = textureLod(cPageB, at, 0.);
-          s.albedo = a.rgb; s.heat = a.a * 8. - 3.; s.roughness = b.z; s.sunWarm = b.w * 20.; s.mirror = .05 + .2 * smoothstep(.5, .3, b.z);
+          vec4 a = textureLod(cPageA, at, 0.); s.albedo = a.rgb;
+          #ifdef C_FLAT
+          // what the sun hardly warms is wet, what it warms a little is green, what it warms most is iron
+          float t = a.a * 20.; s.sunWarm = t; s.heat = mix(-1.3, 0., smoothstep(3., 8., t)) + 2.6 * smoothstep(15.8, 16.8, t); s.roughness = mix(.3, .92, smoothstep(2., 3.2, t));
+          #else
+          vec4 b = textureLod(cPageB, at, 0.); s.heat = a.a * 8. - 3.; s.roughness = b.z; s.sunWarm = b.w * 20.;
           s.normal = vNormal + vec3(b.x * 2. - 1., 0., b.y * 2. - 1.);
+          #endif
+          s.mirror = .05 + .2 * smoothstep(.5, .3, s.roughness);
           // the foot of a kerb is dirtier than its top
           s.albedo *= mix(.62, 1., smoothstep(.2, .9, vNormal.y));
         } else { s.albedo = vec3(.2, .18, .14); s.sunWarm = 11.; }`,
@@ -103,6 +118,13 @@ export class Pages {
     return out.sort((a, b) => a.d - b.d)
   }
 
+  /** lets a mesh go to the chip without drawing any of it */
+  warm(r: THREE.WebGLRenderer): void {
+    const before = r.getRenderTarget(), clear = r.autoClear
+    this.eye.position.set(9e5, 100, 9e5); this.eye.updateMatrixWorld(); this.target.scissor.set(0, 0, 1, 1); this.target.viewport.set(0, 0, 1, 1)
+    r.autoClear = false; r.setRenderTarget(this.target); this.draw(r, this.eye); r.setRenderTarget(before); r.autoClear = clear
+  }
+
   /** Call it before the picture is drawn; `metres` is the size of a pixel on the ground. */
   update(r: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera, metres: number): void {
     this.tick++
@@ -112,7 +134,8 @@ export class Pages {
     this.centre.set(cx, cz)
     let level = Math.min(LEVELS - 1, Math.max(0, Math.ceil(Math.log2(SIDE / CORE / (metres * 1.2))))), pages = this.visible(level, metres * 2)
     while (level > 0 && pages.length > this.slots.length * 0.62) pages = this.visible(--level, metres * 2)
-    const all = jump || Math.abs(level - this.level) > 1
+    this.hurry = jump || Math.abs(level - this.level) > 1 || (this.hurry && !this.complete)
+    const all = this.hurry
     this.level = level
 
     // keep what is seen, and what stands in for what is missing
@@ -127,8 +150,8 @@ export class Pages {
     }
     const before = r.getRenderTarget(), clear = r.autoClear
     r.autoClear = false
-    if (!all) for (const [l, x, z] of rough.values()) this.bake(r, l, x, z)
-    const now = all ? missing.length : Math.min(missing.length, this.each)
+    if (!all || missing.length > this.most) for (const [l, x, z] of rough.values()) this.bake(r, l, x, z)
+    const now = Math.min(missing.length, all ? this.most : this.each)
     for (let i = 0; i < now; i++) this.bake(r, level, missing[i]!.x, missing[i]!.z)
     // with nothing else to do, look a little ahead
     if (!missing.length) {

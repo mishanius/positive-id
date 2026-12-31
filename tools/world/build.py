@@ -1,6 +1,11 @@
-"""Makes public/world/city.json and ground.bin from the cached map data.
+"""Makes public/world/city.json and ground.bin from the cached map data. The same data gives the same files.
 
-    .venv/bin/python build.py            # about half a minute
+    uv venv --python 3.12 .venv
+    uv pip install --python .venv/bin/python --index-url https://pypi.org/simple shapely numpy scipy pyproj mapbox_earcut pillow
+    .venv/bin/python fetch.py            # once: OpenStreetMap data into cache/
+    .venv/bin/python build.py            # about 45 seconds
+    .venv/bin/python check.py            # asserts everything, reads only the finished files
+    .venv/bin/python plan.py             # draws them as a plan: cache/plan.png
 """
 import json
 import math
@@ -73,7 +78,7 @@ def main() -> None:
     bays = [b for b in bays if abs(b.x) < HALF + 30 and abs(b.y) < HALF + 30]
     areas = []
     for kind, shape in (('park', plan.park), ('plaza', plan.plaza), ('beach', plan.beach), ('playground', plan.playground),
-                        ('court', plan.court), ('schoolyard', plan.school), ('parking', plan.lots)):
+                        ('court', plan.court), ('schoolyard', plan.school), ('parking', plan.lots), ('market', plan.market)):
         for p in polygons(shape.intersection(CLOSE)):
             if p.area > 30:
                 areas.append({'kind': kind, 'p': flat(p.exterior.simplify(0.4).coords[:-1], 1)})

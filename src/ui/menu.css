@@ -103,9 +103,11 @@
 .choice input:checked + span { background: #fff; border-color: #fff; color: var(--ink); }
 .range { display: grid; grid-template-columns: 1fr 3.5em; align-items: center; gap: 14px; height: 48px; font-family: 'B612 Mono', monospace; }
 .range input { width: 100%; margin: 0; accent-color: var(--own); }
-.credits .scroll { font-size: 15px; }
-.credits h3 { margin: 20px 0 8px; }
-.credits p { margin-bottom: 10px; overflow-wrap: anywhere; }
+.credits .scroll { font-size: 15px; line-height: 1.5; }
+.credits h3 { margin: 30px 0 12px; }
+.credits h3:first-child { margin-top: 0; }
+.credits p { margin-bottom: 12px; overflow-wrap: anywhere; }
+.credits .entry { margin-bottom: 16px; padding-left: 14px; border-left: 1px solid rgb(255 255 255 / .35); }
 .credits a { color: var(--own); }
 
 /* a phone held sideways: two columns, the title and the ways out at the left, the choice at the right */

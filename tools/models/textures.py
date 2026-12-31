@@ -21,8 +21,8 @@ N = 1024
 # contrast of the colour, saturation of the variation, turn by quarter turns
 T = {
     'asphalt':        dict(src='Asphalt023L', size=2.5, mean=(122, 120, 117), flat=.8),
-    'asphalt_worn':   dict(src='asphalt_02', size=3.0, mean=(112, 110, 107), flat=.75),
-    'concrete':       dict(src='Concrete046', size=2.4, mean=(178, 173, 163), flat=.6),
+    'asphalt_worn':   dict(src='Asphalt027C', size=2.6, mean=(112, 110, 107), flat=.75),
+    'concrete':       dict(src='concrete_floor_worn_001', size=3.0, contrast=1.8, mean=(178, 173, 163), flat=.6),
     'concrete_rough': dict(src='Concrete040', size=1.4, mean=(158, 152, 142), flat=.6),
     'pavers_grey':    dict(src='concrete_pavers_02', size=2.0, mean=(156, 152, 145), flat=.6),
     'pavers_red':     dict(src='PavingStones135', size=1.9, mean=(158, 108, 93), flat=.6),
@@ -35,7 +35,7 @@ T = {
     'plaster':        dict(src='white_stucco', size=2.0, mean=(214, 209, 200), flat=.6),
     'stone_cladding': dict(src='sandstone_blocks_08', size=3.0, mean=(204, 188, 158), flat=.5),
     'roof_bitumen':   dict(src='bitumen', size=20, mean=(128, 126, 123), flat=.3),
-    'roof_white':     dict(src='Concrete045', size=2.0, mean=(212, 209, 202), flat=.5),
+    'roof_white':     dict(src='Concrete036', size=2.4, mean=(212, 209, 202), flat=.5),
     'roof_tiles':     dict(src='clay_roof_tiles_02', size=2.5, mean=(172, 98, 66), flat=.5),
     'gravel':         dict(src='Gravel022', size=1.5, mean=(168, 161, 148), flat=.7),
     'court':          dict(src='Asphalt029A', size=2.0, mean=(150, 150, 150), flat=.8, grey=True),

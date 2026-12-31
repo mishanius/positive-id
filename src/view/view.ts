@@ -10,6 +10,7 @@ import { ContactShade } from './shade.ts'
 import { CASTS, SunShadow } from './shadow.ts'
 import { Sky } from './sky.ts'
 import { lean, shared } from './surface.ts'
+import { WarmUp, type Chore } from './warmup.ts'
 import { Warmth } from './warmth.ts'
 
 /** Everything that stands or moves in the city. */
@@ -19,11 +20,11 @@ export interface Parts {
 }
 export type LoadParts = (city: CityData, onProgress: (p: number) => void, phone: boolean) => Promise<Parts>
 
-/** `wide`: the largest picture, in dots across. A phone gets `medium` within the limits below; `low` is for one that has little memory */
+/** `wide`: the largest picture, in dots across. `slices`: directions of the contact shade, 0 for none. A phone stays within the limits below */
 const LEVELS: Record<Quality, { shadow: number; samples: number; slices: number; steps: number; wide: number }> = {
   high: { shadow: 4096, samples: 4, slices: 3, steps: 5, wide: 2560 },
   medium: { shadow: 3072, samples: 4, slices: 2, steps: 4, wide: 1760 },
-  low: { shadow: 1536, samples: 2, slices: 1, steps: 3, wide: 1040 },
+  low: { shadow: 1536, samples: 2, slices: 0, steps: 3, wide: 1040 },
 }
 
 export class GameView implements View {
@@ -37,13 +38,12 @@ export class GameView implements View {
   private readonly sky = new Sky()
   private shadow!: SunShadow
   private warmth!: Warmth
-  /** when the ground's memory was made: again with every new mission */
-  private remembered = { of: '', time: 0 }
-  private parts!: Parts
+  /** everything of the city; the tool that makes the maps of the warm ground needs it too */
+  parts!: Parts
   private light!: Target; private joined!: Target
   private readonly join = new Join()
   readonly effects = new Effects(this.join)
-  private shade!: ContactShade; private day!: DayCamera; private thermal!: ThermalCamera
+  private shade: ContactShade | null = null; private day!: DayCamera; private thermal!: ThermalCamera
   private width = 1280; private height = 720
   /** the canvas on the page, and how many dots of the screen one point has */
   private page = { width: 1280, height: 720, dpr: 1 }
@@ -55,6 +55,13 @@ export class GameView implements View {
   private last = ''
   private time = 0
   private readonly casters: THREE.Mesh[] = []
+  /** what is still to be done while the menu stands */
+  private readonly chores: Chore[] = []
+  private choring = false
+  /** the chip was taken away from the page: nothing can be drawn until it is back */
+  private gone = false
+  /** test runs tell when a phone would get too much to draw */
+  private readonly strict = /[?&]debug=1\b/.test(location.search)
   private readonly spot = new THREE.Vector3()
   private readonly corner = new THREE.Vector3()
   private readonly ahead = new THREE.Vector3()
@@ -66,14 +73,17 @@ export class GameView implements View {
   constructor(private readonly load: LoadParts) { lean.on = this.phone }
 
   async init(canvas: HTMLCanvasElement, city: CityData, onProgress: (p: number) => void): Promise<void> {
+    // the size of the screen from the start: nothing is made twice
+    if (!this.still) this.resize(innerWidth, innerHeight, devicePixelRatio)
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance', preserveDrawingBuffer: this.still })
     this.renderer.autoClear = false
-    canvas.addEventListener('webglcontextrestored', () => { this.sky.forget(); this.remembered.of = ''; this.last = '' })
+    canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.gone = true })
+    canvas.addEventListener('webglcontextrestored', () => { this.gone = false; this.sky.forget(); this.warmth.forget(); this.last = '' })
     this.renderer.info.autoReset = false
     this.camera.matrixAutoUpdate = true
     this.shadow = new SunShadow(this.level.shadow)
     this.shadow.know(city.buildings ?? [])
-    this.warmth = new Warmth((city.half ?? 600) + 60, this.shadow.roof, this.phone ? 1024 : 2048)
+    this.warmth = new Warmth(import.meta.env.BASE_URL, (city.half ?? 600) + 60, this.phone ? 1024 : 2048)
     // files count up to six sevenths, the rest is for the shaders
     this.parts = await this.load(city, onProgress, this.phone)
     for (const o of [...this.parts.objects, this.effects.object]) this.scene.add(o)
@@ -83,37 +93,15 @@ export class GameView implements View {
     onProgress(1)
   }
 
-  /**
-   * Every shader is built now, not in the middle of the game. The library builds another one for every kind of mesh (alone, many, many of
-   * different shapes), and one is finished only when something is drawn with it: so each material gets one empty triangle of each kind.
-   * A phone builds a few at a time: all at once would need more memory than it gives to a page.
-   */
+  /** every shader is built before it is needed: on a phone first only those of the menu, the others one by one while the menu stands */
   private async prepare(onProgress: (p: number) => void): Promise<void> {
-    const r = this.renderer, ones: THREE.Mesh[] = [], had = new Set<string>(), bare = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(9), 3))
-    const dot = bare.clone().setAttribute('normal', new THREE.Float32BufferAttribute(new Float32Array(9), 3)), stay = new THREE.Matrix4()
-    this.scene.traverse((o) => {
-      const m = o as THREE.InstancedMesh
-      if (m.isMesh) for (const wear of [m.material, m.customDepthMaterial].flat()) if (wear) {
-        const many = m.isInstancedMesh, shape = !(o as THREE.BatchedMesh).isBatchedMesh && !m.geometry.attributes.normal ? bare : dot, key = `${wear.uuid} ${many} ${many && !!m.instanceColor} ${shape.uuid}`
-        if (had.has(key)) continue
-        had.add(key)
-        const one = many ? new THREE.InstancedMesh(shape, wear, 1) : new THREE.Mesh(shape, wear)
-        if (one instanceof THREE.InstancedMesh) { one.setMatrixAt(0, stay); if (m.instanceColor) one.setColorAt(0, new THREE.Color()) }
-        one.frustumCulled = false; ones.push(one)
-      }
-    })
-    this.sky.set(r, 'noon')
-    const few = this.phone ? 3 : ones.length
-    for (let i = 0; i < ones.length; i += few) {
-      const group = new THREE.Scene().add(...ones.slice(i, i + few))
-      r.setRenderTarget(this.light)
-      await r.compileAsync(group, this.camera)
-      r.setRenderTarget(this.light); r.render(group, this.camera)
-      onProgress(((i + few) / ones.length) * 0.9)
-    }
-    for (const o of ones) if (o instanceof THREE.InstancedMesh) o.dispose()
-    dot.dispose(); bare.dispose()
-    r.setRenderTarget(null)
+    const r = this.renderer, warm = new WarmUp(r, this.level.samples), shade = this.shade
+    const first = [...warm.passes([this.sky.pass, ...this.day.passes, ...(shade ? [shade.toZ, shade.shade, shade.blur, this.join.passes[0]!] : [])], [this.day.last]), ...warm.meshes(this.parts.objects)]
+    const second = [...warm.passes(this.thermal.passes, [this.thermal.last]), ...warm.passes([this.join.passes[1]!, this.join.passes[2]!, this.effects.volumes.march]), ...warm.meshes([this.effects.object])]
+    await warm.run(first, this.phone ? 2 : 12, (p) => onProgress(p * 0.9))
+    if (this.phone) { this.chores.push(...second, async () => warm.dispose()); return }
+    await warm.run(second, 12, () => {})
+    warm.dispose()
     // one hit that nobody sees: afterwards the first real one comes without a stutter
     const none = new Float32Array(1), byte = new Uint8Array(1), events: GameEvent[] = [{ type: 'impact', x: 0, y: 0, z: 0, nx: 0, ny: 1, nz: 0, surface: 'ground' }], still = this.still
     const frame: FrameState = {
@@ -123,15 +111,15 @@ export class GameView implements View {
     }
     this.still = true
     for (let i = 0; i < 9; i++) { frame.camera.mode = i % 3 === 2 ? 'whot' : 'day'; this.draw(frame, 0.08); events.length = 0 }
-    this.still = still; this.last = ''; this.remembered.of = ''
+    this.still = still; this.last = ''
     this.effects.clear()
   }
 
   private get level(): (typeof LEVELS)[Quality] {
     const q = LEVELS[this.quality], e = this.ease
     // more than this a phone cannot show, and it has no memory for it
-    const l = this.phone ? { ...q, shadow: Math.min(q.shadow, 2048), slices: 1, wide: Math.min(q.wide, 1366) } : q
-    return e === 0 ? l : { ...l, shadow: Math.max(1024, l.shadow * (e === 1 ? 0.75 : 0.5)), slices: Math.max(1, l.slices - e), steps: Math.max(3, l.steps - e) }
+    const l = this.phone ? { ...q, shadow: Math.min(q.shadow, 2048), slices: Math.min(q.slices, 1), wide: Math.min(q.wide, 1366) } : q
+    return e === 0 ? l : { ...l, shadow: Math.max(1024, l.shadow * (e === 1 ? 0.75 : 0.5)), slices: Math.min(l.slices, Math.max(1, l.slices - e)), steps: Math.max(3, l.steps - e) }
   }
 
   private make(): void {
@@ -142,8 +130,8 @@ export class GameView implements View {
     depth.minFilter = depth.magFilter = THREE.NearestFilter
     this.light = target(w, h, { samples: level.samples, depthBuffer: true, depthTexture: depth })
     this.joined = target(w, h)
-    this.shade = new ContactShade(w, h, level.slices, level.steps, this.renderer.extensions.has('EXT_color_buffer_float'))
-    this.day = new DayCamera(w, h)
+    this.shade = level.slices ? new ContactShade(w, h, level.slices, level.steps, this.renderer.extensions.has('EXT_color_buffer_float')) : null
+    this.day = new DayCamera(w, h, !this.phone)
     this.thermal = new ThermalCamera(w, h)
     this.effects.size(w, h)
   }
@@ -173,20 +161,13 @@ export class GameView implements View {
     this.make()
   }
 
-  private collect(): THREE.Mesh[] {
+  collect(): THREE.Mesh[] {
     this.casters.length = 0
     this.scene.traverseVisible((o) => {
       const m = o as THREE.Mesh
       if (m.isMesh && m.castShadow && m.customDepthMaterial) { m.layers.enable(CASTS); this.casters.push(m) }
     })
     return this.casters
-  }
-
-  /** the sun of the last hour, over everything that stands still: no people, no cars on the road */
-  private remember(state: FrameState): void {
-    this.remembered = { of: state.timeOfDay, time: state.time }
-    const t = state.traffic, y = Float32Array.from(t.y, (v, i) => (t.speed[i]! > 0.2 ? -60 : v)), still: FrameState = { ...state, events: [], traffic: { ...t, y }, crowd: { ...state.crowd, count: 0 } }
-    this.warmth.bake(this.renderer, this.scene, state.timeOfDay, (camera) => { this.parts.update(still, camera, () => 0.25); return [...this.collect()] })
   }
 
   /** the planes in front and behind lie close around what can be seen, so that depth stays exact at 2 km */
@@ -207,7 +188,16 @@ export class GameView implements View {
     c.updateProjectionMatrix()
   }
 
+  /** one small piece of what is left from loading, every few pictures */
+  private chore(): void {
+    if (this.choring || this.still || this.frame % 4 || !this.chores.length) return
+    this.choring = true
+    this.chores.shift()!().catch((e: unknown) => console.warn('a shader was not built', e)).finally(() => { this.choring = false })
+  }
+
   draw(state: FrameState, dt: number): void {
+    if (this.gone) return
+    this.chore()
     if (!this.still && this.pace.step()) this.fitPicture()
     if (this.pace.tired) { this.pace.tired = false; if (this.ease < 2) { this.ease++; this.shadow.setSize(this.level.shadow); this.make() } }
     const r = this.renderer, thermal = state.camera.mode !== 'day'
@@ -221,8 +211,7 @@ export class GameView implements View {
     this.aim(state)
     shared.sfClouds.value.y = -state.time * 6.5; shared.sfClouds.value.z = -state.time * 2.6
     shared.sfTime.value = state.time; shared.sfFrame.value = this.frame % 64; shared.sfMode.value = thermal ? 1 : 0
-    // done with the first picture of a mission, so that the change to thermal later is instant
-    if (this.remembered.of !== state.timeOfDay || state.time < this.remembered.time - 1) this.remember(state)
+    this.warmth.show(state.timeOfDay as TimeOfDay)
     this.shadow.fit(this.camera, state.camera, this.height)
     this.effects.update(state, dt)
     this.parts.update(state, this.camera, this.pixelsPerMetre)
@@ -238,11 +227,11 @@ export class GameView implements View {
 
     const distance = this.camera.position.distanceTo(this.spot), busy = this.effects.busy, j = this.join.uniforms
     let picture = this.light
-    if (!thermal) {
+    if (!thermal && this.shade) {
       j.tShade.value = this.shade.draw(r, this.light, this.camera, distance, this.pixelsPerMetre(distance), this.frame % 64)
       j.uSame.value = this.shade.same.value; j.uStrength.value = this.without === 'shade' || !this.shade.exact ? 0 : 1
     }
-    if (!thermal || busy) {
+    if ((!thermal && this.shade) || busy) {
       if (busy) this.effects.draw(r, this.light.depthTexture!, this.camera, thermal)
       this.join.draw(r, this.light, this.joined, this.camera, distance, !thermal, busy)
       picture = this.joined
@@ -254,6 +243,7 @@ export class GameView implements View {
     if (thermal) this.thermal.draw(r, picture, null, state.camera.mode === 'bhot', dt, this.frame, settle, this.effects.blind, state.time, shimmer, hold)
     else this.day.draw(r, picture, null, this.sky.white, this.sky.hour.gain, dt, state.time + this.frame * 0.013, settle, shimmer, this.sky.hour.key, hold)
     if (!this.still) this.pace.measure(r.getContext() as WebGL2RenderingContext)
+    if (this.strict && this.phone && r.info.render.triangles > 900_000) console.warn(`a picture of ${r.info.render.triangles} triangles in ${r.info.render.calls} calls`)
   }
 
   /** the numbers behind the picture, for tests */

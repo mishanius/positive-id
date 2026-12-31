@@ -19,7 +19,7 @@ export class Effects {
   readonly wind = new THREE.Vector3(2.7, 0, 1.1)
   private readonly debris = new Debris()
   private readonly clouds = Array.from({ length: SMOKES }, () => new Cloud())
-  private readonly volumes = new Volumes()
+  readonly volumes = new Volumes()
   private readonly drawn: Cloud[] = []
   private readonly fires = new Map<number, Cloud>()
   private marks = 0

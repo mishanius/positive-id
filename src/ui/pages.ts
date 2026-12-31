@@ -1,6 +1,7 @@
 import { el } from './dom.ts'
 import { lessons } from './glyphs.ts'
 import type { HudActions } from './hud.ts'
+import { parse, pieces } from './markdown.ts'
 import type { Store } from './store.ts'
 
 // the credits file is written by hand at the top of the project; the page also works while it is not there yet
@@ -34,39 +35,20 @@ export function settings(store: Store, on: HudActions, touch: boolean): HTMLElem
     choice('Sound', [[true, 'On'], [false, 'Off']], s.sound, (v) => { s.sound = v; on.sound(v) }),
     choice('Picture quality', [['auto', 'Auto'], ['high', 'High'], ['medium', 'Medium'], ['low', 'Low']], s.quality, (v) => { s.quality = v; on.quality(v) }),
     ...(touch
-      ? [choice('Frames per second', [[30, '30'], [60, '60']], s.fps, (v) => { s.fps = v }, '30 keeps the phone cool.')]
+      ? [choice('Frames per second', [[30, '30'], [60, '60']], s.fps, (v) => { s.fps = v }, '30 keeps the phone cool.'),
+        ...(document.fullscreenEnabled ? [choice('Full screen', [[true, 'On'], [false, 'Off']], s.fullScreen, (v) => { s.fullScreen = v; if (!v && document.fullscreenElement) void document.exitFullscreen() })] : [])]
       : [el('fieldset', el('legend', 'Mouse speed'), el('div.range', speed, shown)), choice('Zoom with the wheel', [[false, 'Up is closer'], [true, 'Down is closer']], s.invertZoom, (v) => { s.invertZoom = v })])))
 }
 
-/** Text with links and code marks, from Markdown. Only text nodes and https links are made, whatever the file says. */
-function inline(text: string): (Node | string)[] {
-  return text.split(/(\[[^\]]+\]\(https?:[^)\s]+\)|https?:\/\/[^\s|)>,]+|\*\*[^*]+\*\*|`[^`]+`)/).filter(Boolean).map((t) => {
-    const link = /^\[([^\]]+)\]\((https?:[^)\s]+)\)$/.exec(t) ?? (/^https?:/.test(t) ? [t, t.replace(/^https?:\/\/(www\.)?/, ''), t] : null)
-    if (link) { const a = el('a', link[1]); a.href = link[2]; a.target = '_blank'; a.rel = 'noopener'; return a }
-    return t.startsWith('**') ? el('b', t.slice(2, -2)) : t.startsWith('`') ? t.slice(1, -1) : t
-  })
-}
-
-export function markdown(text: string): HTMLElement[] {
-  const out: HTMLElement[] = []
-  let head: string[] = []
-  for (const raw of text.split('\n')) {
-    const line = raw.trim()
-    if (!line || /^[-|: ]+$/.test(line) && line.includes('--')) continue
-    const title = /^(#+)\s+(.*)$/.exec(line)
-    if (title) { if (title[1].length > 1) out.push(el('h3', ...inline(title[2]))); head = []; continue }
-    if (line.startsWith('|')) {
-      const cells = line.replace(/^\||\|$/g, '').split('|').map((c) => c.trim())
-      // a table is read on a phone as a list: the first cell is the thing, the others follow
-      if (!head.length) { head = cells; continue }
-      out.push(el('p.entry', el('b', ...inline(cells[0])), ...cells.slice(1).filter(Boolean).flatMap((c) => [el('br'), ...inline(c)])))
-      continue
-    }
-    head = []
-    out.push(el(/^[-*]\s/.test(line) ? 'p.entry' : 'p', ...inline(line.replace(/^[-*]\s+/, ''))))
-  }
-  return out
-}
+const inline = (text: string): (Node | string)[] => pieces(text).map((p) => {
+  if (!p.link) return p.bold ? el('b', p.text) : p.text
+  const a = el('a', p.text)
+  a.href = p.link; a.target = '_blank'; a.rel = 'noopener'
+  return a
+})
+const markdown = (text: string): HTMLElement[] => parse(text).map((b) => (b.kind === 'title' ? el('h3', ...inline(b.text)) : b.kind === 'row'
+  ? el('p.entry', ...b.cells.flatMap((c, i) => [...(i ? [el('br')] : []), ...inline(c)]))
+  : el(b.kind === 'item' ? 'p.entry' : 'p', ...inline(b.text))))
 
 export function credits(): HTMLElement {
   const body = el('div.scroll', ...markdown('Map data © OpenStreetMap contributors, [Open Database License](https://www.openstreetmap.org/copyright).\n\nTypefaces: B612 and B612 Mono by The B612 Project Authors, SIL Open Font License.'))

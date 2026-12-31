@@ -218,6 +218,23 @@ if (what === 'poses') {
   await shot(page, 'pose-dead')
 }
 
+if (what === 'first') {
+  // what a phone shows while it loads, and every step that the record names
+  const context = await browser.newContext(shape.phone), page = await context.newPage(), t = Date.now(), site = url.replace('?debug=1', process.argv[3] === 'safe' ? '' : '')
+  page.on('pageerror', (e) => { errors.push(e.message); console.log('page error', e.message) }); page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') { errors.push(m.text()); console.log('console', m.type(), m.text().slice(0, 300)) } })
+  await page.addInitScript(() => { const set = Storage.prototype.setItem; window.steps = []; Storage.prototype.setItem = function (k, v) { if (k === 'pid.run') { const s = JSON.parse(v).step; if (window.steps.at(-1)?.[1] !== s) window.steps.push([Math.round(performance.now()), s]) } return set.call(this, k, v) } })
+  if (process.argv[3] === 'safe') { await page.goto(site); await page.evaluate(() => { window.guard.fell('decode textures/roof_white_c.webp') }) }
+  await page.goto(site)
+  await page.waitForFunction(() => document.querySelector('.title button.main')); say('menu on the screen after', Date.now() - t, 'ms'); await page.waitForTimeout(300); await shot(page, 'first-menu')
+  const button = () => page.evaluate(() => document.querySelector('.title button.main')?.textContent)
+  say('button:', await button()); await page.waitForTimeout(2500); say('button:', await button()); await shot(page, 'first-half')
+  if (process.argv[3] !== 'safe') { const b = await page.locator('.title button.main').boundingBox(); await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2); await page.waitForTimeout(300); say('tapped early:', await button()) }
+  await page.waitForFunction(() => /^(menu|mission)/.test(JSON.parse(localStorage.getItem('pid.run')).step), null, { timeout: 60000 }).catch(async () => say("STUCK at", await page.evaluate(() => window.steps.slice(-4)))); await page.waitForTimeout(1500)
+  const steps = await page.evaluate(() => window.steps); say('ready after', steps.at(-1)[0], 'ms,', steps.length, 'steps'); await shot(page, 'first-ready')
+  let gap = 0, at = ''; for (let i = 1; i < steps.length; i++) if (steps[i][0] - steps[i - 1][0] > gap) { gap = steps[i][0] - steps[i - 1][0]; at = steps[i - 1][1] }
+  say('longest step', gap, 'ms:', at); say(steps.map(([ms, s]) => `${ms} ${s}`).join(' | '))
+}
+
 if (what === 'fall') {
   // a page that is closed in the middle starts light the next time; a lost picture waits for a tap and starts light too
   const context = await browser.newContext(shape.phone), page = await context.newPage(), site = url.replace('?debug=1', '')
@@ -272,6 +289,17 @@ if (what === 'heap') {
   }
   const top = (o, k) => Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, k).map(([a, b]) => `${(b / 1e6).toFixed(1).padStart(7)} MB  ${a}`).join('\n')
   say(`${count} things`); console.log(top(kinds, 16)); console.log('--- held by'); console.log(top(ways, 45))
+}
+
+if (what === 'switch') {
+  // another quality in the middle of the game, from near and from far: nothing may be missing afterwards
+  const page = await open('phone')
+  await page.evaluate(() => window.__pid.start(2, 5))
+  for (const q of ['low', 'high', 'medium']) for (const fov of [30, 6, 1]) {
+    await page.evaluate(([q, fov]) => { window.__pid.view.setQuality(q); window.__pid.look({ x: -30, z: -120, fov }) }, [q, fov]); await page.waitForTimeout(1600)
+    const s = await page.evaluate(() => window.__pid.stats())
+    await shot(page, `switch-${q}-${fov}`); say(q, fov, 'degrees:', s.drawCalls, 'calls', s.triangles, 'triangles', s.width, 'x', s.height)
+  }
 }
 
 console.log(errors.length ? `${errors.length} errors` : 'no errors')

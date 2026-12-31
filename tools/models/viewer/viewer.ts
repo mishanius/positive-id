@@ -65,9 +65,16 @@ async function main(): Promise<void> {
   const seen = new Set<object>(), memory = { pictures: 0, meshes: 0, moving: 0 }
   view.scene.traverse((o) => {
     const m = o as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>
-    if (!m.isMesh || m.material.name === 'floor') return
+    if (!m.isMesh || !(m.geometry as THREE.InstancedBufferGeometry).isInstancedBufferGeometry || !m.material.uniforms || !m.geometry.index) return
     for (const u of Object.values(m.material.uniforms)) { const t = u.value as THREE.Texture; if (t?.isTexture && !seen.has(t) && ['tCar', 'tLeaf', 'tFarA', 'tFarB', 'tAtlas'].some((k) => m.material.uniforms[k]?.value === t)) { seen.add(t); memory.pictures += (sizes.get(t) ?? 0) * 4 * 1.334 } }
-    for (const a of [...Object.values(m.geometry.attributes), m.geometry.index]) { const b = (a as THREE.InterleavedBufferAttribute)?.isInterleavedBufferAttribute ? (a as THREE.InterleavedBufferAttribute).data : a; if (b && !seen.has(b)) { seen.add(b); const size = b.array.byteLength; if ((b as THREE.InterleavedBuffer).isInterleavedBuffer || (b as THREE.InstancedBufferAttribute).isInstancedBufferAttribute) memory.moving += size; else memory.meshes += size } }
+for (const [name, a] of [...Object.entries(m.geometry.attributes), ['index', m.geometry.index!] as const]) {
+      const b = (a as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute ? (a as THREE.InterleavedBufferAttribute).data : a
+      if (seen.has(b)) continue
+      seen.add(b)
+      // the copies in memory are gone by now, so the size comes from the counts
+      if ((b as THREE.InterleavedBuffer).isInterleavedBuffer) memory.moving += b.count * 32; else if ((b as THREE.InstancedBufferAttribute).isInstancedBufferAttribute) memory.moving += b.count * 16
+      else memory.meshes += b.count * (a as THREE.BufferAttribute).itemSize * (name === 'position' ? 4 : name === 'uv' || name === 'index' ? 2 : 1)
+    }
   })
   Object.assign(window, { shoot, result: { rows: ROWS, megabytes: Object.fromEntries(Object.entries(memory).map(([k, v]) => [k, +(v / 1e6).toFixed(1)])), errors: errors.splice(0) } })
 }

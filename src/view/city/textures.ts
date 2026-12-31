@@ -4,12 +4,12 @@ import { hash } from './rand.ts'
 
 /** the order is the layer number in the shaders */
 export const LAYERS = [
-  'asphalt', 'asphalt_worn', 'concrete', 'concrete_rough', 'pavers_grey', 'pavers_red', 'pavers_sand', 'grass', 'grass_dry', 'soil', 'sand',
-  'sand_ripples', 'plaster', 'stone_cladding', 'roof_bitumen', 'roof_white', 'roof_tiles', 'gravel', 'court', 'metal',
+  'asphalt', 'asphalt_worn', 'concrete', 'concrete_rough', 'grass', 'grass_dry', 'soil', 'sand', 'sand_ripples', 'court',
+  'plaster', 'stone_cladding', 'roof_bitumen', 'roof_white', 'roof_tiles', 'gravel',
 ] as const
-const PX = 512
 
-export interface Atlas { colour: THREE.DataArrayTexture; bump: THREE.DataArrayTexture; size: number[] }
+/** `bump` is null on a phone: there colour alone has to do, in smaller pictures (what one dot shows at the closest zoom is still larger than a texel) */
+export interface Atlas { colour: THREE.DataArrayTexture; bump: THREE.DataArrayTexture | null; size: number[] }
 
 const DECODE = Float32Array.from({ length: 256 }, (_, i) => { const v = i / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 })
 const ENCODE = Uint8Array.from({ length: 4096 }, (_, i) => { const v = i / 4095; return Math.round(255 * (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055)) })
@@ -19,35 +19,37 @@ const ENCODE = Uint8Array.from({ length: 4096 }, (_, i) => { const v = i / 4095;
  * how it varies. Slow changes are taken out, they are what gives a repeated picture away.
  *   colour: rgb, height      bump: normal x, normal y, roughness, shade in the joints
  */
-export async function loadAtlas(base: string, onProgress?: (p: number) => void): Promise<Atlas> {
-  const n = LAYERS.length, colour = new Uint8Array(PX * PX * 4 * n), bump = new Uint8Array(PX * PX * 4 * n)
+export async function loadAtlas(base: string, phone: boolean, onProgress?: (p: number) => void): Promise<Atlas> {
+  const n = LAYERS.length, PX = phone ? 384 : 512, colour = new Uint8Array(PX * PX * 4 * n), bump = phone ? null : new Uint8Array(PX * PX * 4 * n)
   const info: Record<string, { size: number }> = await fetch(`${base}textures/textures.json`).then((r) => r.json()).catch(() => ({}))
-  const canvas = new OffscreenCanvas(PX, PX), ctx = canvas.getContext('2d', { willReadFrequently: true })!
-  const read = (b: ImageBitmap | null): Uint8ClampedArray | null => {
-    if (!b) return null
-    ctx.drawImage(b, 0, 0, PX, PX); b.close()
-    return ctx.getImageData(0, 0, PX, PX).data
-  }
-  const picture = async (file: string): Promise<ImageBitmap | null> => {
+  const canvas = typeof OffscreenCanvas === 'undefined' ? Object.assign(document.createElement('canvas'), { width: PX, height: PX }) : new OffscreenCanvas(PX, PX)
+  const ctx = canvas.getContext('2d', { willReadFrequently: true }) as CanvasRenderingContext2D
+  // open, copy, close: an open picture takes 4 MB, and a phone has no room for sixty of them
+  const read = async (file: string): Promise<Uint8ClampedArray | null> => {
     const r = await fetch(`${base}textures/${file}.webp`).catch(() => null)
     if (!r?.ok) return null
-    return createImageBitmap(await r.blob(), { resizeWidth: PX, resizeHeight: PX, resizeQuality: 'high', colorSpaceConversion: 'none' }).catch(() => null)
+    const picture = await createImageBitmap(await r.blob(), { resizeWidth: PX, resizeHeight: PX, resizeQuality: 'high', colorSpaceConversion: 'none' }).catch(() => null)
+    if (!picture) return null
+    ctx.drawImage(picture, 0, 0, PX, PX); picture.close()
+    return ctx.getImageData(0, 0, PX, PX).data
   }
+  const todo = [...LAYERS.keys()]
   let done = 0
-  await Promise.all(LAYERS.map(async (name, layer) => {
-    const [c, nrm, r] = await Promise.all(['c', 'n', 'r'].map((k) => picture(`${name}_${k}`)))
-    const at = layer * PX * PX * 4
-    // the two pictures taken from the air cover 20 m: their slow changes are real stains and stay
-    packColour(read(c!), read(r!), at, (info[name]?.size ?? 2) > 8 ? 0.15 : 0.7)
-    packNormal(read(nrm!), at)
-    onProgress?.(++done / n)
+  await Promise.all(Array.from({ length: phone ? 1 : 4 }, async () => {
+    for (let layer = todo.shift(); layer !== undefined; layer = todo.shift()) {
+      const name = LAYERS[layer]!, at = layer * PX * PX * 4, wide = (info[name]?.size ?? 2) > 8
+      // the two pictures taken from the air cover 20 m: their slow changes are real stains and stay
+      packColour(await read(`${name}_c`), at, wide ? 0.15 : 0.7)
+      if (bump) { packRest(await read(`${name}_r`), at, bump); packNormal(await read(`${name}_n`), at, bump) }
+      onProgress?.(++done / n)
+    }
   }))
-  return { colour: array(colour, n, true), bump: array(bump, n, false), size: LAYERS.map((k) => info[k]?.size ?? 2) }
+  return { colour: array(colour, PX, n, true), bump: bump && array(bump, PX, n, false), size: LAYERS.map((k) => info[k]?.size ?? 2) }
 
-  // the third picture holds shade, roughness and height: height goes to colour.a, the other two to bump
-  function packColour(c: Uint8ClampedArray | null, r: Uint8ClampedArray | null, at: number, even: number): void {
+  function packColour(c: Uint8ClampedArray | null, at: number, even: number): void {
     const total = PX * PX * 4, G = 8, cell = PX / G, local = new Float64Array(G * G * 3), mean = [0, 0, 0]
-    if (c) for (let i = 0; i < total; i += 4) {
+    if (!c) { colour.fill(188, at, at + total); return }
+    for (let i = 0; i < total; i += 4) {
       const q = i >> 2, g = (((q / PX) | 0) / cell | 0) * G + ((q % PX) / cell | 0)
       for (let k = 0; k < 3; k++) local[g * 3 + k]! += DECODE[c[i + k]!]!
     }
@@ -56,24 +58,33 @@ export async function loadAtlas(base: string, onProgress?: (p: number) => void):
       const gy = y / cell - 0.5, y0 = Math.floor(gy), fy = gy - y0, a = ((y0 + G) % G) * G, b = ((y0 + 1) % G) * G
       for (let x = 0; x < PX; x++) {
         const i = (y * PX + x) * 4, gx = x / cell - 0.5, x0 = Math.floor(gx), fx = gx - x0, l = (x0 + G) % G, m = (x0 + 1) % G
+        let light = 0
         for (let k = 0; k < 3; k++) {
-          if (!c) { colour[at + i + k] = 188; continue }
           const near = (local[(a + l) * 3 + k]! * (1 - fx) + local[(a + m) * 3 + k]! * fx) * (1 - fy) + (local[(b + l) * 3 + k]! * (1 - fx) + local[(b + m) * 3 + k]! * fx) * fy
           const v = DECODE[c[i + k]!]! / Math.max(1e-4, (1 - even) * mean[k]! + even * near)
-          colour[at + i + k] = ENCODE[Math.min(4095, (v * 2047.5) | 0)]!
+          colour[at + i + k] = ENCODE[Math.min(4095, (v * 2047.5) | 0)]!; light += v
         }
-        colour[at + i + 3] = r ? r[i + 2]! : 128
-        bump[at + i + 2] = r ? r[i + 1]! : 220; bump[at + i + 3] = r ? r[i]! : 255
+        // without a picture of the heights the bright grains are the high ones
+        colour[at + i + 3] = Math.min(255, light * 42)
       }
     }
   }
-  function packNormal(p: Uint8ClampedArray | null, at: number): void {
-    for (let i = 0; i < PX * PX * 4; i += 4) { bump[at + i] = p ? p[i]! : 128; bump[at + i + 1] = p ? p[i + 1]! : 128 }
+  /** the third picture: red shade, green roughness, blue height */
+  function packRest(r: Uint8ClampedArray | null, at: number, out: Uint8Array): void {
+    for (let i = 0; i < PX * PX * 4; i += 4) { if (r) colour[at + i + 3] = r[i + 2]!; out[at + i + 2] = r ? r[i + 1]! : 220; out[at + i + 3] = r ? r[i]! : 255 }
+  }
+  function packNormal(p: Uint8ClampedArray | null, at: number, out: Uint8Array): void {
+    for (let i = 0; i < PX * PX * 4; i += 4) { out[at + i] = p ? p[i]! : 128; out[at + i + 1] = p ? p[i + 1]! : 128 }
   }
 }
 
-function array(data: Uint8Array, depth: number, srgb: boolean): THREE.DataArrayTexture {
-  const t = new THREE.DataArrayTexture(data, PX, PX, depth)
+/** Once the chip has it the page need not keep it. (When the chip loses its memory the whole page starts again.) */
+export function forgetTexture(t: THREE.Texture): void {
+  t.onUpdate = () => { (t.image as { data: unknown }).data = null; t.onUpdate = null }
+}
+
+function array(data: Uint8Array, px: number, depth: number, srgb: boolean): THREE.DataArrayTexture {
+  const t = new THREE.DataArrayTexture(data, px, px, depth)
   t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace
   t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter
   t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true
@@ -113,7 +124,10 @@ export function makeNoise(): THREE.DataTexture {
 
 /** GLSL for both: `cTex` samples a photographed surface without a visible repeat, `cNoise` is the picture above. */
 export const TEXTURES = /* glsl */ `
-uniform sampler2DArray cColour, cBump;
+uniform sampler2DArray cColour;
+#ifndef C_FLAT
+uniform sampler2DArray cBump;
+#endif
 uniform sampler2D cClouds;
 uniform float cSize[${LAYERS.length}];
 ${LAYERS.map((n, i) => `#define L_${n.toUpperCase()} ${i}`).join('\n')}
@@ -131,17 +145,23 @@ vec4 cN(vec2 p, float L) {
 }
 /* p in metres; two copies of the picture, moved by chance, take turns every few metres; the higher grain wins at the seam */
 Tex cTex(int layer, vec2 p) {
+  float size = cSize[layer];
 #ifdef C_PHONE
-  vec2 at = p / cSize[layer]; vec4 one = texture(cColour, vec3(at, layer)), two = texture(cBump, vec3(at, layer));
-  return Tex(one.rgb * 2., one.a, two.xy * 2. - 1., two.z, two.w);
+  // read in every picture: one copy
+  vec4 one = texture(cColour, vec3(p / size, layer));
+  return Tex(one.rgb * 2., one.a, vec2(0.), .9, 1.);
 #else
-  float size = cSize[layer], k = textureGrad(cClouds, p * .021, cDx * .021, cDy * .021).b * 9., i = floor(k), f = k - i;
+  float k = textureGrad(cClouds, p * .021, cDx * .021, cDy * .021).b * 9., i = floor(k), f = k - i;
   vec2 uv = p / size, dx = cDx / size * .85, dy = cDy / size * .85, oa = fract(vec2(i * .3819 + .13, i * .7265)), ob = fract(vec2(i * .3819 + .5119, i * .7265 + .7265));
   vec4 ca = textureGrad(cColour, vec3(uv + oa, layer), dx, dy), cb = textureGrad(cColour, vec3(uv + ob, layer), dx, dy);
   float w = smoothstep(.3, .7, f + .5 * (cb.a - ca.a));
-  vec4 ba = textureGrad(cBump, vec3(uv + oa, layer), dx, dy), bb = textureGrad(cBump, vec3(uv + ob, layer), dx, dy);
-  vec4 c = mix(ca, cb, w), b = mix(ba, bb, w);
+  vec4 c = mix(ca, cb, w);
+  #ifdef C_FLAT
+  return Tex(c.rgb * 2., c.a, vec2(0.), .9, 1.);
+  #else
+  vec4 b = mix(textureGrad(cBump, vec3(uv + oa, layer), dx, dy), textureGrad(cBump, vec3(uv + ob, layer), dx, dy), w);
   return Tex(c.rgb * 2., c.a, b.xy * 2. - 1., b.z, b.w);
+  #endif
 #endif
 }
 /* only the average is left of what is finer than a pixel */
@@ -150,5 +170,5 @@ vec3 cPaint(vec3 c) { return c * (c * (c * .305306011 + .682171111) + .012522878
 `
 
 export function textureUniforms(atlas: Atlas, noise: THREE.Texture): Record<string, THREE.IUniform> {
-  return { cColour: { value: atlas.colour }, cBump: { value: atlas.bump }, cClouds: { value: noise }, cSize: { value: atlas.size } }
+  return { cColour: { value: atlas.colour }, ...(atlas.bump ? { cBump: { value: atlas.bump } } : {}), cClouds: { value: noise }, cSize: { value: atlas.size } }
 }

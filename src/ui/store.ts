@@ -10,6 +10,8 @@ export interface Settings {
   invertZoom: boolean
   /** pictures a second on a phone: 60 is smoother, 30 keeps it cool */
   fps: 30 | 60
+  /** a phone puts the bars of its browser away while playing */
+  fullScreen: boolean
 }
 
 const KEY = 'positive-id'
@@ -17,7 +19,7 @@ const ORDER = 'DCBAS'
 
 interface Saved { settings: Settings; best: Record<string, Grade>; learned: string[] }
 
-const fresh = (): Saved => ({ settings: { quality: 'auto', sound: true, mouseSpeed: 1, invertZoom: false, fps: 30 }, best: {}, learned: [] })
+const fresh = (): Saved => ({ settings: { quality: 'auto', sound: true, mouseSpeed: 1, invertZoom: false, fps: 30, fullScreen: true }, best: {}, learned: [] })
 
 /** Settings and best grades, kept in the browser. Without storage (private window) they live as long as the page. */
 export class Store {

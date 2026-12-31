@@ -85,8 +85,13 @@ Seven roundabouts; the boulevard along the coast runs from north to south throug
 ## 7. How to read `city.json`
 
 - `curbs`: walking along `p`, the raised side is on the **left** (seen from above). The stones hide the step of 0.14 m; `ground.bin` has no wall there.
-- Ground: road and parking 0, everything beside it 0.14, sand 0.14 at its edges, up to 0.5 in the middle and down to -0.3 at the water. Ground goes on under the houses. No triangle crosses a line of the 100 m grid (x and z multiples of 100).
+- **Ground:** road and car parks 0, everything beside them 0.14, sand from 0.14 at its edges up to 0.5 and down to -0.3 at the water. It goes on under the houses. In the square no triangle crosses
+  a line of the 100 m grid (x and z multiples of 100).
+- **Water:** the first mesh of the layer `water` is the sea, a **second one holds the lakes** (surface -0.35, calm, no surf). The largest lies in the park, x -352 to -226, z 127 to 286.
+- `court` is also the running track beside the boulevard (x -90 to 35, z -600 to -150; it should be brick red) and the ring of seats of the round theatre.
 - `marks`: `heading` is the driving direction (for lines: along the line), `length` along it, `width` across. A row of give-way triangles is one mark.
-- `lanes`: `yield` never forms a circle. It lists lanes that cross or join this one and go first; look back from them for cars on their way there. Each lane has a `next`: nobody has to vanish. Turning places lie outside the square.
-- `props`: lamps, bus stops, signs, bins look at the road; awnings and scaffolds away from their wall; traffic lights at the drivers who wait; benches where a sitting person looks.
-- `trees`: at scale 1 a ficus crown is 7 m wide, broadleaf 6, date palm 7, Washington palm 4, olive 4.6, cypress 1.9, bush and hedge 1.8.
+- `lanes`: `yield` never forms a circle. It lists the ways that cross or join this one and go first; look back from them for cars on their way there. Every lane has a `next`, nobody has to vanish.
+  Turning places lie outside the square or at the ends of long dead ends.
+- `props`: lamps, bus stops, signs and bins look at the road; awnings and scaffolds away from their wall; traffic lights at the drivers who wait; benches where a sitting person looks.
+- `trees`: at scale 1 a ficus crown is 7 m wide, broadleaf 6, date palm 7, Washington palm 4, olive 4.6, cypress 1.9, bush and hedge 1.8. Young ones have a scale from 0.5, old ones up to 1.6.
+- `areas` has one `market`: an open square between the shops of the centre (290, 487) with stalls under sunshades.

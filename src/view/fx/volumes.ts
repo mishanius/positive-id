@@ -53,7 +53,7 @@ export class Volumes {
   private half: Target
   private readonly depth = { value: null as THREE.Texture | null }
   private readonly lens = { value: new THREE.Vector4() }
-  private readonly march: Pass
+  readonly march: Pass
 
   constructor() {
     this.half = target(16, 16)

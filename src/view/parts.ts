@@ -1,6 +1,7 @@
 /** Finds the parts of the city that other files bring, and leaves out what is not there yet. */
 import * as THREE from 'three'
 import type { CityData, CrowdState, FrameState, TrafficState } from '../contracts.ts'
+import { guard } from '../game/guard.ts'
 import { release } from './release.ts'
 import type { Parts } from './view.ts'
 import { Water } from './water.ts'
@@ -30,6 +31,8 @@ function careful(name: string, run: () => void): void {
 
 export async function loadParts(data: CityData, onProgress: (p: number) => void, phone: boolean): Promise<Parts> {
   const base = import.meta.env.BASE_URL
+  // after a start that the phone has cut off: only the houses one can fly over, and nothing on their roofs
+  if (guard.safe) data = { ...data, buildings: data.buildings.filter((b) => b.near || Math.max(Math.abs(b.p[0]!), Math.abs(b.p[1]!)) < data.half + 350) }
   let done = 0
   // one after the other, with an empty frame between them: a phone closes the page when all of them need memory at the same time
   const tick = async <T>(made: Promise<T>): Promise<T> => {
@@ -44,7 +47,7 @@ export async function loadParts(data: CityData, onProgress: (p: number) => void,
   const props = await tick(part<PropsPart>('./objects/props.ts', 'Props', (c) => c.load(base, data, { phone })))
   const crowd = await tick(part<CrowdPart>('./people/crowd.ts', 'Crowd', (c) => c.load(base, { phone })))
   const water = await tick(Water.load(data, base).catch(() => null))
-  if (city && props) props.placeOnRoofs(city.roofItems)
+  if (city && props && !guard.safe) props.placeOnRoofs(city.roofItems)
   // what hides others is drawn first, the ground under everything last: then no dot of it is worked out for nothing
   for (const p of [city, trees, water]) p?.object.traverse((o) => {
     const m = (o as THREE.Mesh).material

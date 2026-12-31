@@ -136,7 +136,7 @@ def cap(full, level):
         way = np.array([np.sin(a), 0, np.cos(a)])
         edge = first[np.argmax(first @ way)] * [0, 1, 0] + way * np.max((first * [1, 0, 1]) @ way)
         inner.append(edge)
-        outer.append(edge + [np.sin(a) * 0.012, -0.022 * np.cos(a) - 0.004, 0.072 * np.cos(a) ** 0.6])
+        outer.append(edge + [np.sin(a) * 0.01, -0.016 * np.cos(a) - 0.004, 0.09 * np.cos(a) ** 0.5])
     p = np.array(inner + outer)
     parts.append(finish(body, p, [f for i in range(m - 1) for f in ((i, m + i, m + i + 1), (i, m + i + 1, i + 1))], 0.75, 0.75))
     return parts

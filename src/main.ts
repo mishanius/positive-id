@@ -1,9 +1,10 @@
 import type { CityData, DebugApi, GameEvent, PeopleData, Quality, SensorMode, TimeOfDay, VehiclesData } from './contracts.ts'
 import { Sound } from './audio/sound.ts'
 import { Frames } from './game/frame.ts'
-import { Game } from './game/game.ts'
-import { guard, watch } from './game/guard.ts'
+import { Game, nothing } from './game/game.ts'
+import { breathe, guard, watch } from './game/guard.ts'
 import { Hands } from './game/hands.ts'
+import { Waiting } from './game/waiting.ts'
 import { RAD } from './sim/math.ts'
 import { STEP, Town } from './sim/simulation.ts'
 import { sizes } from './sim/sizes.ts'
@@ -19,8 +20,8 @@ const view = createView(), sound = new Sound()
 let game: Game | null = null, hands: Hands | null = null
 let button: -1 | 0 | 1 = 0
 
-const hud = new Hud(document.querySelector<HTMLElement>('#hud')!, {
-  start: (mission) => { sound.unlock(); game?.start(mission) },
+const page = document.querySelector<HTMLElement>('#hud')!, hud = new Hud(page, {
+  start: (mission) => { sound.unlock(); if (game) game.start(mission); else waiting.wish = mission },
   resume: () => { sound.unlock(); game?.resume(); hands?.capture(); awake() },
   restart: () => game?.restart(),
   menu: () => { hands?.free(); game?.menu() },
@@ -50,7 +51,7 @@ const hud = new Hud(document.querySelector<HTMLElement>('#hud')!, {
 const LIGHT: Quality = 'low'
 let greeted = false
 function choose(q: Quality | 'auto'): void {
-  const quality = query.get('quality') as Quality | null ?? (guard.safe ? LIGHT : q === 'auto' ? (phone ? 'medium' : 'high') : q)
+  const quality = query.get('quality') as Quality | null ?? (guard.safe ? LIGHT : q === 'auto' ? (phone ? 'low' : 'high') : q)
   guard.about(BUILD, quality)
   view.setQuality(quality)
 }
@@ -84,63 +85,52 @@ canvas.addEventListener('webglcontextlost', (e) => {
 
 // ------------------------------------------------------------------------------------------ loading
 
-async function file(name: string, onProgress?: (share: number) => void): Promise<ArrayBuffer> {
+async function file(name: string): Promise<ArrayBuffer> {
   const r = await fetch(base + name)
   if (!r.ok) throw new Error(`${name}: ${r.status}`)
-  const size = Number(r.headers.get('content-length'))
-  if (!r.body || !size || !onProgress) return r.arrayBuffer()
-  const reader = r.body.getReader()
-  const parts: Uint8Array<ArrayBuffer>[] = []
-  let got = 0
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    parts.push(value); got += value.length
-    onProgress(Math.min(1, got / size))
-  }
-  return new Blob(parts).arrayBuffer()
+  return r.arrayBuffer()
 }
-const json = async <T>(name: string): Promise<T | null> => {
-  try { return JSON.parse(new TextDecoder().decode(await file(name))) as T } catch { return null }
-}
+const read = async <T>(name: string): Promise<T> => JSON.parse(new TextDecoder().decode(await file(name))) as T
 
-/** One empty frame between two parts: the phone can put away what the last one left. */
-const breathe = (): Promise<void> => new Promise((done) => { requestAnimationFrame(() => setTimeout(done)) })
-const text = async (name: string, onProgress?: (share: number) => void): Promise<string> => new TextDecoder().decode(await file(name, onProgress))
+// the menu comes first and waits for the city: a phone never stands on an empty page
+hud.update(nothing(), 0)
+const waiting = new Waiting(page), quiet = document.querySelector<HTMLElement>('#quiet')!
+if (guard.safe) { quiet.hidden = false; quiet.textContent = guard.killed ? `Light picture. Last stop: ${guard.last!.step}` : 'Light picture. The settings can change it.' }
 
 /** One part after the other, never two at the same time, and nothing raw is kept: each name is written into the record before it begins. */
 async function load(): Promise<void> {
-  hud.loading(0, 'The map')
-  guard.step('map')
-  const city = JSON.parse(await text('world/city.json', (p) => hud.loading(p * 0.06, 'The map'))) as CityData
+  await document.fonts?.ready
+  await breathe()
+  const rest = watch(phone)
+  const city = await read<CityData>('world/city.json')
+  waiting.progress(0.05)
   hud.city(city)
   await breathe()
-  guard.step('ground')
   const town = new Town(city, await file('world/ground.bin'))
+  waiting.progress(0.08)
   await breathe()
-  guard.step('people and cars')
-  const size = sizes(await json<PeopleData>('people/people.json'), await json<VehiclesData>('vehicles/vehicles.json'))
+  const size = sizes(await read<PeopleData>('people/people.json'), await read<VehiclesData>('vehicles/vehicles.json'))
+  waiting.progress(0.1)
   await breathe()
   guard.step('picture')
   choose(hud.settings.quality)
-  const rest = watch()
-  await view.init(canvas, city, (p) => { hud.loading(0.1 + p * 0.87, 'The city'); if (p >= 6 / 7) guard.step('shaders') })
+  await view.init(canvas, city, (p) => waiting.progress(0.1 + p * 0.88))
   rest()
   await breathe()
   guard.step('streets')
-  hud.loading(0.98, 'The people')
   game = new Game(town, size)
   hands = new Hands(game, canvas, hud.settings)
   fit()
   addEventListener('resize', fit)
-  quiet.textContent = guard.killed ? `Light picture, because the last start stopped at: ${guard.last!.step}` : 'Light picture, because the phone closed the page before. You can change it in the settings.'
+  waiting.end()
+  if (waiting.wish) game.start(waiting.wish)
   guard.step('menu')
   requestAnimationFrame(tick)
 }
 
 // ------------------------------------------------------------------------------------------ the loop
 
-const frames = new Frames(), silent: GameEvent[] = [], quiet = document.querySelector<HTMLElement>('#quiet')!
+const frames = new Frames(), silent: GameEvent[] = []
 let last = 0, rest = 0, frozen = false, rate = 0
 /** seconds since the first picture, and in the present phase; and what the record says about it */
 let running = 0, since = 0, told = 0, phase = ''
@@ -226,11 +216,13 @@ if (query.has('debug')) {
     picture: () => new Promise((done) => requestAnimationFrame(() => { picture(0); done() })),
   }
   Object.assign(window, { __pid: api })
-  void api.ready.then(() => Object.assign(api, { game, origin: game!.sim.town.world.city.origin }))
+  void api.ready.then(() => Object.assign(api, { game, view, origin: game!.sim.town.world.city.origin }))
   void load().then(ready, failed)
 } else load().catch(failed)
 
 function failed(why: unknown): void {
   console.error(why) // goes into the record
-  hud.loading(0, document.createElement('canvas').getContext('webgl2') ? 'Something is missing. Please load the page again.' : 'This browser cannot show the city: it needs WebGL 2.')
+  waiting.end()
+  quiet.hidden = false
+  quiet.textContent = document.createElement('canvas').getContext('webgl2') ? 'Something is missing. Please load the page again.' : 'This browser cannot show the city: it needs WebGL 2.'
 }

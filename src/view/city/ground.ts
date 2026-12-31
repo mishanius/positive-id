@@ -2,10 +2,11 @@
 import * as THREE from 'three'
 import type { CityData, GroundLayer } from '../../contracts.ts'
 import { bakeMaterial, DECAL, LAYER } from './groundShader.ts'
-import { MeshWriter } from './mesh.ts'
+import { forget, MeshWriter } from './mesh.ts'
 import { Pages } from './pages.ts'
 import { Pieces, type Range } from './pieces.ts'
 import { hash, Rand } from './rand.ts'
+import { forgetTexture } from './textures.ts'
 
 /** the maps cover the square with its margin; N: pixels along a side, set for the whole module by buildGround */
 const HALF = 704
@@ -16,6 +17,8 @@ export interface Ground {
   pages: Pages
   /** from far away the kerbs and the many small pieces are replaced by a few large ones; the pages carry all that can be seen */
   setWide(wide: boolean): void
+  /** what goes to the chip, in portions of at most 9 MB: one for every picture while loading */
+  portions: ((r: THREE.WebGLRenderer) => void)[]
   /** number of the layer at a point near the square (LAYER), or -1 */
   layerAt(x: number, z: number): number
 }
@@ -93,28 +96,35 @@ export async function buildGround(data: CityData, bin: ArrayBuffer, common: Reco
   for (const [i, l] of data.lanes.entries()) { nearest.polyline(l.p, false, 2.9, i, l.kind === 'lane' ? 0 : l.kind === 'turn' ? 1 : 2); if (!(i & 63)) await breathe() }
   nearest.begin(2)
   for (const [i, b] of data.buildings.entries()) if (b.near) { nearest.polyline(b.p, true, 5, i, 0); if (!(i & 31)) await breathe() }
-  const zone = await zoneMap(data, layerMap, nearest.best, breathe)
-  const lying = new THREE.Mesh(await decals(data, layerAt, nearest, breathe))
+  const zone = await zoneMap(data, layerMap, nearest.best, phone, breathe)
+  const flat = await decals(data, layerAt, nearest, breathe)
   const { near, line } = nearest.textures()
-  const baking = bakeMaterial({ ...common, cNear: { value: near }, cLine: { value: line }, cZone: { value: zone }, cMap: { value: new THREE.Vector4(-HALF, -HALF, 1 / (2 * HALF), N) }, cShore: { value: shore(data, bin) } })
+  const baking = bakeMaterial({ ...common, cNear: { value: near }, cLine: { value: line }, cZone: { value: zone }, cMap: { value: new THREE.Vector4(-HALF, -HALF, 1 / (2 * HALF), N) }, cShore: { value: shore(data, bin) } }, phone)
   await breathe()
 
   const object = new THREE.Group()
   // painted one after the other without depth; each by itself, so that nobody else's drawing order can turn them round
+  let parts: THREE.Mesh[] = []
   const pages = new Pages((r, eye) => {
-    for (const mesh of [land, lying, stones] as THREE.Mesh[]) {
+    for (const mesh of parts) {
       const shown = mesh.visible, worn = mesh.material
       mesh.visible = true; mesh.material = baking
       r.render(mesh, eye)
       mesh.visible = shown; mesh.material = worn
     }
   }, phone)
-  const kerb = kerbs(data)
+  const kerb = kerbs(data), lying = new Pieces(flat.geometry, flat.ranges, { material: baking, depth: baking }, false)
   const land = new Pieces(pieces.geometry, pieces.ranges, pages.material, false), stones = new Pieces(kerb.geometry, kerb.ranges, pages.material, true), plain = new THREE.Mesh(coarse(data, bin), pages.material.material)
-  lying.material = baking; lying.visible = false; lying.frustumCulled = plain.frustumCulled = false; plain.visible = false
+  lying.visible = land.visible = stones.visible = plain.visible = false; plain.frustumCulled = false
+  for (const m of [land, lying, stones, plain]) forget(m.geometry)
+  for (const t of [near, line, zone]) forgetTexture(t)
   object.add(land, lying, stones, plain)
   object.matrixAutoUpdate = false
-  return { object, pages, layerAt, setWide(wide) { plain.visible = wide; land.visible = stones.visible = !wide } }
+  const go = (...now: THREE.Mesh[]) => (r: THREE.WebGLRenderer): void => { parts = now; pages.warm(r); parts = [land, lying, stones] }
+  return {
+    object, pages, layerAt, setWide(wide) { plain.visible = wide; land.visible = stones.visible = !wide },
+    portions: [(r) => r.initTexture(near), (r) => { r.initTexture(zone); r.initTexture(line) }, go(land), go(lying, stones, plain)],
+  }
 }
 
 // ---------------------------------------------------------------------------------------------- pieces of ground
@@ -252,7 +262,7 @@ function fill(map: Uint8Array, value: number, ax: number, az: number, bx: number
 }
 
 /** red: sand and soil near by, green: grass near by, blue: under a tree, alpha: near a house */
-async function zoneMap(data: CityData, layerMap: Uint8Array, wall: Float32Array, breathe: Breathe): Promise<THREE.DataTexture> {
+async function zoneMap(data: CityData, layerMap: Uint8Array, wall: Float32Array, phone: boolean, breathe: Breathe): Promise<THREE.DataTexture> {
   const out = new Uint8Array(N * N * 4), tmp = new Uint8Array(N * N)
   const soften = (k: number, is: (l: number) => boolean): void => {
     const yes = Uint8Array.from({ length: 256 }, (_, l) => (is(l - 1) ? 255 : 0))
@@ -276,7 +286,13 @@ async function zoneMap(data: CityData, layerMap: Uint8Array, wall: Float32Array,
   }
   await breathe()
   for (let i = 0; i < N * N; i++) { const d = wall[i]!; if (d < 25) out[i * 4 + 3] = 255 * Math.exp(-Math.sqrt(d) * 0.9) }
-  const t = new THREE.DataTexture(out, N, N)
+  let side = N, data8 = out
+  if (phone) {
+    // soft things need no fine grid
+    side = N / 2; data8 = new Uint8Array(side * side * 4)
+    for (let z = 0; z < side; z++) for (let x = 0; x < side; x++) for (let k = 0; k < 4; k++) { const i = (z * 2 * N + x * 2) * 4 + k; data8[(z * side + x) * 4 + k] = (out[i]! + out[i + 4]! + out[i + N * 4]! + out[i + N * 4 + 4]!) >> 2 }
+  }
+  const t = new THREE.DataTexture(data8, side, side)
   t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.needsUpdate = true
   return t
 }
@@ -331,12 +347,12 @@ function kerbs(data: CityData): { geometry: THREE.BufferGeometry; ranges: Range[
     }
     ranges.push(w.piece())
   }
-  return { geometry: w.geometry(), ranges }
+  return { geometry: w.geometry('color', 'aExt'), ranges }
 }
 
 // ---------------------------------------------------------------------------------------------- things on the ground
 
-async function decals(data: CityData, layerAt: (x: number, z: number) => number, nearest: Nearest, breathe: Breathe): Promise<THREE.BufferGeometry> {
+async function decals(data: CityData, layerAt: (x: number, z: number) => number, nearest: Nearest, breathe: Breathe): Promise<{ geometry: THREE.BufferGeometry; ranges: Range[] }> {
   const w = new MeshWriter(), r = new Rand(4711)
   let n = 0
   /** l along the heading, b across it; the later ones lie on the earlier ones */
@@ -421,7 +437,22 @@ async function decals(data: CityData, layerAt: (x: number, z: number) => number,
   }
   for (const c of data.areas) if (c.kind === 'court') lines(c.p, put)
   await breathe()
-  return w.geometry()
+  return inBlocks(w.geometry('normal', 'aExt'))
+}
+
+/** Rectangles sorted into squares of 160 m, so that a page draws only its own; inside a square they keep their order: the later one lies on top. */
+function inBlocks(geometry: THREE.BufferGeometry): { geometry: THREE.BufferGeometry; ranges: Range[] } {
+  const S = 160, p = geometry.getAttribute('position').array, count = p.length / 12, blocks = new Map<number, number[]>()
+  for (let i = 0; i < count; i++) { const key = Math.floor((p[i * 12]! + p[i * 12 + 6]!) / 2 / S) * 4096 + Math.floor((p[i * 12 + 2]! + p[i * 12 + 8]!) / 2 / S), list = blocks.get(key); if (list) list.push(i); else blocks.set(key, [i]) }
+  const index = new Uint32Array(count * 6), ranges: Range[] = []
+  let at = 0
+  for (const [key, list] of blocks) {
+    const z = ((key % 4096) + 4096 + 2048) % 4096 - 2048, x = (key - z) / 4096
+    ranges.push({ start: at, count: list.length * 6, x: (x + 0.5) * S, y: 0, z: (z + 0.5) * S, r: S * 0.71 + 25 })
+    for (const q of list) { const a = q * 4; index[at++] = a; index[at++] = a + 1; index[at++] = a + 2; index[at++] = a; index[at++] = a + 2; index[at++] = a + 3 }
+  }
+  geometry.setIndex(new THREE.BufferAttribute(index, 1))
+  return { geometry, ranges }
 }
 
 /** the lines of a basketball or football court, fitted into its outline */

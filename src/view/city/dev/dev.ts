@@ -19,7 +19,7 @@ async function main(): Promise<void> {
   // ?full: with trees, street things and roof things, as in the game
   const view = new GameView(async (map, onProgress) => {
     if (q.has('full')) {
-      const load = City.load; City.load = async (d, base) => (city = await load(d, base, { phone }))
+      const load = City.load; City.load = async (d, base) => (city = await load.call(City, d, base, { phone }))
       const parts = await loadParts(map, onProgress, phone); marks.city = Math.round(performance.now() - t0)
       return parts
     }

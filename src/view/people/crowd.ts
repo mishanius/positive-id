@@ -102,20 +102,20 @@ vRest = q.xyz;
 // some are heavier: the trunk grows along its own surface
 q.xyz += n * shoe.a * wide * smoothstep(1.5, 1.35, q.y);
 vUv = vec2(c.z & 65535u, c.z >> 16) / 65535.;
+// the lower right corner of the picture belongs to worn things. 0: the hat stays at home, 1: a man wears it, 3: a woman, 2: a chest rig, always there
+float worn = floor(turn.z / 32. + .001), brow = worn > 2.5 ? 1.635 : 1.7;
+bool gear = vUv.x > .6885 && vUv.y > .658;
+if (gear) { if (worn < .5) q.xyz = vec3(0., brow, 0.); }
+else if (worn != 0. && worn != 2. && q.y > brow - .01) q.xyz = mix(vec3(0., brow - .01, .004), q.xyz, .84); // a hat presses the hair down
 P = vec3(dot(X, q), dot(Y, q), dot(Z, q));
 N = vec3(dot(X.xyz, n), dot(Y.xyz, n), dot(Z.xyz, n));
 stand(P, N, place, turn);
 vUpper = upper.rgb; vLower = lower.rgb;
-// the lower right corner of the picture belongs to worn things. 0: this person leaves the hat at home, 1: puts it on, 2: a chest rig, always there
-float worn = floor(turn.z / 32. + .001);
-if (vUv.x > .6885 && vUv.y > .658 && worn < 1.5) {
-  if (worn < .5) P = vec3(place.x, place.y + 1.6 * place.w, place.z);
-  vUpper = about(8).rgb;
-}
 vWarm = vec4(trunk, upper.a, lower.a, turn.z - 32. * worn);
+if (gear && worn != 2.) vUpper = about(8).rgb;
 float pattern = floor(hair.a * .5 + .001);
 vOwn = vec4(vRest.y > .5 ? hair.rgb : shoe.rgb, hair.a - 2. * pattern);
-vCut = vec2(pattern, fract(shoe.r * 91.7 + upper.g * 57.3));
+vCut = vec2(gear ? 0. : pattern, fract(shoe.r * 91.7 + upper.g * 57.3));
 `
 
 const BODY_SURFACE = /* glsl */ `
@@ -328,11 +328,12 @@ export class Crowd {
       if (!look[i]) continue
 
       const o = i * TEXELS * 4, h = crowd.heading[i]!, seed = crowd.seed[i]!, px = tall[i]!, level = this.level(i, fine, middle)
-      if (this.dressed[i] !== seed + avatar) { this.dressed[i] = seed + avatar; clothes(this.data.avatars[avatar]!.wardrobe, seed, who, o + 16) }
+      const kind = this.data.avatars[avatar]!
+      if (this.dressed[i] !== seed + avatar) { this.dressed[i] = seed + avatar; clothes(kind.wardrobe, seed, who, o + 16) }
       who[o] = x; who[o + 1] = crowd.y[i]!; who[o + 2] = z; who[o + 3] = 0.94 + 0.12 * ((seed * 57.31) % 1)
       // a person of three pixels would fade into the pavement: a little wider and darker it stays a small dark figure
       const tiny = Math.min(Math.max((7 - px) / 5, 0), 1), late = (now - this.fadeStart[i]!) / FADE
-      who[o + 4] = Math.cos(h); who[o + 5] = Math.sin(h); who[o + 6] = avatar + 32 * (this.data.avatars[avatar]!.rig ? 2 : seed * 77.7 % 1 < 0.45 ? 1 : 0); who[o + 7] = 1 + 0.9 * tiny
+      who[o + 4] = Math.cos(h); who[o + 5] = Math.sin(h); who[o + 6] = avatar + 32 * (kind.rig ? 2 : (seed * 77.7) % 1 > 0.42 ? 0 : kind.gender === 'm' ? 1 : 3); who[o + 7] = 1 + 0.9 * tiny
       // at the lowest level nobody sees the steps between two rows
       who[o + 8] = first + (level < 2 || between < 0.5 ? a : b); who[o + 9] = first + b; who[o + 10] = level < 2 ? between : 0
       who[o + 12] = this.fadeFrom[i]!; who[o + 13] = 1.75 / px; who[o + 15] = late < 1 && late >= 0 ? 1 - late * late * (3 - 2 * late) : 0

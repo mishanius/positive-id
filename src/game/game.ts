@@ -13,6 +13,14 @@ const MODES: SensorMode[] = ['day', 'whot', 'bhot']
 const ENDING = 3
 const WHERE = ['RIGHT', 'UP RIGHT', 'UP', 'UP LEFT', 'LEFT', 'DOWN LEFT', 'DOWN', 'DOWN RIGHT']
 
+/** What the overlay shows before anything has happened. */
+export const nothing = (): HudState => ({
+  mission: { number: 0, name: '', brief: '', timeLeft: 0 }, phase: 'menu', mode: 'day', zoom: 1, fov: 14, confirmed: false,
+  lock: { state: 'off', x: 0.5, y: 0.5, w: 0, h: 0, blockedFor: 0 }, laser: { on: false, blocked: false }, missiles: { left: 0, total: 0, inFlight: false, tgo: 0 },
+  armed: { left: 0, total: 0 }, unarmedKilled: 0, unarmedLimit: LIMIT, drone: { altitude: 0, heading: 0, speed: 0 },
+  sight: { azimuth: 0, depression: 0, range: 0, lat: 0, lon: 0 }, footprint: [0, 0, 0, 0, 0, 0, 0, 0], messages: [],
+})
+
 /** One evening at the camera: missions, rules, score, and everything the overlay shows. */
 export class Game {
   sim!: Simulation
@@ -20,7 +28,7 @@ export class Game {
   readonly control = still()
   mode: SensorMode = 'day'
   light: TimeOfDay = 'morning'
-  readonly hud: HudState
+  readonly hud = nothing()
 
   private town: Town
   private sizes: Sizes
@@ -40,12 +48,6 @@ export class Game {
 
   constructor(town: Town, sizes: Sizes) {
     this.town = town; this.sizes = sizes
-    this.hud = {
-      mission: { number: 0, name: '', brief: '', timeLeft: 0 }, phase: 'menu', mode: 'day', zoom: 1, fov: 14, confirmed: false,
-      lock: { state: 'off', x: 0.5, y: 0.5, w: 0, h: 0, blockedFor: 0 }, laser: { on: false, blocked: false }, missiles: { left: 0, total: 0, inFlight: false, tgo: 0 },
-      armed: { left: 0, total: 0 }, unarmedKilled: 0, unarmedLimit: LIMIT, drone: { altitude: 0, heading: 0, speed: 0 },
-      sight: { azimuth: 0, depression: 0, range: 0, lat: 0, lon: 0 }, footprint: [0, 0, 0, 0, 0, 0, 0, 0], messages: [],
-    }
     this.menu()
   }
 

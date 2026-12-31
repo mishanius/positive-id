@@ -12,10 +12,18 @@ const AWNING: RGB[] = [[0.75, 0.7, 0.6], [0.45, 0.55, 0.5], [0.62, 0.42, 0.33], 
 const SHOP: RGB[] = [[0.62, 0.2, 0.17], [0.18, 0.36, 0.52], [0.2, 0.42, 0.33], [0.82, 0.66, 0.25], [0.8, 0.79, 0.76], [0.24, 0.25, 0.28], [0.7, 0.42, 0.2]]
 const GREEN: RGB[] = [[0.3, 0.38, 0.2], [0.36, 0.45, 0.22], [0.26, 0.34, 0.2]]
 
-export function detail(w: MeshWriter, d: Design): void {
+/** floors in one mesh: of a tower only the part in the picture is built */
+const FLOORS = 8
+export const partsOf = (floors: number): number => (floors <= 10 ? 1 : Math.ceil(floors / FLOORS))
+/** lowest and highest floor of a part, the highest not included */
+export const floorsOf = (floors: number, part: number): [number, number] => (floors <= 10 ? [0, floors] : [part * FLOORS, Math.min(floors, (part + 1) * FLOORS)])
+
+export function detail(w: MeshWriter, d: Design, part = -1): void {
+  const [from, to] = part < 0 ? [0, d.b.floors] : floorsOf(d.b.floors, part)
   w.grime = d.style.grime
-  for (const wall of d.walls) facade(w, d, wall)
-  roof(w, d, true); yard(w, d, 'near')
+  for (const wall of d.walls) facade(w, d, wall, from, to)
+  if (to === d.b.floors) roof(w, d, true)
+  if (!from) yard(w, d, 'near')
 }
 
 /** paint of the wall itself on this floor */
@@ -26,25 +34,26 @@ function skin(w: MeshWriter, d: Design, floor: number, accent: boolean): void {
   else w.paint(d.b.colour === 7 ? MAT.concrete : MAT.plaster, accent ? s.accent : s.wall, 0, d.seed)
 }
 
-function facade(w: MeshWriter, d: Design, wall: Wall): void {
+function facade(w: MeshWriter, d: Design, wall: Wall, from: number, to: number): void {
   const f = new Frame(w, wall.ox, wall.oz, wall.tx, wall.tz), L = wall.length, s = d.style, floors = d.b.floors
   w.dirt = 0; w.ao = 1; w.warm = 0
   // the wall round the roof
   skin(w, d, floors, false)
   f.y = 0
-  if (!d.tiled) f.front(0, d.deck, L, d.b.h - 0.05, 0, 0.35, 0.75)
-  if (wall.hidden) { f.front(0, -0.3, L, d.deck, 0, 0.3, 0.3); return }
+  const y0 = from ? d.base + from * d.rise : -0.3, y1 = d.base + to * d.rise
+  if (!d.tiled && to === floors) f.front(0, d.deck, L, d.b.h - 0.05, 0, 0.35, 0.75)
+  if (wall.hidden) { f.front(0, y0, L, y1, 0, 0.3, 0.3); return }
 
   f.y = d.base
-  for (const c of wall.low) groundCell(f, d, c)
-  for (let k = 1; k < floors; k++) {
+  if (!from) for (const c of wall.low) groundCell(f, d, c)
+  for (let k = Math.max(1, from); k < to; k++) {
     f.y = d.base + k * d.rise
     for (const c of wall.up) cell(f, d, c, k)
     balconies(f, d, wall, k)
     if (s.band && !(k < s.stoneFloors)) band(f, d, wall, k)
   }
   f.y = d.deck
-  balconies(f, d, wall, floors)
+  if (to === floors) balconies(f, d, wall, floors)
 
   // drain pipes: dark plastic beside the balconies, where kitchens and baths are, painted over elsewhere; thin cables and gas pipes
   f.y = 0
@@ -52,10 +61,10 @@ function facade(w: MeshWriter, d: Design, wall: Wall): void {
     const a = wall.up[c - 1]!, b = wall.up[c]!, edge = (a.kind === K.balcony) !== (b.kind === K.balcony), dice = hash(b.seed, 77)
     if (wall.low[c]!.kind === K.open || wall.low[c - 1]!.kind === K.open || floors < 2 || (a.kind === K.balcony && b.kind === K.balcony)) continue
     if (part(dice, 0) > (edge ? (s.mixed ? 0.62 : 0.3) : 0.16)) continue
-    const u = b.u0 + (edge ? (b.kind === K.balcony ? -0.12 : 0.12) : 0), top = d.deck - 0.15, r = edge ? 0.055 : 0.045
+    const u = b.u0 + (edge ? (b.kind === K.balcony ? -0.12 : 0.12) : 0), top = Math.min(y1, d.deck - 0.15), r = edge ? 0.055 : 0.045
     if (edge && part(dice, 1) < 0.55) w.paint(MAT.metal, [0.36, 0.37, 0.38]); else w.paint(MAT.plaster, s.wall)
-    w.dirt = 0.35; f.box(u - r, u + r, -0.2, top, 0.02, 0.02 + 2 * r)
-    if (s.mixed && part(dice, 2) < 0.5) { w.paint(MAT.metal, [0.8, 0.8, 0.78]); f.front(u + 0.13, 2.2, u + 0.155, top, 0.03); f.right(u + 0.155, 0, 0.03, 2.2, top) }
+    w.dirt = 0.35; f.box(u - r, u + r, y0, top, 0.02, 0.02 + 2 * r)
+    if (s.mixed && part(dice, 2) < 0.5) { w.paint(MAT.metal, [0.8, 0.8, 0.78]); const low = Math.max(y0, 2.2); f.front(u + 0.13, low, u + 0.155, top, 0.03); f.right(u + 0.155, 0, 0.03, low, top) }
     w.dirt = 0
   }
 }

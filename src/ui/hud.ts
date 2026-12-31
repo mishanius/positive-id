@@ -20,6 +20,7 @@ import './menu.css'
  * For the game to read or to call:
  *   hud.settings.mouseSpeed (1 is normal) and .invertZoom: for the mouse and the wheel only, never for pan() and zoom() from here
  *   hud.settings.fps                      30 or 60: how many pictures a second a phone should draw
+ *   full screen on a phone is asked for here, inside the tap on Start
  *   hud.city(data)                        hands over the loaded CityData for the small map; without it the map loads world/city.json itself
  *
  * Who does what:
@@ -74,7 +75,8 @@ export class Hud {
   constructor(private root: HTMLElement, private on: HudActions) {
     this.settings = this.store.settings
     this.panel = new Panel(on, () => this.stop())
-    this.menu = new Menu(on, this.store, () => this.touch)
+    const whole = (then: () => void): void => { this.whole(); then() }
+    this.menu = new Menu({ ...on, start: (n) => whole(() => on.start(n)), resume: () => whole(() => on.resume()) }, this.store, () => this.touch)
     this.play = el('div.play', this.shade, this.map.root, this.panel.root, this.hints.root, this.sight.root)
     root.classList.add('hud')
     root.append(this.play, this.menu.root)
@@ -150,6 +152,11 @@ export class Hud {
     this.panel.size()
     this.map.size(dpr)
     this.menu.size()
+  }
+
+  /** The bars of a phone's browser take a good part of the picture. A tap may put them away, where the browser allows it; an iPhone does not. */
+  private whole(): void {
+    if (this.touch && this.settings.fullScreen && document.fullscreenEnabled && !document.fullscreenElement) void document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => { /* then with the bars */ })
   }
 
   private stop(): void {

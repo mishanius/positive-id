@@ -293,16 +293,17 @@ const FAR: RGB[] = [[0.86, 0.85, 0.82], [0.84, 0.8, 0.71], [0.78, 0.7, 0.57], [0
 export function distant(w: MeshWriter, b: Building): void {
   const p = clean(b.p), n = p.length, seed = Math.floor(b.seed * 65535), c = FAR[b.colour & 7]!
   if (n < 6) return
-  const axis = mainAxis(p), cos = Math.cos(axis), sin = Math.sin(axis)
+  const axis = mainAxis(p), cos = Math.cos(axis), sin = Math.sin(axis), o = boxAround(p, axis)
   w.dirt = 0; w.ao = 1; w.warm = 0; w.e2 = 0; w.e3 = 0
   w.paint(MAT.far, c, b.kind === 'industrial' ? 1 : 0, seed)
   for (let i = 0; i < n; i += 2) {
     const ox = p[i]!, oz = p[i + 1]!, dx = p[(i + 2) % n]! - ox, dz = p[(i + 3) % n]! - oz, l = Math.hypot(dx, dz)
-    if (l > 0.2) new Frame(w, ox, oz, dx / l, dz / l).front(0, -0.5, l, b.h, 0)
+    // uv counts from the middle: the packed buffers reach 128 m to both sides
+    if (l > 0.2) new Frame(w, ox + dx / 2, oz + dz / 2, dx / l, dz / l).front(-l / 2, -0.5, l / 2, b.h, 0)
   }
   w.paint(b.roof === 'tiled' ? MAT.tiles : MAT.farDeck, b.roof === 'tiled' ? [0.67, 0.46, 0.35] : [0.7, 0.7, 0.7], hash(seed, 1) % 4, seed)
   const first = w.count
-  for (let i = 0; i < n; i += 2) w.add(p[i]!, b.h, p[i + 1]!, 0, 1, 0, p[i]! * cos + p[i + 1]! * sin, -p[i]! * sin + p[i + 1]! * cos)
+  for (let i = 0; i < n; i += 2) w.add(p[i]!, b.h, p[i + 1]!, 0, 1, 0, (p[i]! - o.x) * cos + (p[i + 1]! - o.z) * sin, -(p[i]! - o.x) * sin + (p[i + 1]! - o.z) * cos)
   const t = triangulate(p)
   for (let i = 0; i < t.length; i += 3) w.tri(first + t[i]!, first + t[i + 1]!, first + t[i + 2]!)
 }

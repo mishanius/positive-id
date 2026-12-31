@@ -14,7 +14,7 @@ void main() {
 /** reads a small copy of the picture back without making anybody wait: the numbers are a few pictures old */
 class Probe {
   private readonly small = target(64, 36, { type: THREE.UnsignedByteType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter })
-  private readonly pass: Pass
+  readonly pass: Pass
   private readonly bytes = new Uint8Array(64 * 36 * 4)
   private busy = false
   /** sorted */
@@ -113,7 +113,11 @@ export class DayCamera {
   stops: number | null = null
   veil = 0
 
-  constructor(width: number, height: number) { for (let i = 1; i <= 5; i++) this.glow.push(target(width / 2 ** i, height / 2 ** i)) }
+  /** `glows`: light runs over around very bright things; a phone does without */
+  constructor(width: number, height: number, private readonly glows: boolean) { if (glows) for (let i = 1; i <= 5; i++) this.glow.push(target(width / 2 ** i, height / 2 ** i)) }
+  /** the steps before the last one, and the last one, which draws to the page */
+  get passes(): Pass[] { return this.glows ? [this.probe.pass, this.bright, this.down, this.up] : [this.probe.pass] }
+  get last(): Pass { return this.out }
 
   /** `gain`: how far the exposure can go; `key`: how bright the middle shall be; `still`: settle at once, for single pictures; `hold`: something bright or dark stands in the way for a while and must not change how the rest looks */
   draw(renderer: THREE.WebGLRenderer, picture: Target, to: Target | null, white: THREE.Vector3, gain: [number, number], dt: number, time: number, still: boolean, shimmer: number, key: number, hold: boolean): void {
@@ -132,11 +136,14 @@ export class DayCamera {
       this.veil += (veil - this.veil) * k
     }
     const exposure = 2 ** (this.stops ?? 0), u = this.out.uniforms
-    this.bright.uniforms.tIn!.value = picture.texture; this.bright.uniforms.uOver!.value = 1.3 / exposure
-    this.bright.draw(renderer, this.glow[0]!)
-    for (let i = 1; i < 5; i++) { this.down.uniforms.tIn!.value = this.glow[i - 1]!.texture; this.down.draw(renderer, this.glow[i]!) }
-    for (let i = 4; i > 0; i--) { this.up.uniforms.tIn!.value = this.glow[i]!.texture; this.up.draw(renderer, this.glow[i - 1]!) }
-    u.tIn!.value = picture.texture; u.tGlow!.value = this.glow[0]!.texture; (u.uWhite!.value as THREE.Vector3).copy(white); u.uExposure!.value = exposure; u.uVeil!.value = this.veil; u.uTime!.value = time
+    if (this.glows) {
+      this.bright.uniforms.tIn!.value = picture.texture; this.bright.uniforms.uOver!.value = 1.3 / exposure
+      this.bright.draw(renderer, this.glow[0]!)
+      for (let i = 1; i < 5; i++) { this.down.uniforms.tIn!.value = this.glow[i - 1]!.texture; this.down.draw(renderer, this.glow[i]!) }
+      for (let i = 4; i > 0; i--) { this.up.uniforms.tIn!.value = this.glow[i]!.texture; this.up.draw(renderer, this.glow[i - 1]!) }
+      u.tGlow!.value = this.glow[0]!.texture
+    } else u.uGlow!.value = 0
+    u.tIn!.value = picture.texture; (u.uWhite!.value as THREE.Vector3).copy(white); u.uExposure!.value = exposure; u.uVeil!.value = this.veil; u.uTime!.value = time
     const high = THREE.MathUtils.clamp(Math.log2(exposure / 2) / 3.5, 0, 1)
     u.uNoise!.value = 0.011 + 0.085 * high * high; u.uColour!.value = 0.93 - 0.5 * high; u.uBlack!.value = 0.012 + 0.03 * high
     this.out.draw(renderer, to)
@@ -197,6 +204,8 @@ export class ThermalCamera {
   })
   low: number | null = null
   high = 10
+  get passes(): Pass[] { return [this.read, this.gauss] }
+  get last(): Pass { return this.out }
   /** from coldest to warmest: how bright. Temperatures that fill much of the picture get much of the contrast */
   private readonly bright = Float32Array.from({ length: BINS }, (_, i) => i / (BINS - 1))
   private readonly count = new Float32Array(BINS)

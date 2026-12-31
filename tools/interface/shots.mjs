@@ -23,9 +23,16 @@ const SIZES = {
 }
 const STATES = ['loading', 'menu', 'menu-how', 'menu-settings', 'menu-credits', 'brief', 'search', 'sure', 'locked', 'blocked', 'lost', 'flight', 'flightblocked', 'hit', 'killed', 'late', 'report', 'empty', 'paused', 'won', 'lostunarmed', 'lostfuel']
 const [sizes = 'upright', states = 'all', stills = 'bright'] = process.argv.slice(2)
+// what has to be seen: a state that hides something important is a fault, however tidy it looks
+const PLAY = ['.arm', '.pip', '.time', '.armed', '.count', '.killed i', '.film button', '.thumb', '.map', '.fire']
+const MUST = {
+  search: [], sure: ['WEAPON CONFIRMED'], locked: ['LOCKED', 'WEAPON CONFIRMED', '.corner'], blocked: ['VIEW BLOCKED', '.corner'], lost: ['LOCK LOST'],
+  flight: ['LASER ON: KEEP IT ON TARGET', 'SEC', '.ring', '.corner'], flightblocked: ['LASER BLOCKED', 'VIEW BLOCKED', '.ring', '.corner'], hit: ['TARGET HIT'],
+  killed: ['UNARMED PERSON KILLED', '1 / 3'], late: ['1 ARMED LEFT', '3 / 3'], report: ['REPORT: ARMED MAN CLOSE TO YOUR CROSS'], empty: ['MISSED', '0 LEFT'],
+}
 const pick = (text, all) => (text === 'all' ? all : text.split(','))
 
-const measure = ({ notch, touch }) => {
+const measure = ({ notch, touch, must }) => {
   const out = [], w = innerWidth, h = innerHeight, portrait = h > w
   const safe = notch ? (portrait ? [59, 0, 34, 0] : [0, 59, 21, 59]) : [0, 0, 0, 0]
   const shown = (e) => { for (let p = e; p; p = p.parentElement) { const c = getComputedStyle(p); if (c.visibility === 'hidden' || c.display === 'none' || +c.opacity < 0.05) return false } return true }
@@ -53,6 +60,10 @@ const measure = ({ notch, touch }) => {
     if (size < 11.95) out.push(`text ${t.textContent.trim().slice(0, 24)}: ${size}`)
     if (r.top < safe[0] - 0.5 || r.right > w - safe[1] + 0.5 || r.bottom > h - safe[2] + 0.5 || r.left < safe[3] - 0.5) out.push(`edge ${t.textContent.trim().slice(0, 24)}: ${[r.left, r.top, r.right, r.bottom].map((v) => v.toFixed(0))}`)
   }
+  for (const m of must) {
+    const e = m.startsWith('.') ? document.querySelector(`.play ${m}`) : null
+    if (m.startsWith('.') ? !e || !shown(e) || !e.getBoundingClientRect().width : !texts.some((t) => t.text === m.slice(0, 40))) out.push(`missing: ${m}`)
+  }
   if (document.documentElement.scrollWidth > w || document.documentElement.scrollHeight > h) out.push(`page scrolls: ${document.documentElement.scrollWidth} x ${document.documentElement.scrollHeight}`)
   return { faults: out, sizes: [...sizes].sort((a, b) => a - b), texts }
 }
@@ -69,7 +80,7 @@ for (const size of pick(sizes, Object.keys(SIZES))) {
     await page.goto(`${url}?state=${state}&still=${still}${v.notch ? '&notch=1' : ''}${/won|menu/.test(state) ? '&played=some' : ''}`)
     await page.evaluate(() => document.fonts.ready)
     await page.waitForTimeout(state === 'killed' ? 700 : 650)
-    const m = await page.evaluate(measure, { notch: !!v.notch, touch: !!v.touch })
+    const m = await page.evaluate(measure, { notch: !!v.notch, touch: !!v.touch, must: MUST[state] ? [...PLAY, ...MUST[state]] : [] })
     if (m.faults.length) { bad++; console.log(`${size} ${state} ${still}: ${m.faults.join(' | ')}`) }
     await page.screenshot({ path: `${process.env.OUT}/${size}-${state}-${still}.png` })
     fs.writeFileSync(`${process.env.OUT}/${size}-${state}-${still}.json`, JSON.stringify({ dpr: v.dpr, texts: m.texts }))

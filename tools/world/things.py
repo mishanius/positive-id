@@ -62,7 +62,7 @@ class Things:
         nodes = walks.nodes
         self.paths = union([LineString([nodes[a], nodes[b]]) for a, b, _ in walks.edges])
         self.doors = shapely.multipoints([(d[0], d[1]) for d in walks.doors])
-        self.hard = union([layout.court, layout.playground, layout.track, layout.seats, layout.refuges.buffer(0.4), layout.water.buffer(6), layout.lake.buffer(0.8)])
+        self.hard = union([layout.market, layout.court, layout.playground, layout.track, layout.seats, layout.refuges.buffer(0.4), layout.water.buffer(6), layout.lake.buffer(0.8)])
         self.lawn = union([layout.park, layout.garden, layout.islands]).difference(union([self.low, layout.walls, self.hard]))
         for s in (self.low, self.street, self.paths, self.doors, self.hard, layout.walls, layout.pavement, layout.islands, layout.plaza,
                   layout.path, self.lawn, layout.beach, layout.promenade, layout.park):
@@ -365,7 +365,7 @@ class Things:
         for p in node('highway', 'bus_stop'):
             for offset in (2.3, 2.8, 1.8, 3.4):
                 x, y, d = self.beside_road(p, offset)
-                if self.prop('bus_stop', x, y, d, 4.2, 1.0, 0.0, 0.8):
+                if self.prop('bus_stop', x, y, d, 5.6, 1.0, 0.0, 0.8):
                     self.prop('sign_post', x + d[1] * 3.0 + d[0] * (offset - 0.6), y - d[0] * 3.0 + d[1] * (offset - 0.6), d, 0.4, 0.25, 0.2)
                     self.prop('litter_bin', x - d[1] * 2.6, y + d[0] * 2.6, d, 0.5, 0.4, 0.2)
                     break
@@ -399,6 +399,8 @@ class Things:
 
     def furnish(self) -> None:
         l = self.l
+        for x, y, d in l.stalls:
+            self.prop('beach_umbrella', x, y, d, 2.4, 1.0, 1.2, 1.5)
         node = lambda key, value: [p.shape for p in points() if p[key] == value and FRAME.contains(p.shape)]
         # ---- benches and bins
         def bench(x, y):
@@ -502,14 +504,16 @@ class Things:
         for p in node('barrier', 'bollard'):
             self.prop('bollard', p.x, p.y, (0, -1), 0.5, 0.2, 0.25)
         # ---- one or two houses being repaired
-        homes = [h for h in l.houses if h.near and h.kind == 'slab' and SQUARE.contains(h.centre) and seed_of(h.centre.x, h.centre.y, 91) < 0.012]
+        homes = [h for h in l.houses if h.near and h.kind == 'slab' and SQUARE.contains(h.centre) and seed_of(h.centre.x, h.centre.y, 91) < 0.02]
         for h in homes:
             c = np.asarray(h.p.exterior.coords)
             a, b = max(zip(c, c[1:]), key=lambda e: math.dist(*e))
             d = (b - a) / math.dist(a, b)
-            for s in np.arange(1.5, math.dist(a, b) - 1, 3.0):
+            for s in np.arange(5.8, math.dist(a, b) - 5.4, 11.2):      # one is 11 m wide
                 q = a + d * s
-                self.props.append(('scaffold', round(q[0] + d[1] * 0.9, 2), round(q[1] - d[0] * 0.9, 2), round(heading(d[1], -d[0]), 3)))
+                x, y = q[0] + d[1] * 0.7, q[1] - d[0] * 0.7
+                if self.doors.distance(Point(x, y)) > 6.5 and self.low.distance(Point(x, y)) > 1:
+                    self.props.append(('scaffold', round(x, 2), round(y, 2), round(heading(d[1], -d[0]), 3)))
 
     def lamp(self, x, y, d, apart) -> None:
         """A lamp unless another one is near: the distance differs from street to street, and here and there one is missing."""

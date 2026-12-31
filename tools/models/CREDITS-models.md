@@ -20,8 +20,8 @@ All CC0 (public domain): no credit is needed, but it is deserved. Changed: colou
 | In the game | Scan | Author | Source |
 |---|---|---|---|
 | asphalt | Asphalt023L | ambientCG (Lennart Demes) | https://ambientcg.com/a/Asphalt023L |
-| asphalt_worn | asphalt_02 | Rob Tuytel | https://polyhaven.com/a/asphalt_02 |
-| concrete | Concrete046 | ambientCG (Lennart Demes) | https://ambientcg.com/a/Concrete046 |
+| asphalt_worn | Asphalt027C | ambientCG (Lennart Demes) | https://ambientcg.com/a/Asphalt027C |
+| concrete | concrete_floor_worn_001 | Dimitrios Savva, Rico Cilliers | https://polyhaven.com/a/concrete_floor_worn_001 |
 | concrete_rough | Concrete040 | ambientCG (Lennart Demes) | https://ambientcg.com/a/Concrete040 |
 | pavers_grey | concrete_pavers_02 | Amal Kumar | https://polyhaven.com/a/concrete_pavers_02 |
 | pavers_red | PavingStones135 | ambientCG (Lennart Demes) | https://ambientcg.com/a/PavingStones135 |
@@ -34,7 +34,7 @@ All CC0 (public domain): no credit is needed, but it is deserved. Changed: colou
 | plaster | white_stucco | Amal Kumar | https://polyhaven.com/a/white_stucco |
 | stone_cladding | sandstone_blocks_08 | Rob Tuytel | https://polyhaven.com/a/sandstone_blocks_08 |
 | roof_bitumen | bitumen | Rob Tuytel | https://polyhaven.com/a/bitumen |
-| roof_white | Concrete045 | ambientCG (Lennart Demes) | https://ambientcg.com/a/Concrete045 |
+| roof_white | Concrete036 | ambientCG (Lennart Demes) | https://ambientcg.com/a/Concrete036 |
 | roof_tiles | clay_roof_tiles_02 | Amal Kumar | https://polyhaven.com/a/clay_roof_tiles_02 |
 | gravel | Gravel022 | ambientCG (Lennart Demes) | https://ambientcg.com/a/Gravel022 |
 | court | Asphalt029A | ambientCG (Lennart Demes) | https://ambientcg.com/a/Asphalt029A |

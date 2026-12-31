@@ -78,7 +78,8 @@ export class Join {
     uSmokeBox: { value: Array.from({ length: SMOKES }, () => new THREE.Vector4(0, 0, 1e-3, 1e-3)) },
   }
   readonly smoke = new THREE.DataTexture(new Uint8Array(SHADE * SHADE * SMOKES), SHADE, SHADE * SMOKES, THREE.RedFormat)
-  private readonly passes = [['DAY'], ['DAY', 'BLASTS'], ['BLASTS']].map((d) => new Pass(`join ${d.join(' ')}`, d.map((x) => `#define ${x}\n`).join('') + shader, this.uniforms))
+  /** by day; by day with a hit; thermal with a hit */
+  readonly passes = [['DAY'], ['DAY', 'BLASTS'], ['BLASTS']].map((d) => new Pass(`join ${d.join(' ')}`, d.map((x) => `#define ${x}\n`).join('') + shader, this.uniforms))
 
   constructor() {
     this.smoke.minFilter = this.smoke.magFilter = THREE.LinearFilter; this.smoke.unpackAlignment = 1; this.smoke.needsUpdate = true

@@ -33,12 +33,12 @@
 .sight svg { position: absolute; overflow: visible; }
 .sight .ink { fill: none; stroke: rgb(0 0 0 / .72); stroke-width: 4px; vector-effect: non-scaling-stroke; }
 .sight .line { fill: none; stroke: currentColor; stroke-width: 1.8px; vector-effect: non-scaling-stroke; }
-.arm { left: var(--x); top: var(--y); width: calc(var(--k) * 14px); height: calc(var(--k) * 27px); transform-origin: 0 0; }
-.near .arm .line { stroke-width: 1.2px; }
-.near .arm .ink { stroke-width: 3.2px; }
+.arm { will-change: transform; left: var(--x); top: var(--y); width: calc(var(--k) * 14px); height: calc(var(--k) * 27px); transform-origin: 0 0; }
+.is-near .arm .line { stroke-width: 1.2px; }
+.is-near .arm .ink { stroke-width: 3.2px; }
 .pip { position: absolute; left: var(--x); top: var(--y); width: 3px; height: 3px; margin: -1.5px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1px rgb(0 0 0 / .6); }
-.on .pip { width: 7px; height: 7px; margin: -3.5px; background: var(--own); }
-.on.off .pip { background: var(--warn); }
+.is-lit .pip { width: 7px; height: 7px; margin: -3.5px; background: var(--own); }
+.is-lit.is-dark .pip { background: var(--warn); }
 
 .gate { position: absolute; inset: 0; opacity: 0; color: var(--own); }
 .corner { left: 0; top: 0; width: calc(var(--k) * 15px); height: calc(var(--k) * 15px); transform-origin: 0 0; will-change: transform; }
@@ -48,20 +48,19 @@
 .gate[data-state='blocked'] .line, .gate[data-state='blocked'] .ink { stroke-dasharray: 4px 4px; }
 
 .ring { left: calc(var(--x) - var(--size) * 52 / 48); top: calc(var(--y) - var(--size) * 52 / 48); width: calc(var(--size) * 104 / 48); height: calc(var(--size) * 104 / 48); opacity: 0; transform: scale(1.12); transition: opacity 240ms, transform 240ms cubic-bezier(.2, .9, .2, 1); --thin: calc(1 / var(--k)); }
-.flying .ring { opacity: 1; transform: none; }
+.is-flying .ring { opacity: 1; transform: none; }
 .sight .ring .ink { stroke-width: calc(.7px + var(--thin) * 2.4px); stroke: rgb(0 0 0 / .34); vector-effect: none; }
 .ring .faint { fill: none; stroke: #fff; stroke-width: calc(var(--thin) * .9px); opacity: .55; }
 .ring .arc { fill: none; stroke: var(--own); stroke-width: calc(.6px + var(--thin) * 1.7px); }
-.off .ring .arc { stroke: var(--warn); }
+.is-dark .ring .arc { stroke: var(--warn); }
 
 .sight p { position: absolute; left: 0; right: 0; margin: 0; text-align: center; white-space: nowrap; }
-.sure { bottom: calc(100% - var(--y) + var(--size) + .9em); color: var(--own); opacity: 0; transform: translateY(4px); transition: opacity 160ms, transform 160ms cubic-bezier(.2, .9, .2, 1); }
-.sight.sure .sure, .sight .sure { font-weight: 700; }
+.sure { font-weight: 700; bottom: calc(100% - var(--y) + var(--size) + .9em); color: var(--own); opacity: 0; transform: translateY(4px); transition: opacity 160ms, transform 160ms cubic-bezier(.2, .9, .2, 1); }
 .tick { position: static !important; width: 1.15em; height: 1.15em; margin-right: .45em; vertical-align: -.2em; }
-.sight.sure p.sure { opacity: 1; transform: none; }
+.is-sure .sure { opacity: 1; transform: none; }
 .laser { top: calc(var(--y) + var(--size) + .9em); color: var(--own); opacity: 0; }
-.on .laser { opacity: 1; }
-.off .laser { color: var(--warn); }
+.is-lit .laser { opacity: 1; }
+.is-dark .laser { color: var(--warn); }
 .sight .message { top: calc(var(--y) + var(--size) + 2.7em); left: calc(var(--l) + 50px); right: calc(var(--r) + 50px); font-size: 1.25em; white-space: normal; text-wrap: balance; font-weight: 700; opacity: 0; transition: opacity 180ms; }
 .message.show { opacity: 1; transition-duration: 60ms; }
 .message[data-tone='good'] { color: var(--own); }
