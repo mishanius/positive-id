@@ -10,9 +10,9 @@ import math
 import mapbox_earcut
 import numpy as np
 import shapely
-from shapely.geometry import LineString, Point, Polygon, box
+from shapely.geometry import LineString
 
-from geo import CLOSE, GRID, NEAR, lines, polygons
+from geo import GRID, NEAR, lines, polygons
 
 # 'lake' is written as a second mesh of the layer 'water', after the sea: whoever looks for the shore takes the first one
 LAYERS = ['asphalt', 'parking', 'pavement', 'plaza', 'path', 'grass', 'soil', 'sand', 'court', 'playground', 'water', 'lake']

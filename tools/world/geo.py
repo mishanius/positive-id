@@ -9,6 +9,7 @@ import pathlib
 
 import numpy as np
 import shapely
+from PIL import Image, ImageDraw
 from pyproj import Transformer
 from shapely.geometry import LineString, Point, Polygon, box
 from shapely.ops import polygonize, unary_union
@@ -152,6 +153,26 @@ def quarter(x: float, y: float) -> tuple[float, ...]:
         if (v := q.get(f'{i + a},{j + b}')) is not None:
             return tuple(v)
     return 0.0, 1.0, 0.18, 0.7, 0.53, 0.09
+
+
+class Raster:
+    """One value a metre, for questions that are asked ten thousand times."""
+
+    def __init__(self, half: float):
+        self.half, self.n = half, int(2 * half)
+
+    def cell(self, x, y):
+        return (np.clip((self.half - np.asarray(y)).astype(int), 0, self.n - 1), np.clip((np.asarray(x) + self.half).astype(int), 0, self.n - 1))
+
+    def mask(self, shape) -> np.ndarray:
+        img = Image.new('1', (self.n, self.n))
+        d = ImageDraw.Draw(img)
+        at = lambda ring: [(x + self.half, self.half - y) for x, y in ring.coords]
+        for p in sorted(polygons(shape), key=lambda p: -p.area):     # what lies in a hole comes after the hole
+            d.polygon(at(p.exterior), fill=1)
+            for r in p.interiors:
+                d.polygon(at(r), fill=0)
+        return np.asarray(img)
 
 
 # ------------------------------------------------------------------------------------------------ small geometry

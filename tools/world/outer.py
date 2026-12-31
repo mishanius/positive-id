@@ -3,40 +3,20 @@ import math
 
 import numpy as np
 import shapely
-from PIL import Image, ImageDraw
 from scipy.ndimage import distance_transform_edt
-from shapely.geometry import LineString, Point, Polygon
+from shapely.geometry import LineString, Point
 
 import crossings
 import parking
 import roads
-from geo import BELT, CLOSE, NEXT_TO, RING, ROUND, areas, polygons, quarter, seed_of, union, ways
+import survey
+from geo import BELT, CLOSE, NEAR, NEXT_TO, RING, ROUND, Raster, areas, polygons, seed_of, union, ways
 from layout import FOOT, Layout, width_of_pavement
 from things import SPACE, SPECIES, WALL, Places, Things, kerb_points
 
 FINE = 3            # corners in a quarter circle
 MOST_TREES = 12500
-MOST_CARS = 3400
-
-
-class Raster:
-    """One value a metre, for questions that are asked ten thousand times."""
-
-    def __init__(self, half: float):
-        self.half, self.n = half, int(2 * half)
-
-    def cell(self, x, y):
-        return (np.clip((self.half - np.asarray(y)).astype(int), 0, self.n - 1), np.clip((np.asarray(x) + self.half).astype(int), 0, self.n - 1))
-
-    def mask(self, shape) -> np.ndarray:
-        img = Image.new('1', (self.n, self.n))
-        d = ImageDraw.Draw(img)
-        at = lambda ring: [(x + self.half, self.half - y) for x, y in ring.coords]
-        for p in sorted(polygons(shape), key=lambda p: -p.area):     # what lies in a hole comes after the hole
-            d.polygon(at(p.exterior), fill=1)
-            for r in p.interiors:
-                d.polygon(at(r), fill=0)
-        return np.asarray(img)
+MOST_CARS = 3000
 
 
 class Belt(Layout):
@@ -77,25 +57,17 @@ class Belt(Layout):
         self.sand = pick(lambda a: a['natural'] in ('beach', 'sand', 'scrub') and a.shape.distance(self.water) < 500).difference(self.water)
         self.court = pick(lambda a: a['leisure'] == 'pitch' and a.shape.area < 2500)
         self.playground = pick(lambda a: a['leisure'] == 'playground')
-        self.park = pick(lambda a: a['leisure'] in ('park', 'garden', 'dog_park') or a['leisure'] == 'pitch' and a.shape.area >= 2500
-                         or a['landuse'] in ('grass', 'recreation_ground', 'village_green', 'cemetery', 'orchard', 'forest'))
-        self.school = pick(lambda a: a['amenity'] in ('school', 'kindergarten', 'university'))
-        self.site = pick(lambda a: a['landuse'] in ('construction', 'brownfield'))
-        wide = [w for w in ways('highways') if w['highway'] in ('pedestrian', 'footway', 'cycleway') and w.shape.intersects(BELT) and w.shape.length > 60
-                and w['footway'] not in ('sidewalk', 'crossing')]
+        wide = [w for w in ways('highways') if w['highway'] in FOOT and w.shape.intersects(BELT) and w.shape.length > 15 and w['footway'] not in ('sidewalk', 'crossing')]
         self.path = union([w.shape.simplify(0.5).buffer(FOOT[w['highway']] / 2 + 0.2, quad_segs=1) for w in wide])
         squares = [w.shape for w in areas('highways') if w['highway'] in ('pedestrian', 'footway')] + [a.shape for a in land if a['place'] == 'square']
         self.plaza = union(squares + [h.p.buffer(6, join_style='mitre') for h in mine if h.kind == 'commercial'])
-        homes = [h for h in mine if h.kind in ('slab', 'tower', 'villa')]
-        self.garden = union([h.p.buffer(17, quad_segs=2) for h in homes]).buffer(8, quad_segs=2).buffer(-8, quad_segs=2)
-        self.lawns, self.yards = self.plots(homes, ROUND)
-        # a park where hardly a tree stands is a dry field
-        fresh = lambda p: quarter(p.centroid.x, p.centroid.y)[2] * (0.6 + 0.8 * seed_of(p.centroid.x, p.centroid.y, 26)) > 0.2
-        self.fresh = union([q for p in polygons(self.park) for q in self.pieces(p) if fresh(q)])
-
-    def pieces(self, park) -> list:
-        """A large park is cut along its paths: every part has its own ground."""
-        return [q for q in polygons(park.difference(self.path.buffer(0.1))) if q.area > 40] if park.area > 6000 else [park]
+        self.fresh, self.paved, self.tar = survey.ground(survey.facts()['ring']['raster'], tar=True)
+        # the asphalt yards that the map does not know are car parks as well
+        taken = union([self.asphalt, self.pavement, self.strips, self.lots, self.islands, self.path, self.plaza, self.walls.buffer(1.5, quad_segs=1), self.court,
+                       self.playground, self.sand, self.water, self.lake])
+        yards = union([p for p in polygons(self.tar.difference(taken).intersection(BELT).buffer(-4, quad_segs=2).buffer(4, quad_segs=2)) if p.area > 500])
+        self.rows += parking.in_lots(net, yards, self.low, self.walls, self.pavement, BELT)[0]
+        self.lots = union([self.lots, yards])
 
     def keep_clear(self, nodes: list, edges: list) -> None:
         """Where people walk nothing may stand."""
@@ -120,21 +92,19 @@ class Belt(Layout):
             ('plaza', easy(self.plaza)),
             ('path', easy(self.path, 0.3)),
             ('sand', easy(self.sand, 1.0)),
-            ('soil', easy(self.site, 1.0)),
-            ('grass', easy(union([self.fresh, self.lawns.difference(self.park)]), 0.6)),
-            ('plaza', easy(union([self.school, self.yards]), 0.6)),
+            ('grass', self.fresh),
+            ('plaza', self.paved),
+            ('parking', self.tar),
             ('soil', BELT),
         ]
 
-    def cars(self) -> list:
-        """Places where a car stands: long rows along the streets with gaps, and the busy corners of the car parks."""
-        rows = [b for b in self.rows if seed_of(b.x // 26, b.y // 26, 12) * 0.95 > seed_of(b.x, b.y, 13) + 0.1]
-        side = [b for b in self.bays if seed_of(b.x // 60, b.y // 60, 14) * 0.6 + 0.35 > seed_of(b.x, b.y, 13)]
+    def cars(self, way) -> list:
+        """Places for parked cars, the ones that are filled first at the beginning. `way`: where cars drive."""
         ground = union([self.strips, self.lots, self.asphalt]).intersection(ROUND.buffer(-4)).buffer(0.1)
         for s in (ground, self.walls):
             shapely.prepare(s)
-        every = [b for b in rows + side if ground.contains(b.rect) and not self.walls.intersects(b.rect)]
-        return sorted(every, key=lambda b: seed_of(b.x, b.y, 19))[:MOST_CARS]
+        return parking.by_importance([b for b in self.rows + self.bays if ground.contains(b.rect) and not self.walls.intersects(b.rect) and way.distance(b.rect) > 1.0],
+                                     MOST_CARS, NEAR)
 
 
 def lamps(belt: Belt) -> list[tuple]:
@@ -153,28 +123,23 @@ def lamps(belt: Belt) -> list[tuple]:
 
 
 class Planter:
-    """Trees outside the square. It borrows the rows and the middle strips from Things, the rest goes by raster."""
+    """Trees outside the square: palms in the green strips, all others where the survey saw a crown."""
 
     def __init__(self, belt: Belt):
-        self.l, self.street = belt, belt.low
-        self.places, self.trees, self.count = Places(), [], {}
-        self.road = union([belt.asphalt, belt.strips, belt.lots]).buffer(0.3, quad_segs=1)
-        for s in (belt.low, belt.pavement, belt.islands, self.road):
-            shapely.prepare(s)
+        self.l, self.places, self.trees, self.count = belt, Places(), [], {}
+        self.road = union([belt.asphalt, belt.strips, belt.lots]).buffer(0.5, quad_segs=1)
+        shapely.prepare(self.road)
         self.r = r = Raster(RING + 20)
         self.from_wall = distance_transform_edt(~r.mask(belt.walls)).astype(np.float32)
-        self.closed = r.mask(union([belt.asphalt, belt.strips, belt.lots, belt.court, belt.playground, belt.water.intersection(ROUND.buffer(50)), belt.lake]))
+        self.closed = r.mask(union([belt.court, belt.playground, belt.water.intersection(ROUND.buffer(50)), belt.lake]))
         self.plant()
-
-    def close_crossings(self, p) -> bool:
-        return False
 
     def tree(self, x, y, kind, scale, path_gap=0.7, road_gap=0.35, spacing=None) -> bool:
         away = math.hypot(x, y)
         if away > RING or max(abs(x), abs(y)) < 680.5 or not self.places.free(x, y, spacing or SPACE[kind] * max(scale, 0.75)):
             return False
         i, j = self.r.cell(x, y)
-        if self.from_wall[i, j] < WALL[kind] * 0.75 or self.road.contains(Point(x, y)) or self.l.in_the_way(Point(x, y), min(path_gap, 0.6)):
+        if self.closed[i, j] or self.from_wall[i, j] < WALL[kind] * 0.75 or self.road.contains(Point(x, y)) or self.l.in_the_way(Point(x, y), min(path_gap, 0.6)):
             return False
         self.places.put(x, y, spacing or SPACE[kind] * max(scale, 0.75))
         self.trees.append((x, y, SPECIES.index(kind), round(scale, 1), round(seed_of(x, y, 11) * 6.2, 1)))
@@ -186,33 +151,7 @@ class Planter:
             if b.is_green(isle):
                 Things.plant_island(self, isle)
         self.count['islands'] = len(self.trees)
-        Things.street_rows(self)
-        self.count['streets'] = len(self.trees) - sum(self.count.values())
-        self.gardens()
-        self.count['gardens and parks'] = len(self.trees) - sum(self.count.values())
-        self.trees = sorted(self.trees, key=lambda t: seed_of(t[0], t[1], 25))[:MOST_TREES]
-
-    def gardens(self) -> None:
-        """A tree in every free corner between the houses, denser where the quarter is greener; groves in the parks."""
-        b, r, step = self.l, self.r, 5.6
-        n = int(RING / step) + 1
-        i, j = np.meshgrid(np.arange(-n, n), np.arange(-n, n), indexing='ij')
-        i, j = i.ravel(), j.ravel()
-        rng = np.random.default_rng(17)
-        x, y = (i + rng.uniform(0.05, 0.95, len(i))) * step, (j + rng.uniform(0.05, 0.95, len(i))) * step
-        inside = (np.hypot(x, y) < RING) & (np.maximum(np.abs(x), np.abs(y)) > 681)
-        x, y = x[inside], y[inside]
-        at = r.cell(x, y)
-        ok = ~self.closed[at] & (self.from_wall[at] > 2.0)
-        x, y, at = x[ok], y[ok], (at[0][ok], at[1][ok])
-        garden, park, sand, paved = (r.mask(s)[at] for s in (b.garden, b.park, b.sand, union([b.pavement, b.plaza, b.path])))
-        grove = np.sin(x / 31 + 1.3) + np.sin(y / 27 + 0.4) + 0.8 * np.sin((x + y) / 43)
-        share = np.where(sand, 0.03, np.where(park, np.where(grove > 0.3, 0.36, 0.05), np.where(garden, 0.21, 0.03)))
-        share = np.where(paved, 0.0, share) * np.clip([quarter(u, v)[2] for u, v in zip(x, y)], 0.07, 0.45) / 0.26
-        dice = rng.uniform(0, 1, len(x))
-        kinds = rng.choice(['ficus', 'broadleaf', 'olive', 'washington_palm', 'cypress', 'date_palm', 'bush'], len(x), p=[.31, .37, .1, .07, .06, .05, .04])
-        size = rng.uniform(0.85, 1.5, len(x))
-        for k in np.argsort(rng.uniform(0, 1, len(x))):
-            if dice[k] < share[k]:
-                kind = 'bush' if sand[k] else str(kinds[k])
-                self.tree(float(x[k]), float(y[k]), kind, float(size[k]), spacing=(3.0 if kind in ('bush', 'cypress') else 5.2 * float(size[k])))
+        for t in survey.crowns(ring=True):
+            if len(self.trees) < MOST_TREES:
+                Things.fit(self, *t)
+        self.count['crowns'] = len(self.trees) - self.count['islands']

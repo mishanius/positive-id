@@ -308,6 +308,7 @@ if (what === 'switch') {
 if (what === 'outside') {
   // the city around the square: the cross goes there, people and cars are there, and it costs little
   const page = await open(process.argv[3] ?? 'phone')
+  await page.waitForFunction(() => window.__pid.game.town.world.reach > 1000); say('the city around the centre is there after', await page.evaluate(() => Math.round(performance.now())), 'ms')
   await page.evaluate(() => { window.__pid.start(2, 5) }); await page.waitForTimeout(1500)
   for (const [x, z] of [[760, 0], [0, 850], [1200, -300]]) {
     const r = await page.evaluate(([x, z]) => {

@@ -1,5 +1,6 @@
 /** Test page of ground and buildings: loads once, then `window.shot({...})` draws one finished picture for every view asked for. */
 import type { CityData, CrowdState, FrameState, SensorMode, TimeOfDay, TrafficState, Vec3 } from '../../../contracts.ts'
+import * as THREE from 'three'
 import { GameView } from '../../view.ts'
 import { Water } from '../../water.ts'
 import { City } from '../city.ts'
@@ -25,7 +26,7 @@ async function main(): Promise<void> {
     }
     const water = await Water.load(data, './')
     marks.water = Math.round(performance.now() - t0)
-    city = await City.load(data, './', { phone })
+    city = await City.load(data, './', { phone, ...(q.has('noblocks') ? { blocks: false } : {}) })
     marks.city = Math.round(performance.now() - t0)
     return { objects: [city.object, ...(water && !q.has('dry') ? [water.object] : [])], update: (s, camera, scale) => city.update(camera, scale, s.time, night[s.timeOfDay] ?? 0) }
   })
@@ -37,7 +38,7 @@ async function main(): Promise<void> {
   view.renderer.setSize(Math.round(innerWidth * devicePixelRatio), Math.round(innerHeight * devicePixelRatio), false)
   const gl = view.renderer.getContext(), px = new Uint8Array(4), finish = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px)
 
-  const shot = (s: Partial<Shot>): object => {
+  const shot = async (s: Partial<Shot>): Promise<object> => {
     const v: Shot = { x: 0, y: 0, z: 0, fov: 6, down: 45, from: 160, range: 1700, mode: 'day', time: 'noon', repeat: 0, ...s }
     const d = (v.down * Math.PI) / 180, a = (v.from * Math.PI) / 180, l = v.range, at: Vec3 = [v.x, v.y, v.z]
     const frame: FrameState = {
@@ -52,20 +53,57 @@ async function main(): Promise<void> {
     const first = Math.round(performance.now() - t), again = performance.now()
     // the first picture settles light and levels, the second is the one to look at
     // two more after everything is there, so that the numbers are those of a calm picture
-    for (let i = 0, rest = 2 + v.repeat; rest > 0 && i < 2000; i++, pictures++) { draw(); if (city.whole) rest-- }
+    // while files are on their way the page has to come to its senses between two pictures
+    for (let i = 0, rest = 2 + v.repeat; rest > 0 && i < 2000; i++, pictures++) { draw(); if (city.whole && city.settled) rest--; else await new Promise((next) => setTimeout(next)) }
     finish()
     return { first, ms: Math.round((performance.now() - again) / (pictures - 1)), pictures, heaviest, ...view.stats(), settled: city.settled, gl: gl.getError(), errors: errors.splice(0) }
   }
   /** milliseconds of a picture with and without the city, the same view again and again */
-  const bench = (s: Partial<Shot>): object => {
+  const bench = async (s: Partial<Shot>): Promise<object> => {
     const out: Record<string, number> = {}
-    shot(s)
+    await shot(s)
     for (const [name, shown] of [['all', true], ['without city', false], ['all again', true]] as const) {
-      city.object.visible = shown; shot(s)
-      const t = performance.now(); shot({ ...s, repeat: 14 }); out[name] = Math.round(((performance.now() - t) / 16) * 10) / 10
+      city.object.visible = shown; await shot(s)
+      const t = performance.now(); await shot({ ...s, repeat: 14 }); out[name] = Math.round(((performance.now() - t) / 16) * 10) / 10
     }
     return out
   }
-  Object.assign(window, { shot, bench, view, city, result: { marks, settled: city.settled } })
+  /** the small picture of all the ground, for tools/city/over.py: rgba, first row in the south */
+  const paint = (px: number): Uint8Array<ArrayBuffer> => {
+    const bytes = new Uint8Array(px * px * 4)
+    for (const step of city.painter(px)) view.renderer.readRenderTargetPixels(step(view.renderer), 0, 0, px, px, bytes)
+    for (let i = 3; i < bytes.length; i += 4) bytes[i] = 255
+    return bytes
+  }
+  /** as text, or sent somewhere as a png (first row in the north) */
+  const over = (px: number): string => {
+    const bytes = paint(px)
+    let text = ''
+    for (let i = 0; i < bytes.length; i += 24576) text += String.fromCharCode(...bytes.subarray(i, i + 24576))
+    return btoa(text)
+  }
+  const send = async (px: number, to: string): Promise<number> => {
+    const c = Object.assign(document.createElement('canvas'), { width: px, height: px }), g = c.getContext('2d')!, bytes = paint(px), d = g.createImageData(px, px), row = px * 4
+    for (let y = 0; y < px; y++) d.data.set(bytes.subarray(y * row, (y + 1) * row), (px - 1 - y) * row)
+    g.putImageData(d, 0, 0)
+    return (await fetch(to, { method: 'POST', body: await new Promise<Blob | null>((done) => c.toBlob(done, 'image/png')) })).status
+  }
+  /** milliseconds to build each shader of the city as on a first visit: a number in the text that nobody has seen before keeps every cache out of it */
+  const builds = async (): Promise<object> => {
+    const { first, later } = City.early({ phone }), r = view.renderer, out: Record<string, string> = {}, eye = new THREE.PerspectiveCamera(), into = new THREE.WebGLRenderTarget(8, 8, { type: THREE.HalfFloatType, depthBuffer: true, samples: 2 })
+    for (const mesh of [...first, ...later, city.painterMesh()]) {
+      const real = (mesh.castShadow && mesh.layers.isEnabled(1) ? mesh.customDepthMaterial : mesh.material) as THREE.ShaderMaterial, twin = real.clone(), n = Math.random().toFixed(7)
+      twin.uniforms = real.uniforms; twin.fragmentShader = real.fragmentShader.replace(/void main\(\) \{/, `void main() { if (gl_FragCoord.x == -${n}) discard;`)
+      mesh.material = twin; mesh.layers.enable(0)
+      const t = performance.now()
+      r.setRenderTarget(into); r.render(new THREE.Scene().add(mesh), eye); r.readRenderTargetPixels(into, 0, 0, 1, 1, new Uint16Array(4)); r.setRenderTarget(null)
+      out[`${real.name}${mesh.geometry.attributes.aFace ? ' (kerbs)' : ''}`] = `${Math.round(performance.now() - t)} ms, ${(real.fragmentShader.length / 1000).toFixed(1)} KB`
+      await new Promise((next) => setTimeout(next, 30))
+    }
+    return out
+  }
+  // what tools that play the game expect of a page
+  Object.assign(window, { __pid: { ready: Promise.resolve(), stats: () => view.stats(), state: () => ({ phase: 'test page' }), picture: () => Promise.resolve() } })
+  Object.assign(window, { builds, shot, bench, over, send, view, city, result: { marks, settled: city.settled } })
 }
 main().catch((e: Error) => Object.assign(window, { result: { failed: e.stack } }))

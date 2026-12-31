@@ -96,8 +96,12 @@ async function main(): Promise<void> {
   view.still = true
   view.resize(innerWidth, innerHeight, num('dpr', 1))
   view.setQuality((q.get('quality') as 'high') ?? 'high')
-  await view.init(canvas, {} as CityData, () => {})
+  view.begin(canvas)
+  // the game never asks the chip what is wrong with a shader, because that takes long
+  view.renderer.debug.checkShaderErrors = true
   view.renderer.debug.onShaderError = (gl, program, vs, fs) => { errors.push(`${gl.getProgramInfoLog(program)}\n${gl.getShaderInfoLog(vs)}\n${gl.getShaderInfoLog(fs)}`) }
+  await view.init(canvas, {} as CityData, () => {})
+  await view.settled()
   view.renderer.setSize(Math.round(innerWidth * num('dpr', 1)), Math.round(innerHeight * num('dpr', 1)), false)
   const from = (num('from', 0) * Math.PI) / 180, down = (num('down', 45) * Math.PI) / 180, range = num('range', 1650), tall = innerHeight * num('dpr', 1)
   if (q.has('many')) many(num('many', 300), num('avatars', 4))

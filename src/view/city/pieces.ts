@@ -18,7 +18,7 @@ export class Pieces extends THREE.Mesh<THREE.BufferGeometry, THREE.Material> {
   readonly _matricesTexture = null
   readonly _indirectTexture = null
   readonly _colorsTexture = null
-  private readonly ranges: Range[]
+  readonly ranges: Range[]
   private readonly shown: Uint8Array
   private readonly bytes: number
 

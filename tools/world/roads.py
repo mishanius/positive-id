@@ -6,7 +6,7 @@ import numpy as np
 import shapely
 from shapely.geometry import LineString, Point, Polygon, box
 
-from geo import NEAR, polygons, round_corners, union, unit, ways
+from geo import polygons, round_corners, union, ways
 
 CARS = {'motorway': 9, 'motorway_link': 8, 'trunk': 9, 'trunk_link': 8, 'primary': 8, 'primary_link': 7, 'secondary': 7,
         'secondary_link': 6, 'tertiary': 5, 'tertiary_link': 4, 'unclassified': 3, 'residential': 3, 'living_street': 2, 'service': 1}

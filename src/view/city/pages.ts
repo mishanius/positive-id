@@ -12,8 +12,8 @@ const PAGE = 256, RIM = 4, CORE = PAGE - 2 * RIM
 const SIDE = 640, LEVELS = 10
 /** the table wraps round: no picture is more than 32 pages wide */
 const TABLE = 32
-/** one small picture of everything around the square (half side in metres, pixels), painted while loading: what shows before a page is ready */
-const OVER = 1792, OVER_PX = 1024, TILE = OVER_PX / 2
+/** one small picture of everything around the square (half side in metres, pixels): what shows before a page is ready. A phone gets it as a file */
+const OVER = 1792, OVER_PX = 1024
 
 interface Slot { key: number; used: number }
 
@@ -21,6 +21,10 @@ export class Pages {
   readonly material: ReturnType<typeof surfaceMaterial>
   /** everything in the last picture had its full resolution */
   complete = false
+  /** draws the ground with the baking material through the camera it is given; `fine`: with kerbs, marks and all that lies on it */
+  draw: (r: THREE.WebGLRenderer, eye: THREE.Camera, fine: boolean) => void = () => {}
+  /** pages can be painted inside a square of this half side; 0 while something for that is still on its way */
+  reach = 0
   private readonly table = new Uint8Array(TABLE * TABLE * 4)
   private readonly tableTexture: THREE.DataTexture
   private readonly target: THREE.WebGLRenderTarget<THREE.Texture>
@@ -35,42 +39,41 @@ export class Pages {
   private hurry = false
   private readonly centre = new THREE.Vector2(1e9, 0)
 
-  /** `draw`: draws the ground with the baking material through the camera it is given; `fine`: with kerbs, marks and all that lies on it */
-  private readonly draw: (r: THREE.WebGLRenderer, eye: THREE.Camera, fine: boolean) => void
-  private readonly over: THREE.WebGLRenderTarget<THREE.Texture>
+  private readonly over: THREE.IUniform<THREE.Texture>
   /** how many pages may be drawn for one picture, and for the first one after a jump */
   private readonly each: number
   private readonly most: number
 
   /** A phone gets one texture instead of two: no relief, and roughness and warmth are guessed from each other. */
-  constructor(draw: (r: THREE.WebGLRenderer, eye: THREE.Camera, fine: boolean) => void, phone: boolean) {
-    this.draw = draw; this.each = phone ? 2 : 6; this.most = phone ? 2 : 48
-    this.over = new THREE.WebGLRenderTarget<THREE.Texture>(OVER_PX, OVER_PX, { depthBuffer: false, generateMipmaps: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter })
-    this.over.texture.colorSpace = THREE.SRGBColorSpace; this.over.scissorTest = true
+  constructor(phone: boolean) {
+    this.each = phone ? 2 : 6; this.most = phone ? 2 : 48
+    const bare = new THREE.DataTexture(Uint8Array.of(139, 127, 107, 255), 1, 1); bare.colorSpace = THREE.SRGBColorSpace; bare.needsUpdate = true
+    this.over = { value: bare }
     this.across = phone ? 8 : 16
     const down = phone ? 10 : 14
     this.slots = Array.from({ length: this.across * down }, () => ({ key: -1, used: -1 }))
     this.target = new THREE.WebGLRenderTarget<THREE.Texture>(this.across * PAGE, down * PAGE, { count: phone ? 1 : 2, depthBuffer: false, generateMipmaps: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter })
     this.target.textures[0]!.colorSpace = THREE.SRGBColorSpace
     this.target.scissorTest = true
-    const t = (this.tableTexture = new THREE.DataTexture(this.table, TABLE, TABLE, THREE.RGBAIntegerFormat, THREE.UnsignedByteType))
-    t.internalFormat = 'RGBA8UI'; t.minFilter = t.magFilter = THREE.NearestFilter; t.needsUpdate = true
+    // an ordinary picture, not one of whole numbers: every further kind of texture makes a shader a fifth of a second slower to build in Safari
+    const t = (this.tableTexture = new THREE.DataTexture(this.table, TABLE, TABLE))
+    t.minFilter = t.magFilter = THREE.NearestFilter; t.needsUpdate = true
     this.eye.up.set(0, 0, -1); this.eye.position.set(0, 100, 0); this.eye.lookAt(0, 0, 0)
     this.material = surfaceMaterial({
       name: 'ground', world: true,
-      // flat pieces come without normals
-      vertex: 'if (dot(N, N) < .5) N = vec3(0., 1., 0.);',
-      uniforms: { cPages: { value: t }, cPageA: { value: this.target.textures[0] }, ...(phone ? {} : { cPageB: { value: this.target.textures[1] } }), cPlace: this.place, cOver: { value: this.over.texture } },
+      // flat pieces have no direction of their own
+      vertexHead: 'attribute vec4 aFace;', vertex: 'N = dot(aFace.xyz, aFace.xyz) < .5 ? vec3(0., 1., 0.) : aFace.xyz;',
+      uniforms: { cPages: { value: t }, cPageA: { value: this.target.textures[0] }, ...(phone ? {} : { cPageB: { value: this.target.textures[1] } }), cPlace: this.place, cOver: this.over },
       defines: phone ? { C_FLAT: 1 } : {},
       fragmentHead: /* glsl */ `
-        uniform highp usampler2D cPages; uniform sampler2D cPageA, cOver;
+        uniform sampler2D cPages, cPageA, cOver;
         #ifndef C_FLAT
         uniform sampler2D cPageB;
         #endif
         /* 1 / side of a page, 1 / size of the atlas */
         uniform vec4 cPlace;`,
       surface: /* glsl */ `
-        vec2 g = vWorld.xz * cPlace.x; ivec2 i = ivec2(floor(g)) & ${TABLE - 1}; uvec4 e = texelFetch(cPages, i, 0);
+        vec2 g = vWorld.xz * cPlace.x; ivec2 i = ivec2(floor(g)) & ${TABLE - 1}; uvec4 e = uvec4(texelFetch(cPages, i, 0) * 255. + .5);
         if (e.a > 0u) {
           vec2 f = fract(g * exp2(-float(e.b))); f.y = 1. - f.y;
           vec2 at = (vec2(e.xy) * ${PAGE}. + ${RIM}. + f * ${CORE}.) * cPlace.yz;
@@ -126,20 +129,21 @@ export class Pages {
     return out.sort((a, b) => a.d - b.d)
   }
 
-  /** One quarter of the small picture of everything. */
-  overview(r: THREE.WebGLRenderer, quarter: number): void {
-    const x = quarter & 1, z = quarter >> 1, e = this.eye, half = OVER / 2, before = r.getRenderTarget(), clear = r.autoClear
-    e.left = -half; e.right = half; e.top = half; e.bottom = -half; e.position.set((x - 0.5) * OVER, 100, (z - 0.5) * OVER); e.updateProjectionMatrix(); e.updateMatrixWorld()
-    // north is up in the picture
-    this.over.viewport.set(x * TILE, (1 - z) * TILE, TILE, TILE); this.over.scissor.copy(this.over.viewport)
-    r.autoClear = false; r.setRenderTarget(this.over); this.draw(r, e, false); r.setRenderTarget(before); r.autoClear = clear
-  }
-
-  /** lets a mesh go to the chip without drawing any of it */
-  warm(r: THREE.WebGLRenderer): void {
-    const before = r.getRenderTarget(), clear = r.autoClear
-    this.eye.position.set(9e5, 100, 9e5); this.eye.updateMatrixWorld(); this.target.scissor.set(0, 0, 1, 1); this.target.viewport.set(0, 0, 1, 1)
-    r.autoClear = false; r.setRenderTarget(this.target); this.draw(r, this.eye, true); r.setRenderTarget(before); r.autoClear = clear
+  /** the small picture of everything, from a file */
+  setOver(t: THREE.Texture): void { this.over.value.dispose(); this.over.value = t }
+  /** or painted here, by a computer; also by the tool that makes the file. The last of four steps puts it in place. */
+  paintOver(px = OVER_PX): ((r: THREE.WebGLRenderer) => THREE.WebGLRenderTarget)[] {
+    const to = new THREE.WebGLRenderTarget<THREE.Texture>(px, px, { depthBuffer: false, generateMipmaps: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter }), e = this.eye, half = OVER / 2, tile = px / 2
+    to.texture.colorSpace = THREE.SRGBColorSpace; to.scissorTest = true
+    return [0, 1, 2, 3].map((quarter) => (r: THREE.WebGLRenderer) => {
+      const x = quarter & 1, z = quarter >> 1, before = r.getRenderTarget(), clear = r.autoClear
+      e.left = -half; e.right = half; e.top = half; e.bottom = -half; e.position.set((x - 0.5) * OVER, 100, (z - 0.5) * OVER); e.updateProjectionMatrix(); e.updateMatrixWorld()
+      // north is up in the picture
+      to.viewport.set(x * tile, (1 - z) * tile, tile, tile); to.scissor.copy(to.viewport)
+      r.autoClear = false; r.setRenderTarget(to); this.draw(r, e, false); r.setRenderTarget(before); r.autoClear = clear
+      if (quarter === 3) this.setOver(to.texture)
+      return to
+    })
   }
 
   /** Call it before the picture is drawn; `metres` is the size of a pixel on the ground. */
@@ -151,6 +155,9 @@ export class Pages {
     this.centre.set(cx, cz)
     let level = Math.min(LEVELS - 1, Math.max(0, Math.ceil(Math.log2(SIDE / CORE / (metres * 1.2))))), pages = this.visible(level, metres * 2)
     while (level > 0 && pages.length > this.slots.length * 0.62) pages = this.visible(--level, metres * 2)
+    // the whole page, with its rim, has to lie inside
+    const may = (l: number, p: { x: number; z: number }): boolean => { const s = SIDE / 2 ** l; return (Math.max(Math.abs(p.x + 0.5), Math.abs(p.z + 0.5)) + 0.52) * s <= this.reach }
+    pages = pages.filter((p) => may(level, p))
     this.hurry = jump || Math.abs(level - this.level) > 1 || (this.hurry && !this.complete)
     const all = this.hurry
     this.level = level
@@ -164,7 +171,7 @@ export class Pages {
       let up = 1
       for (; up <= level; up++) { const s = this.at.get(Pages.key(level - up, p.x >> up, p.z >> up)); if (s !== undefined) { this.slots[s]!.used = this.tick; break } }
       // outside the small picture a coarse page has to come first
-      if (up > level) { const u = Math.min(3, level), x = p.x >> u, z = p.z >> u, side = SIDE / 2 ** (level - u); if (Math.max(Math.abs(x + 0.5), Math.abs(z + 0.5)) * side > OVER) rough.set(Pages.key(level - u, x, z), [level - u, x, z]) }
+      if (up > level) { const u = Math.min(3, level), x = p.x >> u, z = p.z >> u, side = SIDE / 2 ** (level - u); if (Math.max(Math.abs(x + 0.5), Math.abs(z + 0.5)) * side > OVER && may(level - u, { x, z })) rough.set(Pages.key(level - u, x, z), [level - u, x, z]) }
     }
     const before = r.getRenderTarget(), clear = r.autoClear
     r.autoClear = false
@@ -174,11 +181,11 @@ export class Pages {
     for (let i = 0; i < now; i++) this.bake(r, level, missing[i]!.x, missing[i]!.z)
     // with nothing else to do, look a little ahead
     if (!missing.length) {
-      const next = this.visible(level, SIDE / 2 ** level * 0.6).find((p) => !this.at.has(Pages.key(level, p.x, p.z)))
+      const next = this.visible(level, SIDE / 2 ** level * 0.6).find((p) => may(level, p) && !this.at.has(Pages.key(level, p.x, p.z)))
       if (next) this.bake(r, level, next.x, next.z)
     }
     r.setRenderTarget(before); r.autoClear = clear
-    this.complete = now === missing.length
+    this.complete = this.reach > 0 && now === missing.length
 
     const t = this.table
     t.fill(0)

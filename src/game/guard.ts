@@ -1,4 +1,4 @@
-import { answer, type Pack } from '../load/pack.ts'
+import { answer, type Pack, soon } from '../load/pack.ts'
 
 /**
  * The record of this start, kept by the small script in index.html: it runs before the game, so it also knows about a game
@@ -84,6 +84,8 @@ export function watch({ base, packs, phone, gently }: Care): { net: Clock; unpac
 
   page.fetch = async (input, init) => {
     const path = new URL(input instanceof Request ? input.url : input, location.href).pathname, name = path.startsWith(root) ? path.slice(root.length) : path, before = last
+    // a pack is asked for while the packs are open: looked for in them it would wait for itself
+    if (name.startsWith('packs/')) return fetch(input, init)
     let done = (): void => {}
     // a turn ends with an empty frame, and never before the turns before it
     if (gently) last = new Promise<void>((ready) => { done = () => void before.then(breathe).then(ready) })
@@ -94,7 +96,7 @@ export function watch({ base, packs, phone, gently }: Care): { net: Clock; unpac
       let bytes: ArrayBuffer | null = null
       for (const p of packs) bytes ??= await p.take(name)
       if (!bytes) guard.step(`file ${name}`)
-      const r = bytes ? answer(bytes, name) : await fetch(input, init)
+      const r = bytes ? answer(bytes, name) : await soon(fetch(input, init))
       arrived()
       if (!r.ok || (!phone && !gently)) { done(); return r }
       // the net may bring several files at once: after a fall they are opened in turn, and handed out whole

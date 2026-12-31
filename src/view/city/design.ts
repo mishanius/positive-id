@@ -59,7 +59,7 @@ export interface Garden {
 }
 export interface Design {
   b: Building
-  /** a roof of red tiles; some of the houses that the map calls tiled have been given a flat one */
+  /** a roof of red tiles */
   tiled: boolean
   garden: Garden | null
   /** long houses: every staircase looks after its own piece of roof */
@@ -79,8 +79,9 @@ export interface Design {
 export interface Site {
   /** is there a house at this point */
   built(x: number, z: number): boolean
-  /** may a garden lie here: grass or earth, no street, no pavement */
-  soft(x: number, z: number): boolean
+  /** at home: may a garden lie here (grass or earth, no street, no pavement)? In the page the gardens are known: `garden` */
+  soft?(x: number, z: number): boolean
+  garden?(index: number): Garden | null
   /** seed of the first house with the same outline near by: houses of one estate are built from one plan */
   plan(index: number): number
   doors: Map<number, { x: number; z: number; heading: number }[]>
@@ -204,10 +205,11 @@ export function makeDesign(b: Building, index: number, site: Site): Design {
     if (a.outer[1] && square && a.up.at(-1)?.kind === K.balcony && c.up[0]?.kind === K.balcony) { a.wrap[1] = true; c.wrap[0] = true }
   })
   const axis = mainAxis(p), long = 2 * Math.max(boxAround(p, axis).a, boxAround(p, axis).b), mine = new Rand(hash(own, 91))
-  const tiled = b.roof === 'tiled' && !mine.chance(0.2)
+  const tiled = b.roof === 'tiled'
   return {
     b, p, walls, style, seed: own, base, rise, deck, area, stairs, tiled,
-    garden: b.kind === 'villa' || b.roof === 'tiled' ? makeGarden(p, axis, site, mine) : null,
+    // a large hall with a roof of tiles has no garden wall
+    garden: site.garden ? site.garden(index) : (b.kind === 'villa' || tiled) && area < 600 ? makeGarden(p, axis, site, mine) : null,
     sections: flats && b.floors < 10 && long > 26 ? Math.min(7, Math.max(2, stairs.length || Math.round(long / 17))) : 1,
   }
 }
@@ -215,7 +217,7 @@ export function makeDesign(b: Building, index: number, site: Site): Design {
 function makeGarden(p: number[], axis: number, site: Site, r: Rand): Garden | null {
   const o = boxAround(p, axis), c = Math.cos(axis), s = Math.sin(axis)
   const at = (u: number, v: number): [number, number] => [o.x + u * c - v * s, o.z + u * s + v * c]
-  const good = (u: number, v: number): boolean => { const [x, z] = at(u, v); return !site.built(x, z) && site.soft(x, z) }
+  const good = (u: number, v: number): boolean => { const [x, z] = at(u, v); return !site.built(x, z) && site.soft!(x, z) }
   // outwards from every side of the house until a street begins, or half way to the neighbour
   let street = -1
   const out = ([0, 1, 2, 3] as const).map((side) => {
@@ -223,7 +225,7 @@ function makeGarden(p: number[], axis: number, site: Site, r: Rand): Garden | nu
     for (let d = 0.6; d <= 7; d += 0.4) for (const t of [-0.85, -0.4, 0, 0.4, 0.85]) {
       const [x, z] = side < 2 ? at(sign * (reach + d), t * across) : at(t * across, sign * (reach + d))
       if (site.built(x, z)) return Math.max(0, d / 2 - 0.4)
-      if (!site.soft(x, z)) { if (street < 0 || d > 2) street = side; return Math.max(0, d - 0.75) }
+      if (!site.soft!(x, z)) { if (street < 0 || d > 2) street = side; return Math.max(0, d - 0.75) }
     }
     return r.range(3.5, 7)
   })

@@ -25,8 +25,17 @@
  * `s` starts as a dull grey wall: set only what differs. `s.emission` is in the same unit as light: 1 is a white wall in the
  * noon sun, a lit window at night 0.004 to 0.02, the glass of a street lamp 2, a headlamp 10.
  *
- * Own values go from `vertex` to `surface` with `varying`, the same line in both heads. Instanced and batched meshes work,
- * `instanceColor` too (in `vertex`, under #ifdef USE_INSTANCING_COLOR). Names that begin with `sf` are taken, and so is `luminance()`.
+ * Own values go from `vertex` to `surface` with `varying`, the same line in both heads. Names that begin with `sf` are taken, and so is `luminance()`.
+ *
+ * A phone reads and builds every word of a shader, so nothing is in it that it does not use:
+ *   - The day camera and the thermal camera have a shader each. What only the thermal one needs (heat, sunWarm, mirror) belongs between
+ *     #ifdef SF_HEAT and #endif, what only the day needs (roughness, emission, normal) between #ifndef SF_HEAT and #endif; albedo is for both.
+ *   - Things that differ only in numbers share one shader: put the numbers into uniforms, never into `defines` or into the text.
+ *   - Safari needs 0.2 s more for every KIND of texture a shader reads (sampler2D, sampler2DArray, sampler3D, usampler2D ...), however often it reads
+ *     it. Light, shadow, sky and noise are all sampler2D: what the first picture needs reads nothing else, everything later one kind more at most.
+ *   - Make the material as early as you can, before its pictures have arrived: `uniforms: { tColour: { value: null } }`, and set the value later.
+ *     The shader is then built while the files are still on their way. A thing stays invisible until its shader is ready; nothing ever waits for one.
+ *   - Any other ShaderMaterial of your own: hand it to `announce(material)` when you make it.
  * To test on a page of your own, draw straight to the canvas: the picture is then a plain sunny day without shadows.
  *
  * Leaving out what the camera does not see: ask `needed(x, y, z, radius)`. A tower outside the picture may still throw its shadow into it.
@@ -43,6 +52,8 @@ export interface SurfaceSpec {
   /** may change `vec3 P` and `vec3 N`: object space, with instanceMatrix and modelMatrix applied after it; with `world: true` they are taken as world space */
   vertex?: string
   world?: boolean
+  /** drawn with an InstancedMesh: `instanceMatrix` is applied before modelMatrix */
+  instanced?: boolean
   fragmentHead?: string
   /** fills `Surface s` */
   surface: string
@@ -53,14 +64,18 @@ export interface SurfaceSpec {
   polygonOffset?: number
 }
 
-/** random numbers in a cube: smooth noise is then one look-up instead of eight small calculations, which a phone builds and draws much faster */
-const GRAIN = 64
-function grain(): THREE.Data3DTexture {
-  const data = new Uint8Array(GRAIN ** 3)
+/**
+ * Random numbers: smooth noise is then one look-up instead of eight small calculations. A flat picture and not a cube, because Safari needs 0.2 s
+ * more for a shader with every further kind of texture in it. Green is the red of another place, which is the next slice: one read gives both.
+ */
+const GRAIN = 256, ASIDE = [37, 239] as const
+function grain(): THREE.DataTexture {
+  const n = GRAIN, data = new Uint8Array(n * n * 2)
   let s = 20261231
-  for (let i = 0; i < data.length; i++) { s = (s * 48271) % 2147483647; data[i] = (s >> 7) & 255 }
-  const t = new THREE.Data3DTexture(data, GRAIN, GRAIN, GRAIN)
-  t.format = THREE.RedFormat; t.minFilter = t.magFilter = THREE.LinearFilter; t.wrapS = t.wrapT = t.wrapR = THREE.RepeatWrapping; t.unpackAlignment = 1; t.needsUpdate = true
+  for (let i = 0; i < data.length; i += 2) { s = (s * 48271) % 2147483647; data[i] = (s >> 7) & 255 }
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) data[(y * n + x) * 2 + 1] = data[(((y + ASIDE[1]) % n) * n + ((x + ASIDE[0]) % n)) * 2]!
+  const t = new THREE.DataTexture(data, n, n, THREE.RGFormat)
+  t.minFilter = t.magFilter = THREE.LinearFilter; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.unpackAlignment = 1; t.needsUpdate = true
   return t
 }
 
@@ -104,8 +119,8 @@ export const shared = {
   sfHeat: { value: new THREE.Vector4(1, 0, -38, 0.9) },
 }
 
-/** set before the first material is made: a phone looks up the shadow less often for each dot */
-export const lean = { on: false }
+/** set before the first material is made. `on`: a phone looks up the shadow less often for each dot; `screen`: things are drawn straight to the page, as on a test page */
+export const lean = { on: false, screen: true }
 
 /** a pattern that is fixed to the ground would crawl over these */
 const MOVES = /^(people|carried|cars|far cars|missile|plume|sea)$/
@@ -115,12 +130,16 @@ struct Surface {
   vec3 albedo; vec3 normal; float roughness; float metal; float ao; float clearcoat; float translucency; vec3 emission; float alpha;
   /* °C above the air */ float heat; /* °C gained in full sun */ float sunWarm; /* 0..1, share of the cold sky it mirrors in thermal */ float mirror;
 };
-uniform float sfTime, sfNight; uniform sampler3D sfGrain;
+uniform float sfTime, sfNight; uniform sampler2D sfGrain;
 float sfPixel;
+float luminance(vec3 c) { return dot(c, vec3(.2126729, .7151522, .0721750)); }
 float sfHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 float sfHash(vec3 p) { p = fract(p * .1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
-float sfNoise(vec3 p) { vec3 i = floor(p), f = p - i; return textureLod(sfGrain, (i + f * f * (3. - 2. * f) + .5) / 64., 0.).r; }
-float sfNoise(vec2 p) { return sfNoise(vec3(p, 32.)); }
+float sfNoise(vec3 p) {
+  vec3 i = floor(p), f = p - i; f *= f * (3. - 2. * f); i = mod(i, ${GRAIN}.);
+  vec2 r = textureLod(sfGrain, (i.xy + vec2(${ASIDE[0]}., ${ASIDE[1]}.) * i.z + f.xy + .5) / ${GRAIN}., 0.).rg; return mix(r.x, r.y, f.z);
+}
+float sfNoise(vec2 p) { vec2 i = floor(p), f = p - i; return textureLod(sfGrain, (mod(i, ${GRAIN}.) + f * f * (3. - 2. * f) + .5) / ${GRAIN}., 0.).r; }
 float sfFbm(vec2 p) {
   float v = 0., a = .5;
   for (int i = 0; i < 4; i++) { v += a * sfNoise(p); p = mat2(1.6, 1.2, -1.2, 1.6) * p + 17.3; a *= .5; }
@@ -128,25 +147,18 @@ float sfFbm(vec2 p) {
 }
 `
 
+/** both cameras: the sun's shadow and the air */
 const LIGHT = /* glsl */ `
-uniform int sfMode;
-uniform float sfFrame, sfSkyLod;
-uniform vec3 sfSunDir, sfSunColor, sfAirColor;
-uniform vec3 sfSh[9];
-uniform sampler2D sfSky, sfShadowA, sfShadowB, sfWarm;
-uniform float sfWarmHalf;
-uniform mat4 sfShadowM[2];
-uniform vec4 sfShadowP[2];
+uniform float sfFrame;
+uniform vec3 sfSunDir;
+uniform sampler2D sfShadowA;
+#ifndef SF_LEAN
+uniform sampler2D sfShadowB;
+#endif
+uniform mat4 sfShadowM[SF_MAPS];
+uniform vec4 sfShadowP[SF_MAPS];
 uniform mat3 sfShadowAxes;
-uniform vec4 sfAir, sfHeat, sfClouds;
-
-vec3 sfIrradiance(vec3 n) {
-  return max(vec3(0.), sfSh[0] + sfSh[1] * n.y + sfSh[2] * n.z + sfSh[3] * n.x + sfSh[4] * (n.x * n.y) + sfSh[5] * (n.y * n.z)
-    + sfSh[6] * (3. * n.z * n.z - 1.) + sfSh[7] * (n.x * n.z) + sfSh[8] * (n.x * n.x - n.y * n.y));
-}
-vec3 sfReflection(vec3 r, float rough) {
-  return textureLod(sfSky, vec2(atan(r.z, r.x) * .15915494 + .5, acos(clamp(r.y, -1., 1.)) * .31830989), sqrt(rough) * sfSkyLod).rgb;
-}
+uniform vec4 sfAir;
 float sfDither(vec2 p) { return fract(52.9829189 * fract(dot(p + 5.588238 * sfFrame, vec2(.06711056, .00583715)))); }
 #ifdef SF_LEAN
 /* a phone has only one map */
@@ -166,31 +178,27 @@ bool sfInMap(vec3 P, out int k, out vec3 q) {
 /* on a tilted surface the depth changes from tap to tap: this is by how much for one metre right and up in the light's view */
 vec2 sfSlope(vec3 n) { vec3 l = sfShadowAxes * n; return clamp(l.xy / max(l.z, .05), -14., 14.); }
 
-/* the soft shade of small clouds high above, some hundred metres wide */
-float sfCloudShade(vec3 P) {
-  if (sfClouds.x <= 0.) return 1.;
-  vec2 p = (P.xz - sfSunDir.xz * (P.y / max(sfSunDir.y, .1)) + sfClouds.yz) * .0021;
-  return 1. - .72 * smoothstep(.86 - sfClouds.x * .55, 1.0 - sfClouds.x * .3, sfNoise(p) * .62 + sfNoise(p * 2.3 + 9.) * .27 + sfNoise(p * 5.1 + 4.) * .13);
-}
-
 /*
  * The share of the sun's disc that is seen from P. The sun is half a degree wide, so the edge of a shadow is as soft as the thing that
- * throws it is far away: 1 cm under a hand, a metre at the end of a tower's shadow.
+ * throws it is far away: 1 cm under a hand, a metre at the end of a tower's shadow. Warm walls remember: for temperature the edge is always wide.
  */
 #ifdef SF_LEAN
 const int SF_SEARCH = 6, SF_SOFT = 8;
 #else
 const int SF_SEARCH = 10, SF_SOFT = 14;
 #endif
-/* memory: warm ground remembers, so for temperature the edge of a shadow is wide, whatever throws it */
-float sfSunlight(vec3 P, vec3 n, bool memory) {
+float sfSunlight(vec3 P, vec3 n) {
   int k; vec3 q;
   if (!sfInMap(P, k, q)) return 1.;
   vec4 m = sfShadowP[k];
   vec2 slope = sfSlope(n);
-  float z = q.z * m.z, bias = m.w * (.6 + .8 * length(slope)) + (memory ? .05 : .003);
-  float turn = 6.2831853 * sfDither(gl_FragCoord.xy), sum = 0., found = 0., reach = max(.55, m.w * 2.5);
-  if (!memory) {
+  float z = q.z * m.z, turn = 6.2831853 * sfDither(gl_FragCoord.xy), lit = 0., bias = m.w * (.6 + .8 * length(slope));
+#ifdef SF_HEAT
+  bias += .05;
+  float reach = max(.55, m.w * 2.5);
+#else
+  bias += .003;
+  float sum = 0., found = 0.;
   for (int i = 0; i < SF_SEARCH; i++) {
     float t = (float(i) + .3) / float(SF_SEARCH), r = .9 * t * t + m.w * .7, a = turn + float(i) * 2.399963;
     vec2 o = r * vec2(cos(a), sin(a));
@@ -199,9 +207,8 @@ float sfSunlight(vec3 P, vec3 n, bool memory) {
     if (gap > bias && r < gap * .0058 + 1.6 * m.w) { sum += gap; found += 1.; }
   }
   if (found < .5) return 1.;
-  reach = max(sum / found * .0058, m.w * 1.15);
-  }
-  float lit = 0.;
+  float reach = max(sum / found * .0058, m.w * 1.15);
+#endif
   for (int i = 0; i < SF_SOFT; i++) {
     float r = reach * sqrt((float(i) + .5) / float(SF_SOFT)), a = turn + float(i) * 2.399963;
     vec2 o = r * vec2(cos(a), sin(a));
@@ -210,6 +217,35 @@ float sfSunlight(vec3 P, vec3 n, bool memory) {
   return lit / float(SF_SOFT);
 }
 
+/* how much air lies between the camera and P, as optical thickness; it thins out with height */
+float sfAirMass(vec3 P) {
+  float a = max(P.y, 0.) / sfAir.y, b = max(cameraPosition.y, 0.) / sfAir.y, d = b - a;
+  return sfAir.x * distance(P, cameraPosition) * (abs(d) < 1e-3 ? exp(-a) : (exp(-a) - exp(-b)) / d);
+}
+`
+
+const DAY = /* glsl */ `
+uniform float sfSkyLod;
+uniform vec3 sfSunColor, sfAirColor;
+uniform vec3 sfSh[9];
+uniform sampler2D sfSky;
+uniform vec4 sfClouds;
+vec3 sfIrradiance(vec3 n) {
+  return max(vec3(0.), sfSh[0] + sfSh[1] * n.y + sfSh[2] * n.z + sfSh[3] * n.x + sfSh[4] * (n.x * n.y) + sfSh[5] * (n.y * n.z)
+    + sfSh[6] * (3. * n.z * n.z - 1.) + sfSh[7] * (n.x * n.z) + sfSh[8] * (n.x * n.x - n.y * n.y));
+}
+vec3 sfReflection(vec3 r, float rough) {
+  return textureLod(sfSky, vec2(atan(r.z, r.x) * .15915494 + .5, acos(clamp(r.y, -1., 1.)) * .31830989), sqrt(rough) * sfSkyLod).rgb;
+}
+
+/* the soft shade of small clouds high above, some hundred metres wide */
+float sfCloudShade(vec3 P) {
+  if (sfClouds.x <= 0.) return 1.;
+  vec2 p = (P.xz - sfSunDir.xz * (P.y / max(sfSunDir.y, .1)) + sfClouds.yz) * .0021;
+  return 1. - .72 * smoothstep(.86 - sfClouds.x * .55, 1.0 - sfClouds.x * .3, sfNoise(p) * .62 + sfNoise(p * 2.3 + 9.) * .27 + sfNoise(p * 5.1 + 4.) * .13);
+}
+
+#ifndef SF_MOVES
 /*
  * Whatever one looks at, and however closely: real things have small stains, grains and cracks at the size of a few pixels. One pattern,
  * always about three pixels fine, that slides from one size to the next while the camera zooms.
@@ -224,12 +260,8 @@ vec3 sfWeather(vec3 P) {
   float wide = sfNoise(P.xz * .043 + 3.7), near = sfNoise(P * mix(vec3(.33), vec3(1.15, .07, 1.15), smoothstep(.7, .3, abs(vNormal.y))) + 7.9);
   return (1. + (wide - .5) * .26 + (near - .5) * .3) * mix(vec3(1.045, 1., .93), vec3(.965, 1., 1.05), wide * .6 + near * .4);
 }
+#endif
 
-/* how much air lies between the camera and P, as optical thickness; it thins out with height */
-float sfAirMass(vec3 P) {
-  float a = max(P.y, 0.) / sfAir.y, b = max(cameraPosition.y, 0.) / sfAir.y, d = b - a;
-  return sfAir.x * distance(P, cameraPosition) * (abs(d) < 1e-3 ? exp(-a) : (exp(-a) - exp(-b)) / d);
-}
 vec3 sfVeil(vec3 V) { float t = max(dot(-V, sfSunDir), 0.); return sfAirColor * (1. + sfAir.w * t * t * t); }
 
 float sfPeak(float a2, float nh) { float d = nh * nh * (a2 - 1.) + 1.; return a2 / (d * d); }
@@ -246,7 +278,9 @@ vec4 sfDayLight(Surface s, vec3 V, float sun) {
   float a2 = s.roughness * s.roughness; a2 = clamp(a2 * a2 + min(.3, .5 * (dot(dx, dx) + dot(dy, dy))), 2e-5, 1.);
 
   vec3 direct = paint * max(nl, 0.);
+#ifdef SF_LEAF
   direct += paint * s.translucency * (max(-nl, 0.) + .25 * pow(max(dot(-V, L), 0.), 3.));
+#endif
   if (nl > 0.) {
     float nh = max(dot(N, H), 0.), fresnel = pow(1. - max(dot(V, H), 0.), 5.);
     float vis = .5 / (nl * sqrt(nv * nv * (1. - a2) + a2) + nv * sqrt(nl * nl * (1. - a2) + a2));
@@ -259,25 +293,30 @@ vec4 sfDayLight(Surface s, vec3 V, float sun) {
   float k = min(r.x * r.x, exp2(-9.28 * nv)) * r.x + r.y;
   vec3 mirrored = sfReflection(reflect(-V, N), s.roughness) * (f0 * (-1.04 * k + r.z) + (1.04 * k + r.w)) * s.ao;
 
+#ifdef SF_COAT
   if (s.clearcoat > 0.) {
     float cv = max(dot(vNormal, V), .03), coat = s.clearcoat * (.04 + .96 * pow(1. - cv, 5.));
     direct *= 1. - coat; sky *= 1. - coat; mirrored *= 1. - coat;
     mirrored += sfReflection(reflect(-V, vNormal), .06) * coat * s.ao;
     if (facing > 0.) direct += vec3(coat * min(sfPeak(3e-5, max(dot(vNormal, H), 0.)) * .25, 300.));
   }
+#endif
   vec3 colour = direct * sfSunColor * sun + mirrored + s.emission;
   float clear = exp(-sfAirMass(vWorld));
   colour = mix(sfVeil(V), min(colour + sky, vec3(60.)), clear);
   return vec4(colour, 1. - clear * luminance(sky) / max(luminance(colour), 1e-6));
 }
+`
 
+const HEAT = /* glsl */ `
+uniform sampler2D sfWarm; uniform float sfWarmHalf; uniform vec4 sfHeat;
 /* the maps hold the root, so that the dark half has more steps */
 float sfRemembered(vec2 p) { float v = textureLod(sfWarm, p / sfWarmHalf * .5 + .5, 0.).r; return v * v; }
 
-/* the temperature the thermal camera reads, in °C against the air */
-float sfTemperature(Surface s, vec3 V, bool ground, float lit) {
+/* the temperature the thermal camera reads, in °C against the air; lit: the share of the time just past in which the sun was here */
+float sfTemperature(Surface s, vec3 V, float lit) {
   float up = vNormal.y, facing = dot(vNormal, sfSunDir), dark = 1.25 - .7 * clamp(luminance(s.albedo), 0., 1.);
-  float sun = sfHeat.x > 0. && facing > 0. ? (ground ? sfRemembered(vWorld.xz) : lit) * min(facing * 1.35, 1.) : 0.;
+  float sun = sfHeat.x > 0. && facing > 0. ? lit * min(facing * 1.35, 1.) : 0.;
   // after sunset heavy things give back the day; thin ones and roofs under the open sky are cold soon
   float heavy = mix(.05, .4, smoothstep(3., 7., s.sunWarm)) * (1. - .7 * smoothstep(.5, .9, up) * smoothstep(2.6, 4., vWorld.y));
   float t = s.heat + s.sunWarm * dark * (sfHeat.x * sun + sfHeat.y * heavy) - 1.6 * sfNight * max(up, 0.) * s.ao;
@@ -288,9 +327,30 @@ float sfTemperature(Surface s, vec3 V, bool ground, float lit) {
 }
 `
 
-const vertexShader = (spec: SurfaceSpec) => /* glsl */ `
-#include <batching_pars_vertex>
-attribute vec4 color;
+/** no comments and no empty space: every letter has to be read by the phone, and the same text is kept only once */
+const texts = new Map<string, string>()
+function same(text: string): string {
+  const t = text.replace(/\/\*[^]*?\*\/|\/\/[^\n]*/g, '').replace(/[ \t]*\n\s*/g, '\n').replace(/[ \t]+/g, ' ')
+  const known = texts.get(t)
+  if (known !== undefined) return known
+  texts.set(t, t)
+  return t
+}
+
+/* the library's own beginning would be longer than many of these shaders */
+const START = /* glsl */ `
+precision highp float; precision highp int; precision highp sampler2D; precision highp sampler3D; precision highp sampler2DArray; precision highp usampler2D; precision highp isampler2D; precision highp usampler2DArray;
+uniform mat4 viewMatrix; uniform vec3 cameraPosition;`
+
+const vertexShader = (spec: SurfaceSpec) => same(/* glsl */ `
+#define attribute in
+#define varying out
+${START}
+uniform mat4 modelMatrix, projectionMatrix;
+attribute vec3 position, normal; attribute vec2 uv; attribute vec4 color;
+#ifdef SF_INSTANCED
+attribute mat4 instanceMatrix;
+#endif
 varying vec3 vWorld;
 varying vec3 sfNormal;
 varying vec2 vUv;
@@ -304,28 +364,26 @@ ${spec.vertex ?? ''}
   }
 #ifndef SF_WORLD
   mat4 sfM = modelMatrix;
-  #ifdef USE_INSTANCING
+  #ifdef SF_INSTANCED
   sfM = modelMatrix * instanceMatrix;
-  #endif
-  #ifdef USE_BATCHING
-  #include <batching_vertex>
-  sfM = modelMatrix * batchingMatrix;
   #endif
   P = (sfM * vec4(P, 1.)).xyz;
   N = mat3(sfM) * (N / max(vec3(dot(sfM[0].xyz, sfM[0].xyz), dot(sfM[1].xyz, sfM[1].xyz), dot(sfM[2].xyz, sfM[2].xyz)), 1e-12));
 #endif
   vWorld = P; sfNormal = N;
   gl_Position = projectionMatrix * (viewMatrix * vec4(P, 1.));
-}`
+}`)
 
-const fragmentStart = (spec: SurfaceSpec, lit: boolean) => /* glsl */ `
+const fragmentStart = (spec: SurfaceSpec, light: string) => /* glsl */ `
+#define varying in
+${START}
 layout(location = 0) out highp vec4 sfOut;
 varying vec3 vWorld;
 varying vec3 sfNormal;
 varying vec2 vUv;
 varying vec4 vColor;
 vec3 vNormal;
-${TOOLS}${lit ? LIGHT : ''}
+${TOOLS}${light}
 ${spec.fragmentHead ?? ''}
 void main() {
   sfPixel = max(length(dFdx(vWorld)), length(dFdy(vWorld)));
@@ -338,7 +396,7 @@ void main() {
 ${spec.surface}
   }`
 
-const fragmentShader = (spec: SurfaceSpec) => /* glsl */ `${fragmentStart(spec, true)}
+const fragmentShader = (spec: SurfaceSpec, heat: boolean) => same(/* glsl */ `${fragmentStart(spec, LIGHT + (heat ? HEAT : DAY))}
   float sfCover = 1.;
 #ifdef SF_CUTOUT
   // the edge of a leaf becomes a share of the pixel, not a stair
@@ -347,43 +405,86 @@ const fragmentShader = (spec: SurfaceSpec) => /* glsl */ `${fragmentStart(spec, 
 #endif
   s.normal = normalize(s.normal);
   vec3 V = normalize(cameraPosition - vWorld);
+  bool sfFaces = dot(vNormal, sfSunDir) > 0.;
+${heat ? /* glsl */ `
   // the ground remembers the last hour; everything above it, as far as we know, only the sun of now
-  bool sfThermal = sfMode != 0, sfGround = sfThermal && vNormal.y > .7 && vWorld.y < .75 && max(abs(vWorld.x), abs(vWorld.z)) < sfWarmHalf, sfFaces = dot(vNormal, sfSunDir) > 0.;
+  bool sfGround = vNormal.y > .7 && vWorld.y < .75 && max(abs(vWorld.x), abs(vWorld.z)) < sfWarmHalf;
+  sfOut = vec4(sfTemperature(s, V, sfGround ? sfRemembered(vWorld.xz) : sfFaces ? sfSunlight(vWorld, vNormal) : 0.), 0., 0., sfCover);` : /* glsl */ `
   // asked for only once here: it is by far the longest piece, and every further call would double what has to be built
-  float sfSun = !sfGround && (sfFaces || !sfThermal && s.translucency > 0.) ? sfSunlight(vWorld, sfFaces ? vNormal : sfSunDir, sfThermal) : 0.;
-  if (!sfThermal) {
+#ifdef SF_LEAF
+  float sfSun = sfFaces || s.translucency > 0. ? sfSunlight(vWorld, sfFaces ? vNormal : sfSunDir) : 0.;
+#else
+  float sfSun = sfFaces ? sfSunlight(vWorld, vNormal) : 0.;
+#endif
 #ifndef SF_MOVES
-    s.albedo *= sfWeather(vWorld) * (1. + (sfGrit(vWorld) - .5) * .5 * (1. - s.clearcoat));
+  s.albedo *= sfWeather(vWorld) * (.75 + .5 * sfGrit(vWorld));
 #endif
-    sfOut = sfDayLight(s, V, sfSun);
+  sfOut = sfDayLight(s, V, sfSun);
 #ifdef SF_CUTOUT
-    sfOut.a = sfCover;
+  sfOut.a = sfCover;
 #endif
-    sfOut = linearToOutputTexel(sfOut);
-  } else sfOut = vec4(sfTemperature(s, V, sfGround, sfSun), 0., 0., sfCover);
-}`
+#ifdef SF_SCREEN
+  sfOut.rgb = mix(sfOut.rgb * 12.92, 1.055 * pow(sfOut.rgb, vec3(.41666)) - .055, step(.0031308, sfOut.rgb));
+#endif`}
+}`)
 
-const depthShader = (spec: SurfaceSpec) =>
+const depthShader = (spec: SurfaceSpec) => same(
   spec.cutout === undefined
-    ? 'layout(location = 0) out highp vec4 sfOut;\nvoid main() { sfOut = vec4(1.); }'
-    : `${fragmentStart(spec, false)}
+    ? 'precision mediump float; layout(location = 0) out vec4 sfOut; void main() { sfOut = vec4(1.); }'
+    : `${fragmentStart(spec, '')}
   if (s.alpha < float(SF_CUTOUT)) discard;
   sfOut = vec4(1.);
-}`
+}`)
+
+// ------------------------------------------------------------------------------------------ what has to be built
+
+export interface Made {
+  name: string
+  material: THREE.ShaderMaterial
+  /** the other camera's shader of the same material, for those that have two */
+  text?: { day: string; heat: string }
+}
+const made: Made[] = []
+/** GameView listens here and builds the shaders; without it (on a test page) everything is simply drawn */
+let listener: ((m: Made) => void) | null = null
+export function listen(to: (m: Made) => void): void { listener = to; for (const m of made) to(m) }
+
+/** tells GameView about a material that is not made here, so that its shader is built in good time too */
+export function announce<T extends THREE.ShaderMaterial>(material: T, text?: Made['text']): T {
+  const m: Made = text ? { name: material.name, material, text } : { name: material.name, material }
+  made.push(m)
+  listener?.(m)
+  return material
+}
+
+/** which camera all materials are drawn for */
+export function wear(heat: boolean): void {
+  for (const { material, text } of made) {
+    if (!text || material.fragmentShader === (heat ? text.heat : text.day)) continue
+    material.fragmentShader = heat ? text.heat : text.day
+    if (heat) material.defines.SF_HEAT = 1; else delete material.defines.SF_HEAT
+    material.needsUpdate = true
+  }
+}
 
 export function surfaceMaterial(spec: SurfaceSpec): { material: THREE.ShaderMaterial; depth: THREE.ShaderMaterial } {
-  const defines: Record<string, string | number> = { ...spec.defines }
+  const defines: Record<string, string | number> = { ...spec.defines, SF_MAPS: lean.on ? 1 : 2 }
   if (spec.world) defines.SF_WORLD = 1
   if (lean.on) defines.SF_LEAN = 1
+  if (lean.screen) defines.SF_SCREEN = 1
   if (MOVES.test(spec.name)) defines.SF_MOVES = 1
   if (spec.doubleSided) defines.SF_DOUBLE = 1
+  if (spec.instanced) defines.SF_INSTANCED = 1
   if (spec.cutout !== undefined) defines.SF_CUTOUT = spec.cutout
+  // what a surface never speaks of is left out
+  const words = spec.surface + (spec.fragmentHead ?? '')
+  if (words.includes('clearcoat')) defines.SF_COAT = 1
+  if (words.includes('translucency')) defines.SF_LEAF = 1
+  const uniforms = { ...shared, ...spec.uniforms }, vertex = vertexShader(spec)
   const make = (name: string, fragment: string) =>
-    new THREE.ShaderMaterial({
-      name, defines: { ...defines }, uniforms: { ...shared, ...spec.uniforms }, vertexShader: vertexShader(spec), fragmentShader: fragment,
-      glslVersion: THREE.GLSL3, side: spec.doubleSided ? THREE.DoubleSide : THREE.FrontSide, toneMapped: false, fog: false,
-    })
-  const material = make(spec.name, fragmentShader(spec))
+    new THREE.RawShaderMaterial({ name, defines: { ...defines }, uniforms, vertexShader: vertex, fragmentShader: fragment, glslVersion: THREE.GLSL3, side: spec.doubleSided ? THREE.DoubleSide : THREE.FrontSide, toneMapped: false })
+  const text = { day: fragmentShader(spec, false), heat: fragmentShader(spec, true) }
+  const material = make(spec.name, text.day)
   if (spec.cutout !== undefined) material.alphaToCoverage = true
   if (spec.polygonOffset) {
     material.polygonOffset = true
@@ -395,6 +496,7 @@ export function surfaceMaterial(spec: SurfaceSpec): { material: THREE.ShaderMate
   depth.side = THREE.DoubleSide
   depth.colorWrite = false
   material.userData.depth = depth
+  announce(material, text); announce(depth)
   return { material, depth }
 }
 

@@ -45,7 +45,7 @@ def main(folder: pathlib.Path = WORLD) -> int:
     want(len(raw) < 4e6, 'city.json is under 4 MB')
     reach = city['reach']
     want(reach == 1600, 'the camera may look 1,600 m from the middle')
-    want(len(blob) < 6e6, 'ground.bin is under 6 MB')
+    want(len(blob) < 7e6, 'ground.bin is under 7 MB')
     want(half == 600 and 31.7 < city['origin']['lat'] < 31.9 and 34.5 < city['origin']['lon'] < 34.8, 'origin and half')
 
     # ------------------------------------------------------------------------------------------------ buildings
@@ -117,7 +117,10 @@ def main(folder: pathlib.Path = WORLD) -> int:
         print(f'    {k:10s} {area[flat][(L == k) & ring].sum() / 1e4:9.1f} hectares around it')
     part = {k: shapely.union_all(ground[(L == k) & (close | (ring if k in ('asphalt', 'parking') else False))]) for k in ('asphalt', 'parking', 'pavement', 'water')}
     road = shapely.union_all([part['asphalt'], part['parking']])
+    # around the square the car parks are also the real asphalt yards, where trees and lamps may stand
+    street = shapely.union_all([part['asphalt'], part['parking'].intersection(box(-half - 80, -half - 80, half + 80, half + 80))])
     shapely.prepare(road)
+    shapely.prepare(street)
 
     # ------------------------------------------------------------------------------------------------ kerbs and marks
     K = [(LineString(xy(k['p'])), k['c']) for k in city['curbs']]
@@ -268,11 +271,26 @@ def main(folder: pathlib.Path = WORLD) -> int:
     homes = [i for i, b in enumerate(B) if b['near'] and b['kind'] != 'kiosk' and max(abs(c[i])) < half]
     want(max(per.values()) <= 2 and sum(i in per for i in homes) > 0.95 * len(homes), f'one or two doors a house; {sum(i not in per for i in homes)} of {len(homes)} houses in the square have none')
 
+    # ------------------------------------------------------------------------------------------------ the survey of the real place
+    used = folder / 'facts.json'        # what the build has seen; the survey itself may know more by now
+    facts = json.loads((used if used.exists() else HERE.parent / 'survey' / 'facts.json').read_text())
+    pairs = [(B[int(k)], f) for k, f in facts['buildings'].items()]
+    clear = [(b, f) for b, f in pairs if f['roof']['kind'] == 'flat' or f['roof']['kind'] == 'tiled' and f['roof'].get('tiles', 1) >= 0.6]
+    want(all(b['roof'] == f['roof']['kind'] for b, f in clear) and all(B[int(k)]['roof'] == r[0] for k, r in facts['ring']['roofs'].items() if r[0] != 'mixed'),
+         f"every roof is tiled or flat as it really is ({len(clear)} near houses, {len(facts['ring']['roofs'])} around)")
+    sure, fair = ([b['floors'] == f['floors'] for b, f in pairs if f['sure'] >= s] for s in (0.8, 0.6))
+    want(all(sure) and np.mean(fair) > 0.95, f'{sum(fair)} of {len(fair)} houses that the survey knows have their real floors')
+    G, many = city['trees'], city['centre']['trees']
+    for name, trees, crowns in (('the square', G[:many], [t for t in facts['trees'] if t[3] != 'bush']), ('the ring', G[many:], facts['ring']['trees'])):
+        leafy = np.array([t[:2] for t in trees if city['species'][t[2]] in ('ficus', 'broadleaf', 'olive')])
+        gap = shapely.STRtree(shapely.points([t[:2] for t in crowns])).query_nearest(shapely.points(leafy), return_distance=True, all_matches=False)[1]
+        want((gap < 4.2).mean() > 0.985, f'trees in {name} stand where a crown is in reality ({(gap < 4.2).mean():.1%} of {len(leafy)})')
+
     # ------------------------------------------------------------------------------------------------ bays, trees, props
     Q = np.array(city['parking'])
     mine = [i for i, q in enumerate(Q) if inside(q[0], q[1])]
     print(f'bays: {len(Q)}, in the square {len(mine)}')
-    want(800 <= len(mine) <= 1500, '800 to 1,500 bays in the square')
+    want(1500 <= len(mine) <= 2000, '1,500 to 2,000 bays in the square')
     want(2500 <= len(Q) - len(mine) <= 4000, f'2,500 to 4,000 bays around it ({len(Q) - len(mine)})')
 
     def car(q, long=4.4, wide=1.8):
@@ -285,15 +303,14 @@ def main(folder: pathlib.Path = WORLD) -> int:
     want(shapely.contains(road.buffer(0.3), cars).mean() > 0.995 and not shapely.intersects(walls, cars).any(), 'parked cars stand on the road or in a car park')
     tight = shapely.STRtree(cars).query(lines, predicate='dwithin', distance=0.95)
     want(len(set(tight[1])) == 0, f'moving cars get past the parked ones ({len(set(tight[1]))} bays too close to a lane)')
-    G = city['trees']
     pts = shapely.points([(t[0], -t[1]) for t in G])
     inner = np.array([inside(t[0], t[1]) for t in G])
     print(f"trees: {len(G)}, in the square {inner.sum()}: {dict(collections.Counter(city['species'][t[2]] for t, i in zip(G, inner) if i))}")
-    want(1800 <= inner.sum() <= 2600, '1,800 to 2,600 trees in the square')
-    want(9000 <= (~inner).sum() <= 14000, f'9,000 to 14,000 trees around it ({(~inner).sum()})')
+    want(1800 <= inner.sum() <= 3600, '1,800 to 3,600 trees in the square')
+    want(9000 <= (~inner).sum() <= 12000, f'9,000 to 12,000 trees around it ({(~inner).sum()})')
     houses = shapely.STRtree(shapes)
     want(not len(houses.query(pts, predicate='within')[0]), 'no tree grows through a house')
-    want(not shapely.contains(road, pts).any(), 'no tree on the road')
+    want(not shapely.contains(street, pts).any(), 'no tree on the road')
     want(shapely.distance(pts[inner], walls).min() > 0.5, f'no tree in a wall (nearest {shapely.distance(pts[inner], walls).min():.1f} m)')
     want(shapely.distance(pts, shapely.multipoints(doors)).min() > 1.5, 'no tree in front of a door')
     walk = shapely.STRtree(S)
@@ -304,7 +321,7 @@ def main(folder: pathlib.Path = WORLD) -> int:
     want({r[0] for r in R} <= PROPS, 'all props have a known name')
     stand = [r for r in R if r[0] not in ('shade_sail', 'kiosk_awning', 'scaffold')]
     q = shapely.points([(r[1], -r[2]) for r in stand])
-    want(not shapely.contains(road, q).any() and not shapely.contains(walls, q).any(), 'props stand beside the road and outside the houses')
+    want(not shapely.contains(street, q).any() and not shapely.contains(walls, q).any(), 'props stand beside the road and outside the houses')
     want(len(walk.query(q, predicate='dwithin', distance=0.18)[0]) == 0, 'nobody walks into a lamp post')
     lamps = np.array([(r[1], -r[2]) for r in R if r[0] == 'street_lamp' and inside(r[1], r[2])])
     d = np.sort(np.hypot(*(lamps[:, None] - lamps[None]).transpose(2, 0, 1)), 1)[:, 1]

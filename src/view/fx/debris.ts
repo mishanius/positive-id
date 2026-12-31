@@ -29,7 +29,7 @@ export class Debris {
     this.about = new THREE.InstancedBufferAttribute(new Float32Array(MOST * 4), 4)
     lump.setAttribute('about', this.about)
     const stone = surfaceMaterial({
-      name: 'lump', vertexHead: 'attribute vec4 about; varying vec4 vAbout;', vertex: 'vAbout = about;', fragmentHead: 'varying vec4 vAbout;',
+      name: 'lump', instanced: true, vertexHead: 'attribute vec4 about; varying vec4 vAbout;', vertex: 'vAbout = about;', fragmentHead: 'varying vec4 vAbout;',
       surface: `float age = max(sfTime - vAbout.x, 0.), glow = vAbout.y * exp(-age / vAbout.z); s.albedo = vec3(.2, .185, .165) * vAbout.w * (.7 + .5 * sfNoise(vWorld * 14.)); s.roughness = .95; s.sunWarm = 9.;
         s.heat = glow; s.emission = vec3(1., .2, .03) * smoothstep(320., 700., glow) * 3.;`,
     })

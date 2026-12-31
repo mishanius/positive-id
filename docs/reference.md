@@ -64,7 +64,7 @@ Colour families of `Building.colour`, linear: 0 white 0.66 0.64 0.58 · 1 cream 
 ## 5. Green, sand and sea
 
 - **Crowns cover** 34% of the ground between the houses in the north-east, 28% in the east and in the park, 25% in the south-east, 20% by the towers, 17% near the beach. Lawn is rare (3 to 4%); most open ground is dry
-  grass, pavers and pale earth. With few trees in the game: large crowns, close to houses and along streets, open ground left open.
+  grass, pavers and pale earth. In the game trees stand where they stand in reality, the widest crowns first; only the palms in the green strips and by the sea are set by rule.
 - **The park** is a pattern of groves and dry meadows, light curved paths, a round open-air theatre, blue and orange courts.
 - **The beach** is wide (65 to 120 m), flat and nearly empty of plants, darker in a strip of 5 to 8 m at the water, with a walk of light and red pavers behind it and a **red running track** along the boulevard. Low dunes lie between it and the villas in the north.
 - **The sea** breaks in 2 to 4 white lines over the sand bars: turquoise close to the beach, deep blue-green behind.
@@ -85,6 +85,7 @@ Seven roundabouts; the boulevard along the coast runs from north to south throug
 ## 7. How to read `city.json`
 
 - `curbs`: walking along `p`, the raised side is on the **left** (seen from above). The stones hide the step of 0.14 m; `ground.bin` has no wall there.
+- **From the survey** (`tools/survey/facts.json`): roofs, floors where they are sure, trees, and what lies between the houses: `grass`, `plaza` (paved yards), `soil`.
 - **Ground:** road and car parks 0, everything beside them 0.14, sand from 0.14 at its edges up to 0.5 and down to -0.3 at the water. It goes on under the houses. In the square no triangle crosses
   a line of the 100 m grid (x and z multiples of 100).
 - **Water:** the first mesh of the layer `water` is the sea, a **second one holds the lakes** (surface -0.35, calm, no surf). The largest lies in the park, x -352 to -226, z 127 to 286.
@@ -93,5 +94,5 @@ Seven roundabouts; the boulevard along the coast runs from north to south throug
 - `lanes`: `yield` never forms a circle. It lists the ways that cross or join this one and go first; look back from them for cars on their way there. Every lane has a `next`, nobody has to vanish.
   Turning places lie outside the square or at the ends of long dead ends.
 - `props`: lamps, bus stops, signs and bins look at the road; awnings and scaffolds away from their wall; traffic lights at the drivers who wait; benches where a sitting person looks.
-- `trees`: at scale 1 a ficus crown is 7 m wide, broadleaf 6, date palm 7, Washington palm 4, olive 4.6, cypress 1.9, bush and hedge 1.8. Young ones have a scale from 0.5, old ones up to 1.6.
+- `trees`: at scale 1 a ficus crown is 7.4 m wide, broadleaf 7, date palm 8, Washington palm 3.9, olive 5, bush 2. `scale` (0.5 to 1.9) makes it as wide as the real one; it already allows for the game drawing trees 0.88 times as large on average.
 - `areas` has one `market`: an open square between the shops of the centre (290, 487) with stalls under sunshades.

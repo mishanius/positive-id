@@ -9,7 +9,6 @@
 """
 import hashlib
 import json
-import math
 import pathlib
 import sys
 import time
@@ -24,11 +23,14 @@ import layout
 import marks
 import outer
 import pack
+import parking
 import roads
+import survey
 import things
 import walks
-from geo import BELT, CLOSE, HALF, HERE, NEAR, ORIGIN, REACH, RING, ROUND, heading, polygons, seed_of, union
+from geo import BELT, CLOSE, HALF, HERE, NEAR, ORIGIN, REACH, RING, ROUND, heading, polygons, union
 
+MOST_CARS = 1900     # places for parked cars in the square; more stand around it
 OUT = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else HERE.parent.parent / 'public' / 'world'
 
 
@@ -82,13 +84,10 @@ def main() -> None:
     curbs = [{'p': flat(l.simplify(0.03).coords), 'c': c} for l, c in marks.kerbs(plan, jigsaw.kerb_edges())]
     painted = [[k, round(x, 2), round(-y, 2), round(h, 3), round(a, 2), round(b, 2)] for k, x, y, h, a, b in marks.paint(plan)]
     painted += [[k, round(x, 1), round(-y, 1), round(h, 2), round(a, 1), round(b, 2)] for k, x, y, h, a, b in marks.paint_outside(plan, belt)]
-    # bays that may hold a car: most of those along the streets, and the busy corners of the car parks
-    busy = lambda b: seed_of(b.x // 24, b.y // 24, 12) * 0.9 > seed_of(b.x, b.y, 13) + 0.2
+    # bays that may hold a car, the ones that are filled first at the beginning
     way = union([l.line for l in cars])
     shapely.prepare(way)
-    bays = [b for b in plan.bays if seed_of(b.x, b.y, 13) < 0.8] + [b for b in plan.rows if busy(b)]
-    bays = [b for b in bays if way.distance(b.rect) > 0.9]
-    bays = [b for b in bays if abs(b.x) < HALF + 30 and abs(b.y) < HALF + 30]
+    bays = [b for b in plan.bays + plan.rows if abs(b.x) < HALF + 30 and abs(b.y) < HALF + 30 and way.distance(b.rect) > 0.9]
     areas = []
     for kind, shape in (('park', plan.park), ('plaza', plan.plaza), ('beach', plan.beach), ('playground', plan.playground),
                         ('court', plan.court), ('schoolyard', plan.school), ('parking', plan.lots), ('market', plan.market)):
@@ -104,8 +103,8 @@ def main() -> None:
         + [[round(x, 1), round(-y, 1), k, s, r] for x, y, k, s, r in wood.trees], 'species': things.SPECIES,
         'props': [[n, x, round(-y, 2), h] for n, x, y, h in green.props]
         + [['street_lamp', round(x, 1), round(-y, 1), round(heading(*d), 2)] for x, y, d in outer.lamps(belt)],
-        'parking': [[round(b.x, 2), round(-b.y, 2), round(heading(b.dx, b.dy), 3)] for b in bays]
-        + [[round(b.x, 1), round(-b.y, 1), round(heading(b.dx, b.dy), 2)] for b in belt.cars() if way.distance(b.rect) > 1.0],
+        'parking': [[round(b.x, 2), round(-b.y, 2), round(heading(b.dx, b.dy), 3), k] for k, b in parking.by_importance(bays, MOST_CARS)]
+        + [[round(b.x, 1), round(-b.y, 1), round(heading(b.dx, b.dy), 2), k] for k, b in belt.cars(way)],
         'lanes': [{'p': flat(l.pts), 'width': l.width, 'speed': round(l.speed, 1), 'next': [n.id for n in l.next], 'kind': l.kind,
                    **({'yield': [g.id for g in l.gives]} if l.gives else {})} for l in cars],
         'walks': {'nodes': [[round(x, 2), round(-y, 2)] for x, y in people.nodes], 'edges': [list(e) for e in people.edges]},
@@ -117,7 +116,8 @@ def main() -> None:
     city['stamp'] = hashlib.sha1(json.dumps(city, separators=(',', ':'), sort_keys=True).encode() + blob).hexdigest()[:12]
     text = json.dumps(city, separators=(',', ':')).encode()
     OUT.mkdir(parents=True, exist_ok=True)
-    for name, data in {'ground.bin': bytes(blob), 'city.json': text, **pack.pack(city, bytes(blob))}.items():
+    # the survey goes on while this runs: check.py compares with the facts that were used here
+    for name, data in {'ground.bin': bytes(blob), 'city.json': text, 'facts.json': json.dumps(survey.facts()).encode(), **pack.pack(city, bytes(blob))}.items():
         write(OUT / name, data)
     say(f'city.json {len(text) / 1e6:.2f} MB, ground.bin {len(blob) / 1e6:.2f} MB')
 

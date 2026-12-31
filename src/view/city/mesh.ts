@@ -6,7 +6,7 @@ export type RGB = readonly [number, number, number]
 /** Surfaces of buildings; the shader (wall.glsl.ts) switches on these numbers. */
 export const MAT = {
   plaster: 0, stone: 1, concrete: 2, metal: 3, glass: 4, shutter: 5, door: 6, louver: 7, deck: 8, tiles: 9, ac: 10, sign: 11,
-  awning: 12, floor: 13, plant: 14, cloth: 15, sheet: 16, pool: 17, facade: 18, far: 19, rail: 20, wood: 21, void: 22, coping: 23, farDeck: 24, panel: 25, outer: 26,
+  awning: 12, floor: 13, plant: 14, cloth: 15, sheet: 16, pool: 17, facade: 18, rail: 20, wood: 21, void: 22, coping: 23, farDeck: 24, panel: 25, outer: 26,
 } as const
 
 /**
@@ -110,6 +110,13 @@ export class MeshWriter {
    * all that (UNPACK). `bare`: positions alone, for shadows.
    */
   packed(even: boolean, bare = false): { geometry: THREE.BufferGeometry; matrix: THREE.Matrix4 } {
+    const { box: [x, y, z, ...c], lists, index } = this.lists(even, bare), g = new THREE.BufferGeometry()
+    for (const [name, { data, parts, whole }] of Object.entries(lists)) g.setAttribute(name, new THREE.BufferAttribute(data, parts, whole))
+    g.setIndex(new THREE.BufferAttribute(this.count < 65536 ? new Uint16Array(index) : index.slice(), 1))
+    return { geometry: g, matrix: new THREE.Matrix4().makeScale(x!, y!, z!).setPosition(c[0]!, c[1]!, c[2]!) }
+  }
+  /** the same as plain lists. box: half sizes, middle; index: a view that the next house overwrites */
+  lists(even: boolean, bare = false): { lists: Record<string, { data: Int16Array | Uint8Array; parts: number; whole: boolean }>; index: Uint32Array; box: number[] } {
     const n = this.count, p = this.position, low = [Infinity, Infinity, Infinity], high = [-Infinity, -Infinity, -Infinity]
     for (let i = 0; i < n * 3; i++) { const v = p[i]!, k = i % 3; if (v < low[k]!) low[k] = v; if (v > high[k]!) high[k] = v }
     const c = low.map((v, k) => (n ? (v + high[k]!) / 2 : 0)), e = low.map((v, k) => (n ? Math.max(0.5, (high[k]! - v) / 2) : 1)), s = even ? e.map(() => Math.max(...e)) : e
@@ -122,18 +129,14 @@ export class MeshWriter {
       if (y < 0) { const t = a; a = (1 - Math.abs(b)) * (t < 0 ? -1 : 1); b = (1 - Math.abs(t)) * (b < 0 ? -1 : 1) }
       q[i * 4 + 3] = Math.round((a * 0.5 + 0.5) * 255) * 256 + Math.round((b * 0.5 + 0.5) * 255) - 32768
     }
-    const g = new THREE.BufferGeometry()
-    g.setAttribute('aSpot', new THREE.BufferAttribute(q, 4, true))
+    const lists: Record<string, { data: Int16Array | Uint8Array; parts: number; whole: boolean }> = { aSpot: { data: q, parts: 4, whole: true } }
     if (!bare) {
       const uv = new Int16Array(n * 2)
       for (let i = 0; i < n * 2; i++) uv[i] = Math.round(Math.max(-1, Math.min(1, this.uv[i]! / 128)) * 32767)
-      g.setAttribute('uv', new THREE.BufferAttribute(uv, 2, true))
-      g.setAttribute('color', new THREE.BufferAttribute(this.color.slice(0, n * 4), 4, true)); g.setAttribute('aMat', new THREE.BufferAttribute(this.mat.slice(0, n * 4), 4)); g.setAttribute('aExt', new THREE.BufferAttribute(this.ext.slice(0, n * 4), 4, true))
+      lists.uv = { data: uv, parts: 2, whole: true }; lists.color = { data: this.color.slice(0, n * 4), parts: 4, whole: true }
+      lists.aMat = { data: this.mat.slice(0, n * 4), parts: 4, whole: false }; lists.aExt = { data: this.ext.slice(0, n * 4), parts: 4, whole: true }
     }
-    const index = this.index.subarray(0, this.indices)
-    g.setIndex(new THREE.BufferAttribute(n < 65536 ? new Uint16Array(index) : index.slice(), 1))
-    g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), Math.hypot(...e.map((v, k) => v / s[k]!)))
-    return { geometry: g, matrix: new THREE.Matrix4().makeScale(s[0]!, s[1]!, s[2]!).setPosition(c[0]!, c[1]!, c[2]!) }
+    return { lists, index: this.index.subarray(0, this.indices), box: [...s, ...c] }
   }
 
   /** plain numbers in metres, for the ground, where a centimetre counts */

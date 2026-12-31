@@ -10,6 +10,8 @@ export interface Level {
   geometry: THREE.BufferGeometry; material: THREE.Material; depth: THREE.Material
   /** a simpler shape that throws the shadow; without it the level throws its own */
   thrower?: THREE.BufferGeometry
+  /** drawn after everything with a smaller number */
+  order?: number
 }
 export interface Model {
   /** finest first; a level may be null: then nothing is drawn, or it comes later (`bring`). Models that share the same level object are drawn in one call */
@@ -69,18 +71,18 @@ export class Field {
     for (let k = 0; k < next.length; k++) next[k]! += before
     const first = next.slice()
     for (let i = 0; i < n; i++) { const to = next[of[i]!]!++ * 8; for (let k = 0; k < 8; k++) all[to + k] = things[i * 8 + k]! }
-    const many = new Uint32Array(models.length)
+    const tally = new Uint32Array(models.length)
     for (let k = 0; k < wide * deep; k++) {
       const count = first[k + 1]! - first[k]!
       if (!count) continue
       let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, z0 = Infinity, z1 = -Infinity
-      many.fill(0)
+      tally.fill(0)
       for (let o = first[k]! * 8; o < first[k + 1]! * 8; o += 8) {
         const m = models[all[o + 6]!]!, size = all[o + 4]!, r = m.radius * size, x = all[o]!, y = all[o + 1]! + m.middle * size, z = all[o + 2]!
-        x0 = Math.min(x0, x - r); x1 = Math.max(x1, x + r); y0 = Math.min(y0, y - r); y1 = Math.max(y1, y + r); z0 = Math.min(z0, z - r); z1 = Math.max(z1, z + r); many[all[o + 6]!]!++
+        x0 = Math.min(x0, x - r); x1 = Math.max(x1, x + r); y0 = Math.min(y0, y - r); y1 = Math.max(y1, y + r); z0 = Math.min(z0, z - r); z1 = Math.max(z1, z + r); tally[all[o + 6]!]!++
       }
       const share: number[] = []
-      many.forEach((c, m) => { if (c) share.push(m, c) })
+      tally.forEach((c, m) => { if (c) share.push(m, c) })
       blocks.push({ x: (x0 + x1) / 2, y: (y0 + y1) / 2, z: (z0 + z1) / 2, r: Math.hypot(x1 - x0, y1 - y0, z1 - z0) / 2, first: first[k]!, count, share })
     }
     this.all = all; this.sight = new Uint8Array(all.length / 8)
@@ -88,7 +90,7 @@ export class Field {
 
   private list(level: Level): List {
     const meshes = (level.thrower ? [level.geometry, level.thrower] : [level.geometry]).map((shape, k) => {
-      const mesh = new THREE.Mesh(many(shape), level.material); mesh.name = this.name; mesh.frustumCulled = false; mesh.visible = false; mesh.customDepthMaterial = level.depth
+      const mesh = new THREE.Mesh(many(shape), level.material); mesh.name = this.name; mesh.renderOrder = level.order ?? 0; mesh.frustumCulled = false; mesh.visible = false; mesh.customDepthMaterial = level.depth
       // the simpler shape is drawn from the sun only (shadow.ts looks at layer 1)
       mesh.castShadow = k === 1 || !level.thrower; if (k === 1) mesh.layers.set(1)
       this.object.add(mesh)
@@ -99,12 +101,10 @@ export class Field {
     return l
   }
 
-  /** a finest level that comes after the start: until now its place was empty and its limit out of reach */
-  bring(model: number, level: Level, from: number): void {
-    const l = this.list(level), order = this.lists[model]![1]?.meshes[0]!.renderOrder ?? 0
-    for (const m of l.meshes) m.renderOrder = order
-    this.lists[model]![0] = l
-    this.weight[model]![0] = l.triangles; this.models[model]!.from[0] = from
+  /** a level that comes after the start: until now its place was empty and its limit out of reach */
+  bring(model: number, place: number, level: Level, from: number): void {
+    const l = this.lists[model]![place] = this.list(level)
+    this.weight[model]![place] = l.triangles; this.models[model]!.from[place] = from
   }
 
   private room(l: List, n: number): void {

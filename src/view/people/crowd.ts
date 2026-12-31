@@ -5,7 +5,8 @@
  * (tools/people/strips.py). One instance is "strip number and person", so any mixture is one instanced call. The corners come from a table
  * of whole numbers, the movements from another one with a row for each kept moment (tools/people/moves.py), and everything about a person
  * (place, moment, colours, what is carried) is one row of a small table that goes to the graphics chip once a frame. All files are what the
- * chip reads: nothing is worked out while loading. Only texelFetch, no filtering: phones can do it.
+ * chip reads: nothing is worked out while loading. The tables are flat pictures like light and shadow (surface.ts): each other kind of
+ * texture makes a shader slow to build.
  */
 import * as THREE from 'three'
 import { CARRIED, CLIPS, isWeapon, type CrowdState, type PeopleData } from '../../contracts.ts'
@@ -18,6 +19,8 @@ const PEOPLE = 512, ITEMS = 12288
 const SHOWN: Shown[] = [...CARRIED, 'phone']
 /** texels in the row of one person: place and size; turn, picture, metres a pixel; moment; last moment; upper, lower, hair, shoes, thing (colours); place and turn of the thing */
 const TEXELS = 11
+/** corners in one row of their table, four texels each: every chip has pictures of 2,048 */
+const CORNERS = 512
 /** seconds in which one movement melts into the next */
 const FADE = 0.28
 /** height in real pixels from which a person gets the full and the middle mesh */
@@ -60,13 +63,17 @@ const VARYINGS = 'varying vec3 vUpper, vLower, vRest; varying vec4 vWarm, vOwn; 
 const HEAD = /* glsl */ `
 ${VARYINGS}
 attribute float item;
-uniform highp usampler2D tCorner, tMove;
-uniform highp sampler2D tWho;
+uniform highp sampler2D tCorner, tMove, tWho;
 uniform vec3 uJoint[54], uBox[2];
 uniform float uThings;
 int whoOf() { return int(item + .5) % ${PEOPLE}; }
 int stripOf() { return int(item + .5) / ${PEOPLE}; }
-uvec4 corner() { int k = stripOf() * 64 + int(position.x + .5); return texelFetch(tCorner, ivec2(k & 1023, k >> 10), 0); }
+/* four bytes are one whole number of 32 bits, exactly */
+uint whole(vec4 bytes) { uvec4 b = uvec4(bytes * 255. + .5); return b.x | b.y << 8 | b.z << 16 | b.w << 24; }
+uvec4 corner() {
+  int k = stripOf() * 64 + int(position.x + .5), x = k % ${CORNERS} * 4, y = k / ${CORNERS};
+  return uvec4(whole(texelFetch(tCorner, ivec2(x, y), 0)), whole(texelFetch(tCorner, ivec2(x + 1, y), 0)), whole(texelFetch(tCorner, ivec2(x + 2, y), 0)), whole(texelFetch(tCorner, ivec2(x + 3, y), 0)));
+}
 vec3 placeOf(uvec4 c, float floor) { return vec3(c.x & 65535u, c.x >> 16, c.y & 65535u) * (2.5 / 65535.) - vec3(1.25, floor, 1.25); }
 vec3 facingOf(uvec4 c) {
   vec2 e = vec2((c.y >> 16) & 255u, c.y >> 24) / 127.5 - 1.;
@@ -77,7 +84,8 @@ vec4 about(int k) { return texelFetch(tWho, ivec2(k, whoOf()), 0); }
 vec3 spin(vec4 q, vec3 v) { return v + 2. * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
 /* one bone in one kept moment: its turn since the rest pose (the largest of the four numbers is left out) and the place of its joint */
 void moment(int b, float row, out vec4 q, out vec3 p) {
-  uvec2 w = texelFetch(tMove, ivec2(b, int(row + .5)), 0).xy;
+  int y = int(row + .5);
+  uvec2 w = uvec2(whole(texelFetch(tMove, ivec2(b * 2, y), 0)), whole(texelFetch(tMove, ivec2(b * 2 + 1, y), 0)));
   vec3 c = (vec3((w.x >> 20) & 1023u, (w.x >> 10) & 1023u, w.x & 1023u) / 1023. - .5) * 1.41421356;
   float d = sqrt(max(1. - dot(c, c), 0.));
   uint big = w.x >> 30;
@@ -158,9 +166,11 @@ const BODY_SURFACE = /* glsl */ `
 // far away the parts of the picture would run into each other: stop at a level where they do not
 vec2 fine = vec2(textureSize(tColour, 0).xy);
 float level = min(log2(max(length(dFdx(vUv) * fine), length(dFdy(vUv) * fine)) + 1e-6), log2(fine.x) - 6.);
-vec3 at = vec3(vUv, floor(vWarm.w + .5));
-vec3 c = textureLod(tColour, at, level).rgb, m = textureLod(tMask, at, level - 1.).rgb;
+vec3 at = vec3(vUv, floor(vWarm.w + .5)), m = textureLod(tMask, at, level - 1.).rgb;
 s.alpha = 1. - m.r * m.g * (1. - m.b);
+vec3 c = textureLod(tColour, at, level).rgb, upper = vUpper, lower = vLower, plain = vOwn.rgb;
+float own = m.r, skin = m.b;
+#ifndef SF_HEAT
 if (level < 3.) { // folds that the mesh does not have; the frame of the picture on the body comes from how it lies on the screen
   vec2 slope = (textureLod(tRelief, at, level + log2(float(textureSize(tRelief, 0).x) / fine.x)).SLOPE * 2. - 1.) * 1.7;
   vec3 dx = dFdx(vWorld), dy = dFdy(vWorld), e = cross(dy, vNormal), f = cross(vNormal, dx);
@@ -169,14 +179,14 @@ if (level < 3.) { // folds that the mesh does not have; the frame of the picture
   float k = inversesqrt(max(max(dot(right, right), dot(down, down)), 1e-20));
   s.normal = normalize(vNormal + (right * slope.x + down * slope.y) * k);
 }
-float own = m.r, skin = m.b;
 // worn cloth is never one even colour: bleached on the shoulders, dusty at the hems, uneven everywhere
 float worn = sfNoise(vRest * 6.3 + vCut.y * 31.) - .5;
-vec3 upper = vUpper * (1. + .16 * worn) * mix(.93, 1.08, smoothstep(1.05, 1.5, vRest.y)), lower = mix(vLower, vec3(.3, .26, .2), .12 * smoothstep(.5, .1, vRest.y)) * (1. + .2 * worn);
+upper *= (1. + .16 * worn) * mix(.93, 1.08, smoothstep(1.05, 1.5, vRest.y));
+lower = mix(lower, vec3(.3, .26, .2), .12 * smoothstep(.5, .1, vRest.y)) * (1. + .2 * worn);
 if (vCut.x > .5 && sfPixel < .05) { // stripes and checks run round trunk and sleeves, a print sits on the chest
   bool sleeve = abs(vRest.x) > .2;
-  vec2 run = (sleeve ? vec2(abs(vRest.x) * .707 + (1.43 - vRest.y) * .707, atan(vRest.z, vRest.y - 1.63 + abs(vRest.x)) * .06) : vec2(vRest.y, atan(vRest.x, vRest.z) * .17)) / mix(.028, .075, vCut.y);
-  float edge = sfPixel / mix(.028, .075, vCut.y) + .06, clear = smoothstep(.05, .02, sfPixel);
+  float wide = mix(.028, .075, vCut.y), edge = sfPixel / wide + .06, clear = smoothstep(.05, .02, sfPixel);
+  vec2 run = (sleeve ? vec2(abs(vRest.x) * .707 + (1.43 - vRest.y) * .707, atan(vRest.z, vRest.y - 1.63 + abs(vRest.x)) * .06) : vec2(vRest.y, atan(vRest.x, vRest.z) * .17)) / wide;
   vec2 band = smoothstep(.5 + edge, .5 - edge, abs(fract(run) - .5) * 2.);
   vec3 other = dot(vUpper, vec3(.33)) > .22 ? vUpper * vec3(.3, .33, .42) : vUpper * 1.6 + .16;
   if (vCut.x < 1.5) upper = mix(upper, other, band.x * clear * .85);
@@ -184,7 +194,6 @@ if (vCut.x > .5 && sfPixel < .05) { // stripes and checks run round trunk and sl
   else if (!sleeve && vRest.z > 0.) { vec2 d = (vRest.xy - vec2(0., 1.27)) / vec2(.095, .075); upper = mix(upper, other, .7 * smoothstep(1.1, .8, length(d) + .5 * (sfNoise(vRest * 38.) - .5)) * clear); }
 }
 // hair runs down from the crown in strands, light and dark, and they break up its shine
-vec3 plain = vOwn.rgb;
 vec2 head = vRest.xz - vec2(0., .01);
 if (own > .5 && vRest.y > 1.2 && sfPixel < .04) {
   float turn = atan(head.x, head.y), fall = vRest.y * 6. - length(head) * 5.;
@@ -193,26 +202,33 @@ if (own > .5 && vRest.y > 1.2 && sfPixel < .04) {
   plain *= 1. + 1.5 * strand * clear;
   s.normal = normalize(s.normal + vec3(head.y, 0., -head.x) / max(length(head), .02) * strand * .9 * clear * (1. - skin));
 }
-// darker skin is redder in its shade than a plain grey filter would make it
-vec3 bareSkin = c * pow(vec3(vOwn.w), vec3(.8, 1., 1.15));
-s.albedo = mix(c * 2.5 * mix(mix(upper, lower, m.g), plain, own), bareSkin, skin) * vWarm.z;
 s.roughness = mix(.88, mix(.58, .56, skin), own);
+#endif
+// darker skin is redder in its shade than a plain grey filter would make it
+s.albedo = mix(c * 2.5 * mix(mix(upper, lower, m.g), plain, own), c * pow(vec3(vOwn.w), vec3(.8, 1., 1.15)), skin) * vWarm.z;
+#ifdef SF_HEAT
 // face and hands are hottest, then hair and the trunk; sleeves and trousers hang away from the body
 float loose = sfNoise(vRest * 11.) - .5;
 float dressed = mix(4., 7., vWarm.x) + 2.2 * loose;
 float bare = mix(vRest.y > .4 ? 7. : 3.5, 13., skin) + .8 * loose;
 s.heat = max(mix(dressed, bare, own) + vWarm.y, 0.);
 s.sunWarm = mix(3., 1.5, skin);
+#endif
 `
 
 const THING_SURFACE = /* glsl */ `
+s.albedo = vUpper;
+#ifndef SF_HEAT
 // used things: rubbed, scratched, a little dirty; along their length the marks are longer
 float marks = sfNoise(vRest * vec3(60., 60., 14.)) * .6 + sfNoise(vRest * vec3(170., 170., 50.)) * .4 - .5;
-s.albedo = vUpper * (1. + .75 * marks * smoothstep(.04, .012, sfPixel));
+s.albedo *= 1. + .75 * marks * smoothstep(.04, .012, sfPixel);
 s.roughness = clamp(vOwn.x - .25 * marks, .2, .95);
 s.metal = vOwn.y;
+#endif
+#ifdef SF_HEAT
 s.sunWarm = vOwn.z;
 s.heat = vOwn.w + .7 * (sfNoise(vRest * 9.) - .5);
+#endif
 `
 
 export interface CrowdOptions {
@@ -229,7 +245,7 @@ export class Crowd {
   private readonly items = new THREE.InstancedBufferAttribute(this.list, 1).setUsage(THREE.DynamicDrawUsage)
   private readonly mesh: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>
   private readonly who = new Float32Array(PEOPLE * TEXELS * 4)
-  private readonly tWho = plain(new THREE.DataTexture(this.who, TEXELS, PEOPLE, THREE.RGBAFormat, THREE.FloatType))
+  private readonly tWho = table(this.who, TEXELS)
   private readonly phone: boolean
   private readonly blocks: boolean
   private readonly uniforms: Record<'tCorner' | 'tMove' | 'tWho' | 'tColour' | 'tMask' | 'tRelief' | 'uJoint' | 'uBox' | 'uThings', THREE.IUniform>
@@ -257,9 +273,8 @@ export class Crowd {
   constructor(options: CrowdOptions = {}) {
     this.phone = options.phone ?? false
     this.blocks = options.blocks ?? askChip()
-    const nothing = (format: THREE.PixelFormat, n: number) => ({ value: plain(new THREE.DataTexture(new Uint32Array(n), 1, 1, format, THREE.UnsignedIntType)) as THREE.Texture })
     this.uniforms = {
-      tCorner: nothing(THREE.RGBAIntegerFormat, 4), tMove: nothing(THREE.RGIntegerFormat, 2), tWho: { value: this.tWho }, tColour: { value: null }, tMask: { value: null }, tRelief: { value: null },
+      tCorner: { value: null }, tMove: { value: null }, tWho: { value: this.tWho }, tColour: { value: null }, tMask: { value: null }, tRelief: { value: null },
       uJoint: { value: new Float32Array(162) }, uBox: { value: new Float32Array(6) }, uThings: { value: 0 },
     }
     const m = surfaceMaterial({
@@ -276,24 +291,28 @@ export class Crowd {
     this.object.add(this.mesh)
   }
 
+  private static ready: Crowd | null = null
+  /** before any file is here: makes both materials, so that their shaders are built while the files are on their way; `load` takes them */
+  static early(options: CrowdOptions = {}): void { Crowd.ready = new Crowd(options) }
+
   /** `base`: the folder in which `people/` lies, with its last slash */
   static async load(base: string, options: CrowdOptions = {}): Promise<Crowd> {
-    const crowd = new Crowd(options)
+    const crowd = Crowd.ready ?? new Crowd(options)
+    Crowd.ready = null
     await crowd.fill(base)
     return crowd
   }
 
   async fill(base: string): Promise<void> {
     const at = `${base}people/`, u = this.uniforms, data = (await ok(`${at}people.json`).then((r) => r.json())) as Data, { texture: t, bodies: b, avatars } = data
-    const bin = (file: string) => ok(at + file).then((r) => r.arrayBuffer()).then((a) => new Uint32Array(a))
+    const bin = (file: string) => ok(at + file).then((r) => r.arrayBuffer()).then((a) => new Uint8Array(a))
     const [move, corners, colour, mask, relief] = await Promise.all([
       bin(t.file), bin(b.file),
       ...(this.blocks
         ? ['colour.bin', 'mask.bin', 'relief.bin'].map((f) => loadBlocks(at + f, { wrap: THREE.ClampToEdgeWrapping, anisotropy: 4 }))
         : [layers(avatars.map((a) => at + a.texture), this.phone ? 512 : 1024, 'colour'), layers(avatars.map((a) => at + a.mask), this.phone ? 256 : 512, 'mask'), layers(avatars.map((a) => at + a.relief), 512, 'relief')]),
     ])
-    u.tMove.value = plain(new THREE.DataTexture(move, t.width, t.height, THREE.RGIntegerFormat, THREE.UnsignedIntType))
-    u.tCorner.value = plain(new THREE.DataTexture(corners, b.width, b.height, THREE.RGBAIntegerFormat, THREE.UnsignedIntType))
+    u.tMove.value = table(move, t.width * 2); u.tCorner.value = table(corners, CORNERS * 4)
     u.tColour.value = colour; u.tMask.value = mask; u.tRelief.value = relief
     u.uJoint.value = Float32Array.from([...data.joints.f, ...data.joints.m]); u.uBox.value = Float32Array.from(data.box); u.uThings.value = b.things
 
@@ -409,8 +428,10 @@ function askChip(): boolean {
   return works
 }
 
-function plain<T extends THREE.Texture>(t: T): T {
-  t.minFilter = t.magFilter = THREE.NearestFilter; t.generateMipmaps = false; t.needsUpdate = true
+/** numbers for texelFetch, four a texel, in rows of `width` */
+function table(numbers: Uint8Array | Float32Array, width: number): THREE.DataTexture {
+  const t = new THREE.DataTexture(numbers, width, numbers.length / 4 / width, THREE.RGBAFormat, numbers instanceof Float32Array ? THREE.FloatType : THREE.UnsignedByteType)
+  t.needsUpdate = true
   return t
 }
 

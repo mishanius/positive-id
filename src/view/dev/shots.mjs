@@ -24,5 +24,6 @@ for (const shot of shots.length ? shots : ['page=']) {
 if (/(^|&)warm/.test(load)) for (const hour of ['morning', 'noon', 'afternoon', 'dusk', 'dust']) {
   const url = await p.evaluate((h) => window.warm(h), hour); fs.writeFileSync(`${process.env.OUT}/${hour}.png`, Buffer.from(url.split(',')[1], 'base64')); console.log('warm', hour, url.length)
 }
+if (/(^|&)sky/.test(load)) for (const hour of ['morning', 'noon', 'afternoon', 'dusk', 'night', 'dust']) { const b = Buffer.from(await p.evaluate((h) => window.sky(h), hour), 'base64'); fs.writeFileSync(`${process.env.OUT}/${hour}.bin`, b); console.log('sky', hour, b.length) }
 if (/(^|&)memory/.test(load)) console.log('memory', JSON.stringify(await p.evaluate(() => window.memory()), null, 1))
 await b.close(); srv.close()

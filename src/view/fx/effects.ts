@@ -58,6 +58,7 @@ export class Effects {
         at.set(e.x, e.y, e.z); normal.set(e.nx, e.ny, e.nz).normalize()
         const wall = normal.y < 0.6
         this.free().start(wall ? 'wall' : 'blast', at, normal, this.rnd())
+        if (!wall) this.free().start('dust', at, normal, this.rnd())
         this.debris.burst(at, normal, e.surface === 'ground', this.rnd)
         const k = this.marks % MARKS
         u.uMark.value[k]!.set(e.x, e.y, e.z, wall ? 2.4 : 3.1); u.uMarkUp.value[k]!.set(normal.x, normal.y, normal.z, 0)

@@ -57,7 +57,7 @@ async function main(): Promise<void> {
     const trees: CityData['trees'] = Array.from({ length: ROWS.trees!.n }, (_, i) => [i * ROWS.trees!.step, ROWS.trees!.z, i % 8, 1, i])
     const city = { trees, species: SPECIES, props: street.map((k, i) => [k, i * ROWS.things!.step, ROWS.things!.z, 0.5]) } as unknown as CityData
     const cars = await still('cars', work, () => Vehicles.load(base, city, options)), wood = await still('trees', work, () => Trees.load(base, city, options)), things = await still('things', work, () => Props.load(base, city, options))
-    if (options.blocks) await still('trees from near by', work, () => wood.finish(base))
+    if (options.blocks) for (const [name, part] of [['cars', cars], ['trees', wood], ['things', things]] as const) await still(`${name} from near by`, work, () => part.finish())
     things.placeOnRoofs(roof.map((name, i) => ({ name, x: i * ROWS.roof!.step, y: 0, z: ROWS.roof!.z, heading: 0.5 })))
     const grey = surfaceMaterial({ name: 'floor', surface: 's.albedo = vec3(.15, .145, .13) * (.86 + .2 * sfFbm(vWorld.xz * .8) + .14 * sfNoise(vWorld.xz * 23.) * smoothstep(.06, .02, sfPixel)); s.roughness = .92; s.sunWarm = 14.;' })
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(6000, 6000).rotateX(-Math.PI / 2), grey.material); floor.customDepthMaterial = grey.depth
@@ -70,6 +70,7 @@ async function main(): Promise<void> {
   const widths = new WeakMap<ImageBitmap, number>()
   globalThis.createImageBitmap = (async (...a: Parameters<typeof real>) => { const b = await real(...a); widths.set(b, b.width * b.height); return b }) as typeof real
   await view.init(document.querySelector('canvas')!, {} as CityData, () => {})
+  await view.settled()
   view.scene.traverse((o) => { const u = ((o as THREE.Mesh).material as THREE.ShaderMaterial | undefined)?.uniforms; for (const v of Object.values(u ?? {})) { const t = v.value as THREE.Texture; if (t?.isTexture && t.image && widths.has(t.image as ImageBitmap)) sizes.set(t, widths.get(t.image as ImageBitmap)!) } })
   const cars = traffic(), f = new Float32Array(1), b = new Uint8Array(1), gl = view.renderer.getContext(), px = new Uint8Array(4)
   const crowd = { count: 0, x: f, y: f, z: f, heading: f, clip: b, phase: f, avatar: b, seed: f, prop: b, visible: b, alive: b }
@@ -88,7 +89,7 @@ async function main(): Promise<void> {
   }
   // graphics memory of what the three classes hold: pictures with their smaller levels, and all numbers of the meshes
   for (const row of Object.keys(ROWS)) shoot(`row=${row}&scale=20`)
-  const seen = new Set<object>(), memory = { pictures: 0, meshes: 0, moving: 0 }, mine = ['tCar', 'tLeaf', 'tFar', 'tFarA', 'tFarB', 'tAtlas']
+  const seen = new Set<object>(), memory = { pictures: 0, meshes: 0, moving: 0 }, mine = ['tCar', 'tLeaf', 'tFar', 'tAtlas']
   view.scene.traverse((o) => {
     const m = o as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>
     if (!m.isMesh || !(m.geometry as THREE.InstancedBufferGeometry).isInstancedBufferGeometry || !m.material.uniforms || !m.geometry.index) return
@@ -96,8 +97,8 @@ async function main(): Promise<void> {
       const t = m.material.uniforms[k]?.value as THREE.CompressedArrayTexture | null
       if (!t || seen.has(t)) continue
       seen.add(t)
-      const { width, height, depth } = t.image, block = { [THREE.RGBA_ASTC_5x5_Format]: 25, [THREE.RGBA_ASTC_6x6_Format]: 36, [THREE.RGBA_ASTC_8x8_Format]: 64 }[t.format as number]
-      memory.pictures += t.isCompressedArrayTexture ? (width * height * depth * 16 * 1.334) / block! : (sizes.get(t) ?? 0) * 4 * 1.334
+      const { width, height, depth = 1 } = t.image as { width: number; height: number; depth?: number }, block = { [THREE.RGBA_ASTC_5x5_Format]: 25, [THREE.RGBA_ASTC_6x6_Format]: 36, [THREE.RGBA_ASTC_8x8_Format]: 64 }[t.format as number]
+      memory.pictures += block ? (width * height * depth * 16 * 1.334) / block : (sizes.get(t) ?? 0) * 4 * 1.334
     }
     for (const a of [...Object.values(m.geometry.attributes), m.geometry.index]) {
       const b = (a as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute ? (a as THREE.InterleavedBufferAttribute).data : (a as THREE.BufferAttribute)

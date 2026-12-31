@@ -1,9 +1,10 @@
 /** The test page of the picture: index.html?real=1, or without `real` my own small town. */
 import type { CityData, FrameState, PeopleData, SensorMode, TimeOfDay, Vec3 } from '../../contracts.ts'
 import * as THREE from 'three'
-import { loadParts } from '../parts.ts'
+import { early, loadParts } from '../parts.ts'
 import { GameView } from '../view.ts'
 import { Bake } from './bake.ts'
+import { bakeSky } from './bake-sky.ts'
 import { crowdOf, trafficOf } from './life.ts'
 import { standins } from './standins.ts'
 
@@ -33,16 +34,21 @@ function memory(view: GameView): { all: number; most: string[]; broken: string[]
 
 /** loads the city once; then every picture is one call of window.shoot('view=corner&mode=whot&time=dusk') */
 async function main(): Promise<void> {
-  const errors: string[] = [], canvas = document.querySelector('canvas')!, real = q.has('real'), view = new GameView(real ? loadParts : async () => standins())
+  const errors: string[] = [], canvas = document.querySelector('canvas')!, real = q.has('real'), view = new GameView(real ? { early, load: loadParts } : async () => standins())
   view.still = true
   view.resize(innerWidth, innerHeight, num(q, 'dpr', devicePixelRatio))
   view.setQuality((q.get('quality') as 'high') ?? (q.has('phone') ? 'medium' : 'high'))
-  const t0 = performance.now(), city = real ? ((await (await fetch('world/city.json')).json()) as CityData) : null
+  const t0 = performance.now()
+  // as in the game: the shaders begin before anything has arrived
+  view.begin(canvas)
+  const city = real ? ((await (await fetch('world/city.json')).json()) as CityData) : null
   console.error = (...a: unknown[]) => { errors.push(a.map((x) => (x instanceof Error ? x.message : String(x))).join(' ').slice(0, 900)) }
   const bodies = real ? await fetch('people/people.json').then((r) => r.json()).then((p: PeopleData) => p.avatars.map((a) => a.armed)).catch(() => []) : []
   const steps: number[] = []
   await view.init(canvas, city ?? ({} as CityData), () => { steps.push(Math.round(performance.now() - t0)) })
-  const loaded = steps, programs = view.renderer.info.programs?.length, traffic = trafficOf(city), gl = view.renderer.getContext(), px = new Uint8Array(4)
+  const loaded = steps, first = view.building, names = (view.renderer.info.programs ?? []).map((p) => p.name).sort().join(', ')
+  await view.settled()
+  const programs = view.renderer.info.programs?.length, traffic = trafficOf(city), gl = view.renderer.getContext(), px = new Uint8Array(4)
   let time = 3
   // who draws how much: triangles for each material, shadows apart
   const by = new Map<string, number>(), direct = view.renderer.renderBufferDirect.bind(view.renderer), counted = view.renderer.info.render
@@ -99,6 +105,6 @@ async function main(): Promise<void> {
   }
   // the city hands itself over in portions, one a picture: the first picture that counts comes after them
   for (let i = 0; i < 16; i++) shoot('view=district&n=0')
-  Object.assign(window, { shoot, warm, memory: () => memory(view), result: { loaded, programs, names: (view.renderer.info.programs ?? []).map((p) => p.name).sort().join(', '), errors: errors.splice(0) } })
+  Object.assign(window, { shoot, warm, memory: () => memory(view), sky: (hour: TimeOfDay) => bakeSky(view.renderer, hour), result: { loaded, first, whole: Math.round(performance.now() - t0), programs, names, errors: errors.splice(0) } })
 }
 main().catch((e: Error) => Object.assign(window, { result: { failed: e.stack } }))

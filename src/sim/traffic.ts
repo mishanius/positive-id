@@ -134,9 +134,9 @@ export class Traffic {
       c.outer = outer
       if (!this.drop(c)) this.cars.pop()
     }
-    const free = lanes.bays.map((_, i) => i).filter((i) => Math.max(Math.abs(lanes.bays[i].x), Math.abs(lanes.bays[i].z)) > this.world.half + 40 === outer)
-    for (let i = free.length - 1; i > 0; i--) { const k = rng.int(i + 1); [free[i], free[k]] = [free[k], free[i]] }
-    for (const b of free.slice(0, parked)) this.stand(this.create(rng.weighted(still)), b, rng.chance(0.08) ? rng.range(0.2, 0.9) : 0)
+    // the map names the bays by importance: the car parks where one looks are full, those far away are empty. A little chance makes every game another one
+    const free = lanes.bays.map((b, i) => ({ b, i, turn: i + rng.range(0, 120) })).filter(({ b }) => Math.max(Math.abs(b.x), Math.abs(b.z)) > this.world.half + 40 === outer).sort((a, b) => a.turn - b.turn)
+    for (const { i: b } of free.slice(0, parked)) this.stand(this.create(rng.weighted(still)), b, rng.chance(0.08) ? rng.range(0.2, 0.9) : 0)
   }
 
   /** Puts a car into a bay, a little crooked as in life. */

@@ -1,6 +1,6 @@
 /** Low walls and hedges where the gardens of the blocks meet the pavement. They leave a gap wherever somebody walks through. */
 import type { CityData } from '../../contracts.ts'
-import { LAYER } from './groundShader.ts'
+import { LAYER } from './layers.ts'
 import { Frame, MAT, type MeshWriter, type RGB } from './mesh.ts'
 import type { Range } from './pieces.ts'
 import { hash, part } from './rand.ts'

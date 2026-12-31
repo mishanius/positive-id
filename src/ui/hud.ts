@@ -16,13 +16,13 @@ import './menu.css'
  *
  *   const hud = new Hud(root, actions)    root: an empty element that fills the window, above the canvas
  *   hud.loading(0.4, 'Building the city') while loading; the first update() ends the loading screen
- *   hud.update(state, dt)                 every picture, in every phase; with dt 0 before the city is there: then the menu stands over the plan of the city
+ *   hud.update(state, dt)                 every picture, in every phase; with dt 0 before the city is there
  *
  * For the game to read or to call:
  *   hud.settings.mouseSpeed (1 is normal) and .invertZoom: for the mouse and the wheel only, never for pan() and zoom() from here
  *   hud.settings.fps                      30 or 60: how many pictures a second a phone should draw
  *   full screen on a phone is asked for here, inside the tap on Start
- *   hud.city(data)                        hands over the loaded CityData for the small map; without it the map loads world/city.json itself
+ *   hud.city(data)                        hands over the loaded CityData for the small map
  *
  * Who does what:
  *   start(n) comes from the menu and from "Next mission": the game shows phase 'brief' with that mission
@@ -70,7 +70,6 @@ export class Hud {
   private touch = matchMedia('(pointer: coarse)').matches
   private phase: HudState['phase'] | '' = ''
   private mission = 0
-  private mapped = false
   /** seconds until the counts are written again */
   private wait = 0
   /** what the counts, the map and the buttons take from the picture at the sides and at the top */
@@ -112,11 +111,9 @@ export class Hud {
 
   loading(progress: number, what: string): void { this.menu.loading(progress, what) }
 
-  city(data: CityData): void { this.mapped = true; this.map.load(data); this.menu.city(data) }
+  city(data: CityData): void { this.map.load(data) }
 
   update(s: HudState, dt: number): void {
-    // an update without time only shows the menu, while the city is still being loaded
-    if (dt > 0) this.menu.ready()
     if (s.phase !== this.phase || s.mission.number !== this.mission) this.enter(s)
     if (s.phase !== 'playing') return
     const near = nearness(s.fov, this.root.clientWidth, this.root.clientHeight)
@@ -142,7 +139,6 @@ export class Hud {
     if (fresh) {
       this.hints.begin(this.touch)
       this.before = { killed: s.unarmedKilled, flying: false, locked: false }
-      if (!this.mapped) { this.mapped = true; void fetch('world/city.json').then((r) => r.json()).then((c: CityData) => this.map.load(c)).catch(() => { /* the map stays empty */ }) }
     }
     this.menu.show(s)
     this.size()

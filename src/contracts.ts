@@ -42,6 +42,8 @@ export interface CityData {
   curbs: { p: number[]; c: 'grey' | 'redwhite' | 'bluewhite' }[]
   /** painted marks: kind, x, z, heading, length, width */
   marks: [MarkKind, number, number, number, number, number][]
+  /** the sea and the lakes as flat triangles (x, y, z of the corners; looking up), from centre.bin */
+  water?: { sea: { position: Float32Array; index: Uint32Array }; lakes: { position: Float32Array; index: Uint32Array } }
   /** ground meshes inside ground.bin: positions are x, y, z as float32, then uint32 indices; byte offsets */
   ground: { layer: GroundLayer; vertices: number; vertexByte: number; indices: number; indexByte: number }[]
 }
@@ -107,7 +109,7 @@ export type Carried = (typeof CARRIED)[number]
 export const isWeapon = (carried: number): boolean => carried >= 1 && carried <= 3
 
 /**
- * public/people/people.json. The movements are baked: a row of people.bin is one moment, a texel of it (two 32 bit numbers)
+ * public/people/people.json. The movements are baked: a row of people.bin is one moment, eight bytes of it (two 32 bit numbers)
  * the turn and the place of one bone. Only the moments that a movement needs are kept, once for all women and once for all
  * men; the chip blends between two of them (tools/people/moves.py). A clip lasts `frames / fps` seconds.
  */
@@ -145,9 +147,8 @@ export interface VehiclesData {
   kinds: Record<VehicleKind, {
     file: string
     length: number; width: number; height: number
-    /** meshes in the glb: lod0, lod1; wheels are separate meshes named wheel*, turning about x */
-    wheels: { mesh: string; x: number; y: number; z: number; radius: number; steer: boolean }[]
-    /** vertex colour: r paint (takes the car's colour), g glass, b engine and exhaust (hot after driving) */
+    /** the wheels turn about x. Meshes and pictures are the renderer's own affair: finished buffers and blocks, see src/view/objects/vehicles.ts */
+    wheels: { x: number; y: number; z: number; radius: number; steer: boolean }[]
     /** where people can be: seats behind glass, the bed of a pickup, a window to lean out of */
     places: { kind: 'seat' | 'bed' | 'window'; x: number; y: number; z: number; heading: number }[]
   }>

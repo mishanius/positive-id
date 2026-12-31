@@ -3,9 +3,9 @@
     tools/models/.venv/bin/python -I tools/models/trees_far.py [photos|files]
 
 Every shape is drawn from AZ directions round it and at two heights of the camera: 32 strips of nine pictures, all trees at the same number of dots a metre.
-Two pages without light, as blocks for phones (far.bin) and as far_a.webp and far_b.webp for computers:
-a  red = tone of the leaf (0..1.2), green = shade, blue = matter: under 0.2 wood, 0.3 dry leaf, 0.5 to 1 leaf from old to young
-b  red, blue = direction of the surface in the picture (right, up), green = cover
+Two pages without light, one above the other in one flat picture, as blocks for phones (far.bin) and as far.webp for computers:
+above  red = tone of the leaf (0..1.2), green = shade, blue = matter: under 0.2 wood, 0.3 dry leaf, 0.5 to 1 leaf from old to young
+below  red, blue = direction of the surface in the picture (right, up), green = cover
 trees.bin holds the simple shapes and, as `about`, where each strip lies and how large it is; trees_near.bin holds the detailed shapes.
 """
 import json, math, os, sys
@@ -101,9 +101,9 @@ def photos():
 
 def files():
     raw = np.load(f'{CACHE}/far.npz'); (a, b), info = raw['pages'], json.loads(str(raw['info'])); cover = b[..., 1]
-    for n, v, q in (('far_a', a, 76), ('far_b', b, 82)): Image.fromarray(v).save(f'{OUT}/{n}.webp.tmp', 'WEBP', quality=q, method=6, use_sharp_yuv=True); os.replace(f'{OUT}/{n}.webp.tmp', f'{OUT}/{n}.webp'); print(n, os.path.getsize(f'{OUT}/{n}.webp') // 1000, 'kB')
-    # two layers. In the smaller levels every dot counts as much as it covers; after that the cover goes to its channel
-    size = write_blocks(f'{OUT}/far.bin', [np.dstack([v, cover]) for v in (a, b)], (8, 8), False, True, last=lambda v, k: np.dstack([v[..., 0], v[..., 3 if k else 1], v[..., 2], np.full_like(v[..., 3], 255)])); print('far.bin', size // 1000, 'kB')
+    f = f'{OUT}/far.webp'; Image.fromarray(np.vstack([a, b])).save(f + '.tmp', 'WEBP', quality=80, method=6, use_sharp_yuv=True); os.replace(f + '.tmp', f); print('far.webp', os.path.getsize(f) // 1000, 'kB'); info['page'][1] = 2 * len(a)
+    # in the smaller levels every dot counts as much as it covers; after that the cover goes to its channel, in the lower half
+    lower = lambda v: np.arange(len(v))[:, None] >= len(v) / 2; size = write_blocks(f'{OUT}/far.bin', [np.vstack([np.dstack([v, cover]) for v in (a, b)])], (8, 8), False, True, last=lambda v, _: np.dstack([v[..., 0], np.where(lower(v), v[..., 3], v[..., 1]), v[..., 2], np.full_like(v[..., 3], 255)])); print('far.bin', size // 1000, 'kB')
     write_meshes(f'{OUT}/trees.bin', {k: (*v, None) for k, v in shapes(1).items()}, 16, info, grain=16, turns=31, shades=51); write_meshes(f'{OUT}/trees_near.bin', {k: (*v, None) for k, v in shapes(0).items()}, 16, grain=32, turns=15, shades=31)
 
 

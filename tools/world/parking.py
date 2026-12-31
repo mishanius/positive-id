@@ -3,10 +3,9 @@ import math
 
 import numpy as np
 import shapely
-from shapely.affinity import rotate, translate
-from shapely.geometry import LineString, Point, Polygon, box
+from shapely.geometry import LineString, Point, Polygon
 
-from geo import CLOSE, HALF, lines, points, polygons, seed_of, tangent, union
+from geo import CLOSE, points, polygons, seed_of, tangent, union
 
 ALONG, DEEP = 5.6, 2.2       # parallel
 WIDE, LONG = 2.5, 5.0        # in rows
@@ -21,6 +20,18 @@ class Bay:
         a, s = np.array([dx, dy]) * length / 2, np.array([-dy, dx]) * width / 2
         c = np.array([x, y])
         self.rect = Polygon([c - a - s, c + a - s, c + a + s, c - a + s])
+
+
+def by_importance(bays: list[Bay], most: int, near=None) -> list[tuple[int, Bay]]:
+    """The places that hold a car first: whole rows and whole stretches of street, with `near` those closest to the square before the others, and one
+    place in twelve only at the end. With each the class it is in, 0 to 9, so that the map can keep neighbours together inside a class."""
+    def rank(b: Bay) -> float:
+        size = 42.0 if b.street else 30.0
+        i, j, way = b.x // size, b.y // size, round(math.atan2(b.dy, b.dx) * 2) if b.street else 9
+        far = max(0.0, math.hypot(i * size, j * size) - near) / 700.0 if near else 0.0
+        return far + (0.75 if b.street else 0.9) * seed_of(i * 7 + way, j * 5 - way, 12) + 2.0 * (seed_of(b.x, b.y, 13) < 0.085)
+    best = sorted(bays, key=rank)[:most]
+    return [(10 * i // len(best), b) for i, b in enumerate(best)]
 
 
 def on_streets(net, street, drives_line, walls, crossings, islands) -> list[Bay]:

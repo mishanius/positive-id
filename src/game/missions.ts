@@ -13,9 +13,9 @@ export interface Mission {
   setup: Omit<Setup, 'seed'>
 }
 
-const PARKED = 850
+const PARKED = 1400
 /** life in the streets around the square, the same in every mission */
-const AROUND = { people: 60, driving: 55, parked: 1100 }
+const AROUND = { people: 60, driving: 55, parked: 2200 }
 
 /** All numbers of the game in one place. It starts easy and gets fuller and trickier; there are about two missiles for every target. */
 export const MISSIONS: Mission[] = [

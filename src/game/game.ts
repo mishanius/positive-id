@@ -1,4 +1,5 @@
 import type { HudState, SensorMode, TimeOfDay, Vec3 } from '../contracts.ts'
+import type { Person } from '../sim/crowd.ts'
 import { settle, still, WIDE } from '../sim/drone.ts'
 import { RAD, TAU } from '../sim/math.ts'
 import { Simulation, STEP, type Town } from '../sim/simulation.ts'
@@ -66,9 +67,10 @@ export class Game {
     const h = this.hud
     this.sim = new Simulation(this.town, this.sizes, { ...MENU, seed: fresh() })
     this.sim.screen(this.width, this.height)
+    this.opening()
     h.phase = 'menu'; h.mission = { number: 0, name: '', brief: '', timeLeft: 0 }
     delete h.result; delete h.lostBecause
-    this.light = 'afternoon'; this.menuTime = 0; this.reports = null
+    this.light = 'dusk'; this.menuTime = 0; this.reports = null
     this.reset(0)
   }
 
@@ -99,24 +101,38 @@ export class Game {
     this.show()
   }
 
+  /** Where somebody will be in so many seconds when he goes on along his way. */
+  private later(p: Person, seconds: number): [x: number, z: number] {
+    const { walks } = this.town
+    let { x, z } = p, left = seconds * p.comfort
+    for (const n of p.path.slice(p.leg)) {
+      const dx = walks.x[n] - x, dz = walks.z[n] - z, d = Math.hypot(dx, dz), k = Math.min(1, left / (d || 1))
+      x += dx * k; z += dz * k; left -= d
+      if (left <= 0) break
+    }
+    return [x, z]
+  }
+
   /**
-   * The mission begins over the area of an armed man: the nearest one that no house and no tree hides while the drone flies
-   * the first sixty degrees of its circle, about 40 seconds.
+   * The mission begins over the area of an armed man, and from a side from which he can be seen: the houses and trees between him and the drone
+   * are looked at for the next minute, while he walks on and the drone flies on. The nearest one who is seen for long enough is taken.
    */
   private look(): void {
     const { sim } = this, { armed, drone } = sim, { world } = this.town, from = Math.atan2(drone.position[2] - drone.centre[1], drone.position[0] - drone.centre[0])
-    const far = (p: { x: number; z: number }): number => Math.hypot(p.x - armed.x, p.z - armed.z)
-    let best = -1, at: Area | null = null, angle = 0
-    for (const p of [...armed.men].sort((a, b) => far(a) - far(b)).slice(0, 3)) {
+    const far = (p: { x: number; z: number }): number => Math.hypot(p.x - armed.x, p.z - armed.z), SIDES = 24, LOOKS = 15, EVERY = 4
+    let best = -Infinity, at: Area | null = null, angle = 0
+    for (const p of armed.men) {
       const area = this.reports!.about(p)
       if (!area) continue
-      for (let i = 0; i < 24; i++) {
-        let free = -far(p) / 400
-        for (let k = 0; k < 6; k++) {
-          const a = from + (i / 24) * TAU + k * 0.2
-          if (!world.between(p.x, p.y + 1.2, p.z, area.x + Math.cos(a) * 1500, 1300, area.z + Math.sin(a) * 1500, true)) free += k ? 1 : 2
-        }
-        if (free > best) { best = free; at = area; angle = from + (i / 24) * TAU }
+      const way = Array.from({ length: LOOKS }, (_, k) => this.later(p, k * EVERY))
+      for (let i = 0; i < SIDES; i++) {
+        let free = -far(p) / 100
+        way.forEach(([x, z], k) => {
+          const a = from + (i / SIDES) * TAU + (k * EVERY * drone.speed) / 1500
+          // the first seconds count most
+          if (!world.between(x, p.y + 1.2, z, area.x + Math.cos(a) * 1500, 1300, area.z + Math.sin(a) * 1500, true)) free += k < LOOKS / 3 ? 2 : 1
+        })
+        if (free > best) { best = free; at = area; angle = from + (i / SIDES) * TAU }
       }
     }
     if (at) drone.place(at.x, at.z, angle, START * 1.6)
@@ -231,13 +247,17 @@ export class Game {
 
   // ------------------------------------------------------------------------------------------ behind the menu
 
+  /** The first view is always the same: a still picture of it (public/still) stands there until the living one is complete. */
+  private opening(): void { this.sim.drone.pose({ x: -330, z: -150, azimuth: -Math.PI / 2, down: (44 * Math.PI) / 180, range: 2080, short: 8 }) }
+
   /** A calm camera over the living city: from place to place, near and far, day and thermal in turns. */
   private wander(): void {
     const { sim } = this, { life, crowd } = sim, t = (this.menuTime += STEP), scene = Math.floor(t / 14), into = t - scene * 14
     if (into < STEP * 1.5) {
       const walking = crowd.list.filter((p) => p.visible && p.car < 0 && p.doing === 'walk'), who = walking.length ? walking[(scene * 37) % walking.length] : null
       const { x, z } = who && scene % 2 ? who : life.hearts[scene % Math.max(1, life.hearts.length)] ?? { x: 0, z: 0 }
-      sim.drone.place(x, z, scene * 1.9, scene % 2 ? 2.6 : 8)
+      if (!scene) this.opening()
+      else sim.drone.place(x, z, scene * 1.9, scene % 2 ? 2.6 : 8)
       this.mode = scene % 4 === 1 ? 'whot' : scene % 4 === 3 ? 'bhot' : 'day'
     }
     this.control.pinch = 1 + (scene % 2 ? 0.045 : -0.03) * STEP

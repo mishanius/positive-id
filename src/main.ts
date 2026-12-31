@@ -1,4 +1,4 @@
-import type { CityData, DebugApi, GameEvent, PeopleData, Quality, SensorMode, TimeOfDay, VehiclesData } from './contracts.ts'
+import type { DebugApi, GameEvent, PeopleData, Quality, SensorMode, TimeOfDay, VehiclesData } from './contracts.ts'
 import { Sound } from './audio/sound.ts'
 import { Frames } from './game/frame.ts'
 import { Game, nothing } from './game/game.ts'
@@ -9,7 +9,7 @@ import { Ground } from './sim/ground.ts'
 import { RAD } from './sim/math.ts'
 import { STEP, Town } from './sim/simulation.ts'
 import { sizes } from './sim/sizes.ts'
-import { Pack } from './load/pack.ts'
+import { Pack, soon } from './load/pack.ts'
 import { Hud, type HudActions } from './ui/hud.ts'
 import { createView } from './view/index.ts'
 import { type Centre, readCentre, readRing } from './world/read.ts'
@@ -106,25 +106,26 @@ const waiting = new Waiting(page), quiet = document.querySelector<HTMLElement>('
 if (guard.safe) { quiet.hidden = false; quiet.textContent = guard.killed ? `Light picture. Last stop: ${guard.last!.step}` : 'Light picture. The settings can change it.' }
 
 /** All that a phone needs before the start, in one piece: the first script of the page has asked for it before the program itself was here. */
-const { pack: request, MORE } = globalThis as { pack?: Promise<Response>; MORE?: string }, pack = request ? new Pack(request) : null
-/** What it needs later comes as soon as the line is free. */
-const more = pack && MORE ? new Pack(pack.done.then(() => fetch(MORE))) : null
+const { pack: request, MORE } = globalThis as { pack?: Promise<Response>; MORE?: string }, pack = request ? new Pack(soon(request)) : null
+/** What it needs later comes as soon as the line is free. After a fall the city ends at the centre. */
+const more = pack && MORE ? new Pack(pack.done.then(() => soon(fetch(MORE))), { names: pack.next, spare: guard.safe ? (name) => name.endsWith('/ring.bin') : undefined }) : null
 
 /** One part after the other, and nothing raw is kept: each name is written into the record before it begins. */
 async function load(): Promise<void> {
   const page = performance.now() / 1000, { net, unpack, end } = watch({ base, packs: [pack, more].filter((p) => p !== null), phone, gently: guard.safe })
+  choose(hud.settings.quality)
+  // the chip first of all: it works on the shaders while the files are on their way
+  view.begin(canvas)
   // the net gives the first part of the bar, the work the rest
   waiting.also(() => (pack ? (pack.got / pack.all) * 0.3 : 0))
-  const centre = await calmly(readCentre(await file('world/centre.bin')))
+  const map = file('world/centre.bin').then((b) => calmly(readCentre(b))).then((c) => { Object.assign(c.city, { stamp: c.stamp, water: { sea: c.sea, lakes: c.lakes } }); return c })
+  let shaders = 0
+  const drawn = view.init(canvas, map.then((c) => c.city), (p) => { waiting.progress(0.1 + p * 0.88); if (p >= 6 / 7 && !shaders) shaders = performance.now() / 1000 })
+  const centre = await map
   hud.city(centre.city)
   const town = await calmly(Town.make(centre.city, new Ground(centre.sheet)))
   const size = sizes(await maybe<PeopleData>('people/people.json'), await maybe<VehiclesData>('vehicles/vehicles.json'))
-  waiting.progress(0.1)
-  guard.step('picture')
-  choose(hud.settings.quality)
-  let shaders = 0
-  // the picture still reads the map in its old form
-  await view.init(canvas, await read<CityData>('world/city.json'), (p) => { waiting.progress(0.1 + p * 0.88); if (p >= 6 / 7 && !shaders) shaders = performance.now() / 1000 })
+  await drawn
   if (shaders) shaders = performance.now() / 1000 - shaders
   guard.step('streets')
   game = new Game(town, size)
@@ -149,6 +150,7 @@ async function later({ city, sheet }: Centre): Promise<void> {
   if (guard.safe) return
   try {
     const ring = await calmly(readRing(await file('world/ring.bin'), city), 6, breathe)
+    view.grow(city)
     game!.grow(await calmly(Town.make(city, new Ground(sheet, ring.sheet)), 6, breathe))
   } catch (e) { console.warn('the city around the centre did not come', e) }
 }
@@ -169,8 +171,19 @@ function log(dt: number): void {
   quiet.hidden = !quiet.textContent || h.phase !== 'menu'
 }
 
-/** Pictures a second: even and cool on a phone, calm behind the menu. */
-const pace = (): number => (game!.hud.phase === 'menu' ? 20 : phone ? hud.settings.fps : 60)
+/** The still picture of the opening view stands in front of the living one until that is as good, or a mission begins. */
+let still = document.querySelector<HTMLElement>('#still')
+const covered = (): boolean => !!still && game!.hud.phase === 'menu'
+function uncover(): void {
+  if (!still || (covered() && !view.complete)) return
+  const s = still
+  still = null
+  s.addEventListener('transitionend', () => s.remove())
+  s.classList.add('gone')
+}
+
+/** Pictures a second: even and cool on a phone, calm behind the menu. Every picture brings the city a step further, so behind the still one they are quick. */
+const pace = (): number => (covered() ? 60 : game!.hud.phase === 'menu' ? 20 : phone ? hud.settings.fps : 60)
 
 function tick(now: number): void {
   if (lost) return
@@ -181,8 +194,10 @@ function tick(now: number): void {
   if (last && dt < 1 / pace() - 0.003) return
   last = now
   rate += (1 / Math.max(dt, 0.001) - rate) * 0.05
-  if (!frozen) advance(Math.min(dt, 0.25))
+  // nothing moves behind the still picture: the living one begins exactly where that ends
+  if (!frozen && !covered()) advance(Math.min(dt, 0.25))
   picture(dt)
+  uncover()
   log(Math.min(dt, 1))
 }
 
@@ -204,9 +219,9 @@ function step(): void {
 }
 
 function picture(dt: number): void {
-  const g = game!, sim = g.sim, still = frozen || g.hud.phase === 'paused'
-  const state = frames.fill(sim, still ? 1 : 1 - rest / STEP > 0.999 ? 1 : rest / STEP, g.mode, light ?? g.light, dt)
-  view.draw(state, still ? 0 : dt)
+  const g = game!, sim = g.sim, halt = frozen || g.hud.phase === 'paused'
+  const state = frames.fill(sim, halt ? 1 : 1 - rest / STEP > 0.999 ? 1 : rest / STEP, g.mode, light ?? g.light, dt)
+  view.draw(state, halt ? 0 : dt)
   const h = g.show()
   hud.update(h, dt)
   sound.update(h, h.phase === 'menu' ? silent : sim.events, dt)

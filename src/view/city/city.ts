@@ -3,35 +3,38 @@
  * when nobody has looked at it for a while, so that a phone never holds more than it shows.
  *
  * A house has these forms, chosen by the pixels a metre has on the screen:
- *   wide      flat walls, windows and balconies drawn by the shader; all houses, always there
+ *   far       flat walls, windows and balconies drawn by the shader; all houses, always there, finished at home (tools/city)
  *   near      from 2.4: balconies, air conditioners and screens stand out as plain boxes, and it throws their shadows
  *   detailed  from 13: every window and rail is real; towers in parts of eight floors
- * Around the centre, out to `reach`, the houses have a still lighter distant form (outer.ts); seen close they are as good as those in the centre. They
- * come in small steps when the menu is up, and until then plain boxes take their place. Behind them boxes go on to the horizon.
+ * Around the centre, out to `reach`, the far form is still lighter (outer.ts); seen close these houses are as good as those in the centre. Behind them
+ * boxes go on to the horizon.
+ *
+ * Three files, in the order of need: houses.bin is all that the first picture takes, ground.bin with the surfaces makes the ground sharp, ring.bin brings
+ * the city around the centre. The last two are waited for by nobody: they go to the chip in short jobs, one for every picture.
+ *
  * What stands on the roofs is offered as `roofItems` to whoever draws such things. Whoever takes the list draws them from ROOF_ITEMS_FROM pixels
  * a metre on; smaller ones stay part of the houses, a few faces each. If nobody takes it, the simple ones are always there.
  */
 import * as THREE from 'three'
 import type { CityData } from '../../contracts.ts'
+import { blocksWork, loadBlocks } from '../../load/blocks.ts'
 import { needed } from '../surface.ts'
 import { detail, floorsOf, partsOf } from './detail.ts'
-import { findPlans, Footprints, makeDesign, type Design, type Site } from './design.ts'
-import { buildGround, type Breathe, type Ground } from './ground.ts'
-import { LAYER } from './groundShader.ts'
+import { findPlans, Footprints, makeDesign, type Garden, type Site } from './design.ts'
+import { Ground, type Job } from './ground.ts'
 import { forget, MeshWriter } from './mesh.ts'
-import { outer } from './outer.ts'
-import { Pieces, type Range } from './pieces.ts'
-import { plots } from './plots.ts'
-import { roofPlan, type RoofItem } from './roof.ts'
-import { caster, distant, simple, things, wide } from './simple.ts'
-import { forgetTexture, loadAtlas, makeNoise, textureUniforms } from './textures.ts'
-import { wallMaterial } from './walls.ts'
+import { Pieces } from './pieces.ts'
+import type { RoofItem } from './roof.ts'
+import { Sections } from './sections.ts'
+import { caster, simple, things } from './simple.ts'
+import { builds, early, skins, type Skins } from './skins.ts'
+import { forgetTexture, loadAtlas, makeNoise } from './textures.ts'
 
 const NEAR = 2.4, DETAILED = 13
-/** the outer city comes in squares of this size, each one mesh */
-const SQUARE = 800
 /** pixels a metre from which other code draws the things on the roofs */
 export const ROOF_ITEMS_FROM = 9
+/** half side of the land in ground.bin */
+const CENTRE = 700
 /**
  * triangles that are kept of the near and of the detailed form, 55 bytes each; milliseconds to build new ones in one picture, usually and after a
  * jump; and how many houses may stand there in their near form and throw its shadow: each is a draw call, the nearest to the cross come first
@@ -39,125 +42,151 @@ export const ROOF_ITEMS_FROM = 9
 const PHONE = { near: 80_000, detailed: 90_000, calm: 7, jump: 24, most: 28, shadows: 12 }, COMPUTER = { near: 500_000, detailed: 900_000, calm: 5, jump: 34, most: 70, shadows: 30 }
 
 /** something that was built for the picture and may be put away again */
-interface Built { mesh: THREE.Mesh; shadow: THREE.Mesh | null; triangles: number; used: number; /** indices without the things on the roof */ plain: number }
-interface House { index: number; /** its distant form and its shadow: which piece of which mesh */ far: Pieces; dark: Pieces; piece: number; floors: number; x: number; y: number; z: number; r: number; /** half of the width, without the height */ wide: number; near: Built | null; parts: (Built | null)[]; form: number }
+interface Built { mesh: Pieces; shadow: Pieces | null; triangles: number; used: number; /** indices without the things on the roof, and with them */ plain: number; whole: number }
+interface House { index: number; /** its far form and its shadow: which piece of which mesh */ far: Pieces; dark: Pieces; piece: number; floors: number; x: number; y: number; z: number; r: number; /** half of the width, without the height */ wide: number; near: Built | null; parts: (Built | null)[]; form: number }
 
 export class City {
   readonly object = new THREE.Group()
   /** false while parts of the last picture were still coarse: just loaded, or the camera has jumped */
   settled = false
-  /** the outer city stands too */
-  get whole(): boolean { return this.settled && !this.waiting.length }
+  /** everything has arrived, the ring too */
+  whole = false
   private things: RoofItem[] = []
   private taken = false
   /** taking the list means: drawing them */
   get roofItems(): RoofItem[] { this.taken = true; const list = this.things; this.things = []; return list }
 
+  private readonly data: CityData
+  private readonly skins: Skins
+  private readonly ground: Ground
+  private readonly limits: typeof PHONE
   private readonly houses: House[] = []
-  private data!: CityData
-  private site!: Site
-  private limits: typeof PHONE = COMPUTER
-  private shown!: Pieces
-  private thrown!: Pieces
-  /** plain boxes in place of the outer city until it is built */
-  private boxes: Pieces | null = null
-  /** squares of the outer city that are still boxes: which piece of them, and how many of their houses are done */
-  private readonly waiting: { boxes: number; houses: number[]; at: number }[] = []
-  private drawing: { w: MeshWriter; t: MeshWriter; ranges: Range[]; shadows: Range[] } | null = null
-  private ground!: Ground
+  /** the far form of the houses in the centre */
+  private readonly shown: Pieces
   /** walls and hedges round the gardens of the blocks */
-  private fences!: Pieces
+  private fences: Pieces | null = null
   private readonly built = new THREE.Group()
   private readonly writer = new MeshWriter()
-  private made!: ReturnType<typeof wallMaterial>
+  /** what the grammar has to know to draw a house from near by; null until that is there. And of how many houses it knows */
+  private site: Site | null = null
+  private known = 0
+  private readonly gardens = new Map<number, Garden>()
+  private ready = false
   private renderer: THREE.WebGLRenderer | null = null
-  /** what still has to go to the chip, a portion for every picture */
-  private portions: ((r: THREE.WebGLRenderer) => void)[] = []
+  /** what still has to go to the chip, one for every picture */
+  private readonly jobs: Job[] = []
   private tick = 0
   private readonly kept = { near: 0, detailed: 0 }
   private readonly spot = new THREE.Vector3(1e9, 0, 0)
   private jump = true
   /** from here on a detailed house throws its own shadow, down to its window sills */
-  private exact = DETAILED
+  private readonly exact: number
 
-  static async load(data: CityData, base: string, options: { phone?: boolean } = {}): Promise<City> {
-    const city = new City(), phone = options.phone ?? false
-    let last = performance.now()
-    const breathe: Breathe = () => {
-      if (performance.now() - last < 25) return undefined
-      return new Promise((done) => setTimeout(() => { last = performance.now(); done() }))
+  /**
+   * The materials, before there is a city: small meshes made like the real ones, to build the shaders with while the files are on their way. `first` is
+   * all that the first picture needs. (The shader that paints the ground is built by the city itself, once it is on the screen.)
+   */
+  static early(options: { phone: boolean }): { first: THREE.Mesh[]; later: THREE.Mesh[] } { return early(options.phone) }
+
+  /** `blocks`: the chip reads ASTC (load/blocks.ts) */
+  static async load(data: CityData, base: string, options: { phone?: boolean; blocks?: boolean } = {}): Promise<City> {
+    const phone = options.phone ?? false, blocks = options.blocks ?? asks(), made = skins(phone), file = async (name: string): Promise<Sections> => {
+      const r = await fetch(`${base}city/${name}.bin`)
+      if (!r.ok) throw new Error(`city/${name}.bin: ${r.status}`)
+      return new Sections(await r.arrayBuffer(), name)
     }
-    const atlas = await loadAtlas(base, phone), bin = await fetch(`${base}world/ground.bin`).then((r) => r.arrayBuffer())
-    await city.build(data, bin, textureUniforms(atlas, makeNoise()), phone, breathe)
+    const houses = file('houses')
+    // while the line is busy
+    made.common.cClouds!.value = makeNoise()
+    const first = await houses, stamp = (data as { stamp?: string }).stamp
+    if (stamp && first.head.stamp !== stamp) console.error(`the houses belong to map ${first.head.stamp || 'without a stamp'}, this is ${stamp}: run tools/city/finish.ts`)
+    made.common.cSize!.value = first.head.numbers.sizes!
+    if (phone && blocks) made.pages.setOver(flat(await loadBlocks(`${base}city/over.bin`, { wrap: THREE.ClampToEdgeWrapping, min: THREE.LinearFilter })))
+    const city = new City(data, first, made)
+    void city.rest(base, file, blocks).catch((e: unknown) => console.error('the city stays coarse', e))
     return city
   }
 
-  private async build(data: CityData, bin: ArrayBuffer, common: Record<string, THREE.IUniform>, phone: boolean, breathe: Breathe): Promise<void> {
-    this.data = data; this.limits = phone ? PHONE : COMPUTER; this.exact = phone ? 45 : DETAILED * 0.8
-    const ground = (this.ground = await buildGround(data, bin, common, phone, breathe))
-    this.made = wallMaterial(common, phone)
-
-    const prints = new Footprints(data.buildings), plans = findPlans(data.buildings), doors: Site['doors'] = new Map()
-    for (const [x, z, heading, i] of data.entrances) { const list = doors.get(i); if (list) list.push({ x, z, heading }); else doors.set(i, [{ x, z, heading }]) }
-    const soft = (x: number, z: number): boolean => { const l = ground.layerAt(x, z); return l === LAYER.grass || l === LAYER.soil }
-    const site: Site = (this.site = { built: (x, z) => prints.at(x, z) >= 0, soft, plan: (i) => plans[i]!, doors })
-
-    let w = new MeshWriter()
-    const close: Omit<House, 'far' | 'dark'>[] = [], t = new MeshWriter(), shown: Range[] = [], thrown: Range[] = [], horizon: Range[] = [], far = new Map<string, number[]>()
-    for (const [i, b] of data.buildings.entries()) {
-      if (!b.near) {
-        const inner = Math.hypot(b.p[0]!, b.p[1]!) < (data.reach ?? 1600) + 120, s = inner ? SQUARE : 600, key = `${inner ? 'o' : 'f'}${Math.floor(b.p[0]! / s)},${Math.floor(b.p[1]! / s)}`, list = far.get(key)
-        if (list) list.push(i); else far.set(key, [i])
-        continue
-      }
-      const design = makeDesign(b, i, site)
-      w.calm(); wide(w, design); things(w, design, 2); const q = w.piece(); shown.push(q)
-      t.calm(); caster(t, design, false); thrown.push(t.piece())
-      const top = b.h + 9
-      close.push({ index: i, piece: shown.length - 1, floors: b.floors, x: q.x, y: top / 2, z: q.z, r: Math.hypot(q.r, top / 2), wide: q.r, near: null, parts: Array(partsOf(b.floors)).fill(null), form: 0 })
-      this.things.push(...roofPlan(design).items)
-      await breathe()
-    }
-    const pieces = (m: MeshWriter, ranges: Range[], bare: boolean, casts: boolean): Pieces => {
-      const { geometry, matrix } = m.packed(false, bare)
-      return new Pieces(forget(geometry), ranges, this.made, casts, true, matrix)
-    }
-    this.shown = pieces(w, shown, false, false); await breathe()
-    this.thrown = pieces(t, thrown, true, true)
+  private constructor(data: CityData, file: Sections, made: Skins) {
+    this.data = data; this.skins = made; this.limits = made.phone ? PHONE : COMPUTER; this.exact = made.phone ? 45 : DETAILED * 0.8
+    this.shown = file.pieces('houses', made.far, false)
+    const dark = file.pieces('shadows', made.far, true), ranges = file.ranges('houses')
     // drawn from the sun only (shadow.ts looks at layer 1)
-    this.thrown.layers.set(1)
-    for (const h of close) this.houses.push({ ...h, far: this.shown, dark: this.thrown })
-    // beyond the outer city boxes for good; inside it a second set of boxes that goes when the houses stand
-    w = new MeshWriter()
-    const early = new MeshWriter(), stand: Range[] = []
-    for (const [key, list] of far) {
-      const inner = key[0] === 'o', m = inner ? early : w
-      for (const i of list) distant(m, data.buildings[i]!)
-      if (inner) { this.waiting.push({ boxes: stand.length, houses: list, at: 0 }); stand.push(m.piece()) } else horizon.push(m.piece())
-      await breathe()
-    }
-    const skyline = pieces(w, horizon, false, true); await breathe()
-    this.boxes = pieces(early, stand, false, true)
-    w = new MeshWriter()
-    const low = await plots(w, data, bin, (layer) => ground.seeds.get(layer), (x, z) => ground.layerAt(x, z), breathe)
-    ground.seeds.clear()
-    this.fences = pieces(w, low, false, true)
-    this.object.add(this.shown, this.thrown, skyline, this.boxes, this.fences, this.built, ground.object)
-    this.thrown.visible = skyline.visible = this.boxes.visible = this.fences.visible = ground.object.visible = false
-
-    const colour = common.cColour!.value as THREE.DataArrayTexture, bump = common.cBump?.value as THREE.DataArrayTexture | undefined, half = colour.image.depth / 2
-    for (const a of [phone ? undefined : colour, bump, common.cClouds!.value as THREE.Texture]) if (a) forgetTexture(a)
-    const layers = (a: THREE.DataArrayTexture, from: number) => (r: THREE.WebGLRenderer): void => {
-      if (from) forgetTexture(a)
-      for (let k = from; k < from + half; k++) a.addLayerUpdate(k)
-      a.needsUpdate = true; r.initTexture(a)
-    }
-    this.portions = [
-      ...(phone ? [layers(colour, 0), layers(colour, half)] : [colour, bump!].map((a) => (r: THREE.WebGLRenderer) => r.initTexture(a))),
-      (r) => { r.initTexture(common.cClouds!.value as THREE.Texture); this.thrown.visible = true }, ...ground.portions, () => { this.boxes!.visible = true }, () => { skyline.visible = true; ground.object.visible = true },
-    ]
-    // the pages of the ground need the renderer, which nobody hands over: the first thing that is drawn brings it along
+    dark.layers.set(1)
+    ranges.forEach((q, i) => this.house(i, i, this.shown, dark, q, data.buildings[i]!.floors, data.buildings[i]!.h))
+    const where = file.get<Float32Array>('items.where'), name = file.get<Uint8Array>('items.name'), turn = file.get<Uint16Array>('items.turn'), scale = file.get<Uint8Array>('items.scale'), names = file.head.words.items!
+    for (let i = 0; i < name.length; i++) this.things.push({ name: names[name[i]!]!, x: where[i * 3]!, y: where[i * 3 + 1]!, z: where[i * 3 + 2]!, heading: (turn[i]! / 32768) * Math.PI, scale: scale[i]! / 100 })
+    this.ground = new Ground(made, file)
+    for (const m of [this.shown, dark]) forget(m.geometry)
+    this.object.add(this.shown, dark, this.built, this.ground.object)
+    forgetTexture(made.common.cClouds!.value as THREE.Texture)
+    // the jobs need the renderer, which nobody hands over: the first thing that is drawn brings it along
     this.shown.onBeforeRender = (renderer, _scene, camera) => { this.renderer = renderer; this.shown.cull(camera) }
+  }
+
+  private house(index: number, piece: number, far: Pieces, dark: Pieces, q: { x: number; z: number; r: number }, floors: number, h: number): void {
+    const top = h + 9
+    this.houses.push({ index, far, dark, piece, floors, x: q.x, y: top / 2, z: q.z, r: Math.hypot(q.r, top / 2), wide: q.r, near: null, parts: Array(partsOf(floors)).fill(null), form: 0 })
+  }
+
+  /** what comes while the menu stands: surfaces and ground of the centre, then the city around it */
+  private async rest(base: string, file: (name: string) => Promise<Sections>, blocks: boolean): Promise<void> {
+    const { common, phone, pages, bake, near } = this.skins, skin = blocks && phone ? loadBlocks(`${base}city/skins.bin`, { anisotropy: 4 }).then((colour) => ({ colour, bump: null })) : loadAtlas(base, phone)
+    const fine = await file('ground'), put = (u: THREE.IUniform, t: THREE.Texture): Job => (r) => { r.initTexture(t); (u.value as THREE.Texture).dispose(); u.value = t }
+    const { colour, bump } = await skin
+    for (const t of [colour, bump]) if (t && (t as THREE.DataArrayTexture).isDataArrayTexture) forgetTexture(t)
+    this.jobs.push(put(common.cColour!, colour), ...(bump ? [put(common.cBump!, bump)] : []), ...this.ground.centre(fine), () => {
+      const list = fine.get<Float32Array>('gardens')
+      for (let i = 0; i < list.length; i += 13) {
+        const [index, x, z, axis, u0, u1, v0, v1, walls, street, high, a, b] = [...list.subarray(i, i + 13)] as [number, number, number, number, number, number, number, number, number, number, number, number, number]
+        this.gardens.set(index, { x, z, axis, u0, u1, v0, v1, walls: [(walls & 1) > 0, (walls & 2) > 0, (walls & 4) > 0, (walls & 8) > 0], street, high, a, b })
+      }
+      this.ready = true
+      this.fences = fine.pieces('fences', this.skins.far, true); forget(this.fences.geometry); this.object.add(this.fences)
+    }, ...(builds ? [] : [this.build(this.painterMesh(), bake), this.build(early(phone).later[0]!, near.material)]))
+
+    const ring = await file('ring'), numbers = ring.get<Float32Array>('numbers')
+    this.jobs.push(...this.ground.ring(ring), () => { const sky = ring.pieces('horizon', this.skins.far, false); forget(sky.geometry); this.object.add(sky) })
+    for (let k = 0, at = 0; at < numbers.length; k++) {
+      const from = at
+      while (at < numbers.length && numbers[at] === k) at += 4
+      this.jobs.push(() => {
+        const far = ring.pieces(`houses ${k}`, this.skins.far, false), dark = ring.pieces(`shadows ${k}`, this.skins.far, true)
+        dark.layers.set(1); for (const m of [far, dark]) forget(m.geometry)
+        ring.ranges(`houses ${k}`).forEach((q, i) => this.house(numbers[from + i * 4 + 1]!, i, far, dark, q, numbers[from + i * 4 + 2]!, numbers[from + i * 4 + 3]!))
+        this.object.add(far, dark)
+      })
+    }
+    // a computer paints the small picture itself, as soon as it has the brush
+    const when = (job: Job): Job => { const again: Job = (r) => { if (bake.visible) job(r); else this.jobs.unshift(again) }; return again }
+    this.jobs.push(...(blocks && phone ? [] : pages.paintOver().map(when)), () => { this.whole = true })
+  }
+
+  /** a mesh of nothing for the shader that paints the ground */
+  painterMesh(): THREE.Mesh {
+    const { bake } = this.skins, g = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3)).setAttribute('aMat', new THREE.BufferAttribute(new Uint8Array(12), 4))
+    return new Pieces(g.setIndex([0, 1, 2]), [{ start: 0, count: 3, x: 0, y: 0, z: 0, r: 1e6 }], { material: bake, depth: bake }, false)
+  }
+  /** for tools/city: steps that paint the small picture of all the ground, anew and in this size */
+  painter(px: number): ReturnType<Ground['pages']['paintOver']> { return this.ground.pages.paintOver(px) }
+
+  /** builds a shader while the page goes on; what wears it stays away until then */
+  private build(mesh: THREE.Mesh, material: THREE.Material): Job {
+    material.visible = false
+    const into = new THREE.WebGLRenderTarget(8, 8, { type: THREE.HalfFloatType })
+    return (r) => {
+      material.visible = true
+      const before = r.getRenderTarget(); r.setRenderTarget(into); const ready = r.compileAsync(mesh, new THREE.PerspectiveCamera()); r.setRenderTarget(before)
+      material.visible = false; void ready.then(() => { material.visible = true; into.dispose() })
+    }
+  }
+
+  /** The neighbours, for those houses that the page itself has to draw. */
+  private survey(): void {
+    const { buildings, entrances } = this.data, prints = new Footprints(buildings), plans = findPlans(buildings), doors: Site['doors'] = new Map()
+    for (const [x, z, heading, i] of entrances) { const list = doors.get(i); if (list) list.push({ x, z, heading }); else doors.set(i, [{ x, z, heading }]) }
+    this.site = { built: (x, z) => prints.at(x, z) >= 0, plan: (i) => plans[i]!, doors, garden: (i) => this.gardens.get(i) ?? null }
+    this.known = buildings.length
   }
 
   /** `time` and `night` reach the materials through surface.ts */
@@ -167,18 +196,24 @@ export class City {
     const spot = eye.clone().addScaledVector(down, reach)
     if (spot.distanceTo(this.spot) * middle > 1500) this.jump = true
     this.spot.copy(spot)
-    this.ground.setWide(middle < 1.5); this.fences.visible = middle > 1.5 && !this.portions.length
-    const next = this.renderer ? this.portions.shift() : undefined
-    if (next) next(this.renderer!)
-    else if (this.renderer && !this.portions.length) this.ground.pages.update(this.renderer, camera, 1 / middle)
+    this.ground.setWide(middle < 1.5)
+    if (this.fences) this.fences.visible = middle > 1.5
+    // again when the map has got its ring
+    if (this.ready && this.known !== this.data.buildings.length) this.survey()
+    if (this.renderer) {
+      const { pages, bake } = this.skins
+      this.jobs.shift()?.(this.renderer)
+      pages.reach = !bake.visible || !this.ground.fine ? 0 : this.ground.all ? Infinity : CENTRE
+      pages.update(this.renderer, camera, 1 / middle)
+    }
 
     // the nearest to the cross first; what is not ready is stood in for by the simpler form
     const until = performance.now() + (this.jump ? this.limits.jump : this.limits.calm), waiting: { h: House; part: number; d: number }[] = []
-    const close = this.closest(spot)
+    const close = this.closest(spot), able = this.site && this.skins.near.material.visible
     for (const h of this.houses) {
       const scale = pixelsPerMetre(Math.hypot(h.x - eye.x, h.y - eye.y, h.z - eye.z)), seen = scale > NEAR * 0.7 ? needed(h.x, h.y, h.z, h.r) : 0
       let form = 0
-      if (seen === 2) {
+      if (seen === 2 && able && this.stands(h)) {
         const d = Math.hypot(h.x - spot.x, h.z - spot.z)
         if (d <= close.near) {
           if (!h.near) waiting.push({ h, part: -1, d })
@@ -203,9 +238,9 @@ export class City {
       h.far.show(h.piece, form === 0); h.dark.show(h.piece, !fine)
       if (h.near) {
         // nobody else knows the roofs of the outer houses
-        const { mesh, shadow, plain } = h.near, items = h.far !== this.shown || !(this.taken && scale > ROOF_ITEMS_FROM)
+        const { mesh, shadow, plain, whole } = h.near
         mesh.visible = form === 1; shadow!.visible = fine
-        mesh.geometry.setDrawRange(0, items ? Infinity : plain)
+        mesh.ranges[0]!.count = h.far !== this.shown || !(this.taken && scale > ROOF_ITEMS_FROM) ? whole : plain
       }
       if (form === 2) for (const p of h.parts) if (p) p.mesh.castShadow = scale > this.exact
     }
@@ -214,31 +249,8 @@ export class City {
     for (const { h, part } of waiting) { if (performance.now() > until) break; this.construct(h, part); open-- }
     if (this.kept.near > this.limits.near) this.forgetOld('near')
     if (this.kept.detailed > this.limits.detailed) this.forgetOld('detailed')
-    this.settled = !!this.renderer && !this.portions.length && this.ground.pages.complete && !open && !waiting.length
+    this.settled = !!able && this.ground.pages.complete && !open && !waiting.length
     if (this.settled) this.jump = false
-    // the outer city grows when there is nothing else to do
-    if (this.settled && this.waiting.length) this.grow(this.limits.calm)
-  }
-
-  /** builds some of the outer houses; a square goes to the chip when it is whole, and its boxes go */
-  private grow(ms: number): void {
-    const until = performance.now() + ms, job = this.waiting[0]!
-    this.drawing ??= { w: new MeshWriter(), t: new MeshWriter(), ranges: [], shadows: [] }
-    const { w, t, ranges, shadows } = this.drawing
-    while (job.at < job.houses.length) {
-      const i = job.houses[job.at++]!
-      outer(w, t, this.data.buildings[i]!, i, this.site.plan(i)); ranges.push(w.piece()); shadows.push(t.piece())
-      if (performance.now() > until) return
-    }
-    const seen = w.packed(false), dark = t.packed(false, true), far = new Pieces(forget(seen.geometry), ranges, this.made, false, true, seen.matrix), shadow = new Pieces(forget(dark.geometry), shadows, this.made, true, true, dark.matrix)
-    shadow.layers.set(1)
-    this.object.add(far, shadow); this.boxes!.show(job.boxes, false)
-    job.houses.forEach((index, piece) => {
-      const b = this.data.buildings[index]!, q = ranges[piece]!, top = b.h + 9
-      if (q.count) this.houses.push({ index, far, dark: shadow, piece, floors: b.floors, x: q.x, y: top / 2, z: q.z, r: Math.hypot(q.r, top / 2), wide: q.r, near: null, parts: Array(partsOf(b.floors)).fill(null), form: 0 })
-    })
-    this.waiting.shift(); this.drawing = null
-    if (!this.waiting.length) { this.object.remove(this.boxes!); this.boxes!.geometry.dispose(); this.boxes = null }
   }
 
   private readonly far: number[] = []
@@ -252,26 +264,31 @@ export class City {
     return { near: d[most] ?? Infinity, shadows: d[shadows] ?? Infinity }
   }
 
+  /** has the map brought this house yet? (After a fall the page may keep a shorter list, with other numbers.) */
+  private stands(h: House): boolean {
+    const p = this.data.buildings[h.index]?.p
+    return !!p && Math.hypot(p[0]! - h.x, p[1]! - h.z) < h.wide + 2
+  }
+
   /** part -1: the near form */
   private construct(h: House, part: number): void {
-    const w = this.writer, design: Design = makeDesign(this.data.buildings[h.index]!, h.index, this.site)
-    const mesh = (bare: boolean): THREE.Mesh => {
-      const { geometry, matrix } = w.packed(true, bare), m = new THREE.Mesh(forget(geometry), this.made.material)
-      m.matrixAutoUpdate = false; m.matrix.copy(matrix); m.matrixWorldNeedsUpdate = true; m.customDepthMaterial = this.made.depth; m.visible = false
-      this.built.add(m)
+    const w = this.writer, design = makeDesign(this.data.buildings[h.index]!, h.index, this.site!)
+    const mesh = (bare: boolean): Pieces => {
+      const { geometry, matrix } = w.packed(true, bare), m = new Pieces(forget(geometry), [{ start: 0, count: w.indices, x: h.x, y: h.y, z: h.z, r: h.r + 3 }], { material: this.skins.near.material, depth: this.skins.far.depth }, false, true, matrix)
+      m.visible = false; this.built.add(m)
       return m
     }
     w.reset(); w.calm()
     if (part >= 0) {
       detail(w, design, part)
-      h.parts[part] = { mesh: mesh(false), shadow: null, triangles: w.indices / 3, used: this.tick, plain: w.indices }; this.kept.detailed += w.indices / 3
+      h.parts[part] = { mesh: mesh(false), shadow: null, triangles: w.indices / 3, used: this.tick, plain: w.indices, whole: w.indices }; this.kept.detailed += w.indices / 3
       return
     }
     simple(w, design); const plain = w.indices; w.calm(); things(w, design, 0)
-    const seen = mesh(false), triangles = w.indices / 3
+    const seen = mesh(false), whole = w.indices
     w.reset(); w.calm(); caster(w, design, true)
     const shadow = mesh(true); shadow.castShadow = true; shadow.layers.set(1)
-    h.near = { mesh: seen, shadow, triangles: triangles + w.indices / 6, used: this.tick, plain }; this.kept.near += h.near.triangles
+    h.near = { mesh: seen, shadow, triangles: whole / 3 + w.indices / 6, used: this.tick, plain, whole }; this.kept.near += h.near.triangles
   }
 
   /** puts away what has not been looked at for the longest time */
@@ -287,4 +304,20 @@ export class City {
       this.kept[kind] -= b.triangles; drop()
     }
   }
+}
+
+/** one picture out of a file of layers */
+function flat(t: THREE.CompressedArrayTexture): THREE.CompressedTexture {
+  const { width, height } = t.image, one = new THREE.CompressedTexture(t.mipmaps!.slice(0, 1) as THREE.CompressedTextureMipmap[], width, height, t.format)
+  one.colorSpace = t.colorSpace; one.minFilter = one.magFilter = THREE.LinearFilter; one.needsUpdate = true
+  one.onUpdate = () => { one.mipmaps = []; one.onUpdate = null }
+  return one
+}
+
+/** until somebody tells: a small canvas asks the chip */
+function asks(): boolean {
+  const gl = document.createElement('canvas').getContext('webgl2')
+  if (!gl) return false
+  const yes = blocksWork(gl); gl.getExtension('WEBGL_lose_context')?.loseContext()
+  return yes
 }

@@ -5,14 +5,17 @@
 import * as THREE from 'three'
 import { VEHICLES, type CityData, type TrafficState, type VehicleKind } from '../../contracts.ts'
 import { loadBlocks } from '../../load/blocks.ts'
-import { needed, shared, surfaceMaterial } from '../surface.ts'
-import { Budget, loadMeshes, loadPicture, many, triangles, type Meshes, type Options } from './files.ts'
+import { announce, needed, shared, surfaceMaterial } from '../surface.ts'
+import { Budget, loadMeshes, loadPicture, many, once, settled, triangles, type Options } from './files.ts'
 
-/** what cars.bin says about each model: size (width, height, length, 1: as high as a bus), wheels (x, y, z, radius, below 0: it steers), the flat part of the roof (z from, z to, half width, height) */
-interface Info { name: string; kind: VehicleKind; layer: number; picture: string; size: [number, number, number, number]; wheels: [number, number, number, number][]; roof: [number, number, number, number] }
+/**
+ * What cars_far.bin says about each model: size (width, height, length, 1: as high as a bus), wheels (x, y, z, radius, below 0: it steers), the flat part of the
+ * roof (z from, z to, half width, height). `on`: it has the body and the picture of that model, and its own meshes are only what stands on it: a taxi's sign.
+ */
+interface Info { name: string; kind: VehicleKind; on?: number; layer: number; picture: string; size: [number, number, number, number]; wheels: [number, number, number, number][]; roof: [number, number, number, number] }
 
 /** pixels a metre from which level 0, 1, 2, 3 is drawn; below the last one two boxes do. A phone never shows a car large enough for the first */
-const FROM = { phone: [Infinity, 15, 4.6, 1.8], computer: [60, 15, 4.6, 1.8] }
+const FROM = { none: [Infinity, Infinity, Infinity, Infinity], phone: [Infinity, 15, 4.6, 1.8], computer: [60, 15, 4.6, 1.8] }
 /** triangles for all cars in one picture; where they are not enough the simpler levels come sooner */
 const BUDGET = { phone: 120_000, computer: 260_000 }
 /** as many as the arrays in the shader hold; places in the files are parts of so many metres */
@@ -47,7 +50,8 @@ turnY(P, aPlace.w); turnY(N, aPlace.w); P += aPlace.xyz;
 `
 const surface = /* glsl */ `
 #ifdef BLOCKS
-vec3 c = texture(tCar, vec3(vUv, vCar.w)).rgb;
+// blocks lose a little of what is fine: the larger level a little longer makes up for it
+vec3 c = texture(tCar, vec3(vUv, vCar.w), -.3).rgb;
 #else
 vec3 c = texture(tCar, vUv).rgb;
 #endif
@@ -78,7 +82,7 @@ if (wheel) s.roughness = mix(.45, .92, tyre);
 if (vColor.a < .4) s.emission = vec3(1., .035, .02) * (brakes * 1.6 + lights * sfNight * .35);
 else if (vColor.a < .7) { s.roughness = .12; s.emission = vec3(1., .9, .72) * lights * smoothstep(.2, .9, sfNight) * 7.; }
 #endif
-#if defined(SF_HEAT) || !defined(SF_MAPS)
+#ifdef SF_HEAT
 // thin metal: hot in the sun, cold an hour after sunset
 s.sunWarm = mix(4., 16., up) * mix(1., .6, glass) * (1. - .9 * sfNight); s.mirror = .04; s.heat = .3 + 45. * vColor.b * warm;
 if (glass > .5) { s.mirror = .15; s.heat = -.5 + 3. * warm; }
@@ -93,7 +97,7 @@ if (vCar.x < -.5) { // a burnt wreck: soot, rust and grey ash, no glass any more
   // embers only where one looks inside
   s.roughness = .96; s.clearcoat = 0.; s.metal = 0.; s.emission = vec3(1., .22, .03) * pow(fire, 5.) * vColor.g * smoothstep(.55, .85, sfNoise(vOwn * 5. + vec3(0., -sfTime * .5, 0.))) * .3;
 #endif
-#if defined(SF_HEAT) || !defined(SF_MAPS)
+#ifdef SF_HEAT
   // the shell is hot all over and cools in minutes
   s.mirror = .03; s.sunWarm = 9.; s.heat = fire * (110. + 190. * n + 120. * open_);
 #endif
@@ -101,8 +105,9 @@ if (vCar.x < -.5) { // a burnt wreck: soot, rust and grey ash, no glass any more
 `
 
 interface Batch { meshes: THREE.Mesh<THREE.InstancedBufferGeometry>[]; data: Record<'aPlace' | 'aState' | 'aLook', THREE.InstancedBufferAttribute>; count: number; triangles: number }
-/** a kind of the simulation: its models with their number in the arrays of the shader, the sign of a taxi, how large it is */
-interface Kind { models: { id: number; levels: (Batch | null)[] }[]; sign: (Batch | null)[]; height: number; radius: number; triangles: number[] }
+type Levels = (Batch | null)[]
+/** a kind of the simulation: the numbers of its models, how large it is, triangles of its levels */
+interface Kind { models: number[]; height: number; radius: number; triangles: number[] }
 
 /** the headlamps of driving cars on the road: the picture under this card is multiplied by how much brighter it gets, so nothing shows by day */
 const beam = {
@@ -124,10 +129,10 @@ void main() {
 
 export class Vehicles {
   readonly object = new THREE.Group()
-  private readonly beams = new THREE.Mesh(new THREE.InstancedBufferGeometry(), new THREE.ShaderMaterial({
+  private readonly beams = new THREE.Mesh(new THREE.InstancedBufferGeometry(), announce(new THREE.ShaderMaterial({
     name: 'headlamps', uniforms: { sfSh: shared.sfSh, sfSunColor: shared.sfSunColor, sfSunDir: shared.sfSunDir, sfMode: shared.sfMode, sfNight: shared.sfNight }, vertexShader: beam.vertex, fragmentShader: beam.fragment,
     transparent: true, depthWrite: false, toneMapped: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.DstColorFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
-  }))
+  })))
   private readonly lamps = new THREE.InstancedBufferAttribute(new Float32Array(4 * 128), 4)
   /** the same for all models; on phones there is only one material, elsewhere one for each picture */
   private readonly numbers = {
@@ -136,33 +141,54 @@ export class Vehicles {
   }
   private readonly picture: THREE.IUniform<THREE.Texture | null> = { value: null }
   private readonly wear: ReturnType<typeof surfaceMaterial>
+  private models: Info[] = []
+  /** by number of the model */
+  private readonly bodies: Levels[] = []
+  private readonly signs: (Levels | undefined)[] = []
   private readonly kinds: Kind[] = []
   private far!: Batch
   private readonly batches: Batch[] = []
   private burnt = new Float32Array(0)
   private readonly budget: Budget
-  private readonly from: number[]
+  /** until the models are here, two boxes stand for every car */
+  private from = FROM.none
   /** level and size on the screen of every car in this picture */
   private scale = new Float32Array(0)
   private seen = new Uint8Array(0)
 
   private static ready: Vehicles | null = null
-  private constructor(private readonly options: Options) {
-    const size = options.phone ? 'phone' : 'computer'
-    this.budget = new Budget(BUDGET[size]); this.from = options.blocks ? FROM.phone : FROM.computer; this.wear = this.dress(this.picture)
+  private readonly options: Required<Options>
+  private constructor(options: Options) {
+    this.options = settled(options); this.budget = new Budget(BUDGET[this.options.phone ? 'phone' : 'computer']); this.wear = this.dress(this.picture)
   }
 
   /** makes the materials before any file is here, so that their shaders are built in the meantime; `load` keeps them */
   static early(options: Options): void { Vehicles.ready = new Vehicles(options) }
 
+  /** Two boxes for every car are enough for the wide view. The rest is asked for when the first picture is drawn (`finish`); only a computer waits for it. */
   static async load(base: string, _city?: CityData, options: Options = {}): Promise<Vehicles> {
-    const made = Vehicles.ready ?? new Vehicles(options), { blocks } = made.options; Vehicles.ready = null
-    const [{ about, shapes }, near, picture] = await Promise.all([
-      loadMeshes<{ models: Info[] }>(`${base}vehicles/cars.bin`, METRES), blocks ? null : loadMeshes(`${base}vehicles/cars_near.bin`, METRES), blocks ? loadBlocks(`${base}vehicles/pictures.bin`, { anisotropy: 2 }) : null,
-    ])
-    made.picture.value = picture
-    await made.fill(base, about.models, near ? { ...shapes, ...near.shapes } : shapes)
+    const made = Vehicles.ready ?? new Vehicles(options); Vehicles.ready = null; made.base = base
+    const { about, shapes } = await loadMeshes<{ models: Info[] }>(`${base}vehicles/cars_far.bin`, METRES)
+    made.know(about.models, shapes.boxes!)
+    if (!made.options.blocks) await made.finish()
     return made
+  }
+
+  private base = ''
+  readonly finish = once('cars from near by', () => this.near())
+  private async near(): Promise<void> {
+    const { base, options: { phone, blocks }, models, bodies, signs } = this
+    const [{ shapes }, finest, wear] = await Promise.all([
+      loadMeshes(`${base}vehicles/cars.bin`, METRES), blocks ? null : loadMeshes(`${base}vehicles/cars_near.bin`, METRES),
+      blocks ? loadBlocks(`${base}vehicles/pictures.bin`, { anisotropy: 2 }).then((t) => { this.picture.value = t; return null })
+        : Promise.all(models.map(async (m) => (m.on === undefined ? this.dress({ value: await loadPicture(base + m.picture, { size: phone ? 512 : 0 }) }) : null))),
+    ])
+    models.forEach(({ name, on }, id) => {
+      const own = [0, 1, 2, 3].map((level) => (level ? shapes : finest?.shapes)?.[`${name}/${level}`]), dress = wear?.[on ?? id] ?? this.wear, make = (thrower?: THREE.BufferGeometry): Levels => own.map((shape, level) => (shape ? this.batch(shape, dress, level < 2 ? thrower : undefined) : null))
+      if (on === undefined) bodies[id] = make(own[2]); else { bodies[id] = bodies[on]!; signs[id] = make() }
+    })
+    for (const { models: [id], triangles: t } of this.kinds) for (let level = 0; level < FAR; level++) t[level] = (bodies[id!]![level]?.triangles ?? 0) + (signs[id!]?.[level]?.triangles ?? 0)
+    this.from = blocks ? FROM.phone : FROM.computer
   }
 
   /** the material of cars with this picture */
@@ -171,25 +197,14 @@ export class Vehicles {
     return surfaceMaterial({ name: 'cars', world: true, ...(blocks ? { defines: { BLOCKS: 1 } } : {}), uniforms: { tCar, ...this.numbers }, vertexHead, vertex, fragmentHead: `${HEAD} uniform mediump ${blocks ? 'sampler2DArray' : 'sampler2D'} tCar;`, surface })
   }
 
-  private async fill(base: string, models: Info[], shapes: Meshes<unknown>['shapes']): Promise<void> {
-    const { uWheel, uRoof, uSize, uLayer } = this.numbers, made = new Map<string, (Batch | null)[]>(), kinds = new Map<VehicleKind, Kind>()
-    for (const [id, m] of models.entries()) {
-      m.wheels.forEach((w, i) => uWheel.value[id * 4 + i]!.set(...w)); uRoof.value[id]!.set(...m.roof); uSize.value[id]!.set(...m.size); uLayer.value[id] = m.layer
-      let body = made.get(m.picture)
-      const own = [0, 1, 2, 3].map((level) => shapes[`${m.name}/${level}`]), sign = body !== undefined
-      if (!body) {
-        // one after the other: a picture that is unpacked is large
-        const wear = this.options.blocks ? this.wear : this.dress({ value: await loadPicture(base + m.picture, { size: this.options.phone ? 512 : 0 }) })
-        made.set(m.picture, body = own.map((shape, level) => (shape ? this.batch(shape, wear, level < 2 ? own[2] : undefined) : null)))
-      }
-      const kind = kinds.get(m.kind) ?? { models: [], sign: [], height: m.size[1], radius: Math.hypot(m.size[0], m.size[1], m.size[2]) / 2, triangles: [] }
-      kinds.set(m.kind, kind); kind.models.push({ id, levels: body })
-      if (sign) kind.sign = own.map((shape) => (shape ? this.batch(shape, this.wear) : null))
-    }
-    this.far = this.batch(shapes.boxes!, this.wear, undefined, 256)
-    for (const name of VEHICLES) {
-      const kind = kinds.get(name) ?? kinds.get('sedan')!
-      kind.triangles = [0, 1, 2, 3].map((i) => (kind.models[0]!.levels[i]?.triangles ?? 0) + (kind.sign[i]?.triangles ?? 0)).concat(this.far.triangles); this.kinds.push(kind)
+  /** the numbers of all models, and the boxes for the wide view */
+  private know(models: Info[], box: THREE.BufferGeometry): void {
+    const { uWheel, uRoof, uSize, uLayer } = this.numbers
+    this.models = models; this.far = this.batch(box, this.wear, undefined, 256)
+    models.forEach((m, id) => { m.wheels.forEach((w, i) => uWheel.value[id * 4 + i]!.set(...w)); uRoof.value[id]!.set(...m.roof); uSize.value[id]!.set(...m.size); uLayer.value[id] = m.layer })
+    for (const kind of VEHICLES) {
+      const own = models.flatMap((m, id) => (m.kind === kind ? [id] : [])), [width, height, length] = models[own[0]!]!.size
+      this.kinds.push({ models: own, height, radius: Math.hypot(width, height, length) / 2, triangles: new Array<number>(FAR + 1).fill(this.far.triangles) })
     }
     const { beams, lamps } = this, card = new THREE.PlaneGeometry(2, 1).translate(0, 0.5, 0)
     beams.geometry.index = card.index; beams.geometry.setAttribute('position', card.getAttribute('position')); beams.geometry.setAttribute('aPlace', lamps.setUsage(THREE.DynamicDrawUsage)); beams.geometry.instanceCount = 0
@@ -221,6 +236,7 @@ export class Vehicles {
   }
 
   update(traffic: TrafficState, camera: THREE.PerspectiveCamera, pixelsPerMetre: (distance: number) => number, time = 0): void {
+    void this.finish()
     const eye = camera.position, n = traffic.count, all = this.batches, { budget, from } = this
     if (this.scale.length < n) { const b = new Float32Array(traffic.x.length).fill(-1); b.set(this.burnt); this.burnt = b; this.scale = new Float32Array(b.length); this.seen = new Uint8Array(b.length) }
     for (const b of all) b.count = 0
@@ -242,9 +258,9 @@ export class Vehicles {
       let level = seen === 1 ? 2 : 0
       while (level < FAR && scale < from[level]!) level++
       if (dark && lit < 128 && traffic.speed[i]! > 0.05 && !traffic.wrecked[i]) { const k = lit++ * 4; lamps[k] = traffic.x[i]!; lamps[k + 1] = traffic.y[i]!; lamps[k + 2] = traffic.z[i]!; lamps[k + 3] = traffic.heading[i]! }
-      const m = kind.models[level > 1 ? 0 : Math.floor(((i * 0.754877) % 1) * kind.models.length)]!, sign = kind.sign[level]
-      this.put(level === FAR ? this.far : m.levels[level]!, traffic, i, m.id, time)
-      if (sign) this.put(sign, traffic, i, m.id, time)
+      const id = kind.models[level > 1 ? 0 : Math.floor(((i * 0.754877) % 1) * kind.models.length)]!, sign = this.signs[id]?.[level]
+      this.put(level === FAR ? this.far : this.bodies[id]![level]!, traffic, i, id, time)
+      if (sign) this.put(sign, traffic, i, id, time)
     }
     this.beams.visible = lit > 0; this.beams.geometry.instanceCount = lit
     if (lit) { this.lamps.clearUpdateRanges(); this.lamps.addUpdateRange(0, lit * 4); this.lamps.needsUpdate = true }

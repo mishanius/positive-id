@@ -76,7 +76,8 @@ export class Reports {
         const part = [rest[0]]
         for (const p of part) part.push(...rest.filter((q) => !part.includes(q) && this.together(p, q, APART)))
         rest = rest.filter((p) => !part.includes(p))
-        if (own) g.men = part; else this.groups.push(group(part))
+        // who leaves does not wait longer than the others for a report that is already due
+        if (own) g.men = part; else { const n = group(part); this.groups.push({ ...n, due: Math.min(n.due, g.due) }) }
       }
     }
     for (let i = 0; i < this.groups.length; i++) for (let k = this.groups.length - 1; k > i; k--) {

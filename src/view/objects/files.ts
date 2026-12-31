@@ -1,8 +1,16 @@
 /** Reads the finished models and pictures of cars, trees and things. */
 import * as THREE from 'three'
+import { askChip } from '../../load/blocks.ts'
 
-/** `phone`: fewer triangles; `blocks`: its chip reads finished blocks (src/load/blocks.ts), so everything comes in the size a phone shows */
+/** `phone`: fewer triangles; `blocks`: its chip reads finished blocks (src/load/blocks.ts), so everything comes in the size a phone shows; left out: a phone is asked here */
 export interface Options { phone?: boolean; blocks?: boolean }
+export const settled = ({ phone = false, blocks = phone && askChip() }: Options): Required<Options> => ({ phone, blocks })
+
+/** Something that is asked for once, by whoever needs it first. When the line breaks, the next one who asks some seconds later starts it again. */
+export function once(name: string, work: () => Promise<void>): () => Promise<void> {
+  let run: Promise<void> | null = null
+  return () => (run ??= work().catch((e) => { console.error(`${name} did not load`, e); setTimeout(() => { run = null }, 8000) }))
+}
 
 /** once the graphics chip has the numbers, the copy in memory is only a burden: phones close pages that keep too much */
 function forget(this: THREE.BufferAttribute | THREE.InterleavedBuffer): void { this.array = new (this.array.constructor as Int16ArrayConstructor)(0) }

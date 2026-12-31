@@ -3,14 +3,9 @@
  * It is drawn from above into pages (pages.ts), never straight into the picture, so it may be as thorough as it likes.
  */
 import * as THREE from 'three'
-import type { GroundLayer } from '../../contracts.ts'
+import { BELT, DECAL, LAYER } from './layers.ts'
 import { HASH } from './rand.ts'
 import { TEXTURES } from './textures.ts'
-
-export const LAYER: Record<Exclude<GroundLayer, 'water'> | 'kerb' | 'under', number> = {
-  asphalt: 0, parking: 1, pavement: 2, plaza: 3, path: 4, grass: 5, soil: 6, sand: 7, court: 8, playground: 9, kerb: 10, under: 11,
-}
-export const DECAL = { none: 0, paint: 1, arrow: 2, triangles: 3, manhole: 4, patch: 5, oil: 6, pit: 7, gully: 8, crack: 9, skid: 10, studs: 11, trail: 12, kerb: 13 } as const
 
 const define = (prefix: string, o: Record<string, number>): string => Object.entries(o).map(([k, v]) => `#define ${prefix}_${k.toUpperCase()} ${v}`).join('\n')
 
@@ -20,7 +15,7 @@ ${define('G', LAYER)}
 ${define('D', DECAL)}
 ${HASH}
 ${TEXTURES}
-uniform highp usampler2DArray cNear; uniform highp sampler2D cLine; uniform sampler2D cZone, cBelt;
+uniform highp sampler2D cNear, cLine; uniform sampler2D cZone, cBelt;
 /* x, z of the map's corner; 1 / its side; pixels along a side */
 uniform vec4 cMap;
 /* x of the waterline for 65 values of z, 22 m apart, the first at -704 */
@@ -39,7 +34,8 @@ Near cNearest(int set, vec2 p) {
   if (min(t.x, t.y) < 0. || max(t.x, t.y) > cMap.w - 2.) return best;
   ivec2 i = ivec2(t); uint seen = 0u;
   for (int k = 0; k < 4; k++) {
-    uint id = texelFetch(cNear, ivec3(i + ivec2(k & 1, k >> 1), set), 0).r;
+    // two bytes; the three maps lie below each other
+    vec2 two = texelFetch(cNear, i + ivec2(k & 1, (k >> 1) + set * int(cMap.w)), 0).rg * 255. + .5; uint id = uint(two.x) + 256u * uint(two.y);
     if (id == 0u || id == seen) continue;
     seen = id;
     ivec2 at = ivec2(int(id & 1023u) * 2, int(id >> 10u));
@@ -53,7 +49,7 @@ Near cNearest(int set, vec2 p) {
 /* soft ground near by, grass near by, crown of a tree above, house near by (each 0..1) */
 vec4 cAround(vec2 p) {
   vec2 t = (p - cMap.xy) * cMap.z; if (min(t.x, t.y) > 0. && max(t.x, t.y) < 1.) return texture(cZone, t);
-  t = p / 3520. + .5; return min(t.x, t.y) < 0. || max(t.x, t.y) > 1. ? vec4(0.) : texture(cBelt, t);
+  t = p / ${2 * BELT}. + .5; return min(t.x, t.y) < 0. || max(t.x, t.y) > 1. ? vec4(0.) : texture(cBelt, t);
 }
 
 /* small things that lie about, at most one in a cell and only in this share of the cells (0..1); r: numbers of the one that was hit */
@@ -416,8 +412,10 @@ const SURFACE = /* glsl */ `
   }
 `
 
-/** The few things of surface.ts that this shader needs, for a picture without light: albedo and °C, normal, roughness and warmth by sun. */
+/** The few things of surface.ts and of the library that this shader needs, for a picture without light: albedo and °C, normal, roughness and warmth by sun. */
 const STAGE = /* glsl */ `
+precision highp float; precision highp int; precision highp sampler2D; precision highp sampler2DArray;
+#define varying in
 layout(location = 0) out highp vec4 oA;
 #ifndef C_FLAT
 layout(location = 1) out highp vec4 oB;
@@ -428,11 +426,13 @@ float sfPixel;
 float sfHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 `
 
-export function bakeMaterial(uniforms: Record<string, THREE.IUniform>, phone: boolean): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
+export function bakeMaterial(uniforms: Record<string, THREE.IUniform>, phone: boolean): THREE.RawShaderMaterial {
+  return new THREE.RawShaderMaterial({
     name: 'ground pages', uniforms, defines: phone ? { C_FLAT: 1 } : {}, glslVersion: THREE.GLSL3, depthTest: false, depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
     vertexShader: /* glsl */ `
-      attribute vec4 color, aMat; varying vec3 vWorld; varying vec2 vUv; varying vec4 vColor; flat varying vec4 vMat;
+      precision highp float;
+      uniform mat4 viewMatrix, projectionMatrix;
+      in vec3 position; in vec2 uv; in vec4 color, aMat; out vec3 vWorld; out vec2 vUv; out vec4 vColor; flat out vec4 vMat;
       void main() { vWorld = position; vUv = uv; vColor = color; vMat = aMat; gl_Position = projectionMatrix * (viewMatrix * vec4(position, 1.)); }`,
     fragmentShader: `${STAGE}${HEAD}
       void main() {

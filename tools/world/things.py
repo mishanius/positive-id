@@ -8,15 +8,18 @@ import math
 
 import numpy as np
 import shapely
-from shapely.geometry import LineString, Point, Polygon
+from shapely.geometry import LineString, Point
 
-from geo import CLOSE, HALF, NEAR, SQUARE, areas, heading, lines, points, polygons, seed_of, tangent, union, ways
+import survey
+from geo import SQUARE, areas, heading, lines, points, polygons, seed_of, tangent, union
 
 SPECIES = ['date_palm', 'washington_palm', 'ficus', 'broadleaf', 'cypress', 'olive', 'bush', 'hedge']
 SPACE = {'date_palm': 6.0, 'washington_palm': 4.5, 'ficus': 6.0, 'broadleaf': 5.5, 'cypress': 2.6, 'olive': 4.6, 'bush': 1.5, 'hedge': 1.6}
 WALL = {'date_palm': 2.4, 'washington_palm': 1.6, 'ficus': 2.8, 'broadleaf': 2.6, 'cypress': 1.2, 'olive': 2.2, 'bush': 0.8, 'hedge': 0.6}
 FRAME = SQUARE.buffer(78, join_style='mitre')
-MOST = 2560         # trees in the square, for the sake of phones
+MOST, LOW = 4200, 420       # trees in the square and its frame, for the sake of phones; so many of them are bushes and hedges
+CROWN = {'ficus': 7.4, 'broadleaf': 7.0, 'olive': 5.0, 'date_palm': 8.0, 'washington_palm': 3.9, 'bush': 2.0}      # how wide the models are
+SHRUNK = 0.88               # the game draws each tree 0.7 to 1.06 times as large, so that no two are alike
 
 
 class Places:
@@ -67,7 +70,7 @@ class Things:
         for s in (self.low, self.street, self.paths, self.doors, self.hard, layout.walls, layout.pavement, layout.islands, layout.plaza,
                   layout.path, self.lawn, layout.beach, layout.promenade, layout.park):
             shapely.prepare(s)
-        self.tally, self.phase, self.origin = collections.Counter(), '', []
+        self.tally, self.phase = collections.Counter(), ''
         self.signs_and_lamps()      # what has to stand in one certain place comes first
         self.plant()
         self.furnish()
@@ -84,25 +87,19 @@ class Things:
             return False
         self.places.put(x, y, r)
         self.trees.append((x, y, SPECIES.index(kind), round(scale, 2), round(seed_of(x, y, 11) * 2 * math.pi, 2)))
-        self.tally[self.phase] += SQUARE.contains(p)
-        self.origin.append(self.phase)
+        self.tally[self.phase] += 1
         return True
 
     def plant(self) -> None:
-        """About 2,300 in the square: large crowns where people walk and live, open ground left open."""
+        """Palms in the green strips, on the roundabouts and by the sea, as street pictures show them; every other tree where the survey saw a crown."""
         l = self.l
-        self.phase = 'mapped'
-        # ---- mapped ones
-        for p in points():
-            if p['natural'] == 'tree' and FRAME.contains(p.shape):
-                self.tree(p.shape.x, p.shape.y, 'broadleaf', 0.9 + 0.4 * seed_of(p.shape.x, p.shape.y), 0.5)
-        for w in ways('land'):
-            if w['natural'] == 'tree_row' and w.shape.intersects(FRAME):
-                for s in np.arange(2, w.shape.length, 9.0):
-                    q = w.shape.interpolate(s)
-                    self.tree(q.x, q.y, 'ficus', 1.0 + 0.3 * seed_of(q.x, q.y), 0.5)
+        real = survey.crowns()
+        spots = shapely.STRtree([Point(x, y) for x, y, *_ in real])
+        wood = lambda isle: sum(math.pi / 4 * real[i][2] ** 2 for i in spots.query(isle, predicate='contains') if real[i][3] != 'bush') / isle.area
         self.phase = 'islands'
         for isle in polygons(l.islands):
+            if wood(isle) > 0.3:         # real trees, no palms
+                continue
             if l.is_green(isle):
                 self.plant_island(isle)
             elif isle.area > 40:
@@ -134,20 +131,10 @@ class Things:
                 gap = q.distance(near)
                 if gap > 1.8:
                     self.tree(q.x + (near.x - q.x) / gap * 0.9, q.y + (near.y - q.y) / gap * 0.9, 'washington_palm', 1.0 + 0.2 * seed_of(q.x, q.y), 0.5, 0.4, 8.6)
-        self.phase = 'car parks'
-        for bed in polygons(l.tree_beds):
-            self.tree(bed.centroid.x, bed.centroid.y, 'ficus' if seed_of(bed.centroid.x // 60, bed.centroid.y // 60, 16) < 0.6 else 'broadleaf',
-                      0.85 + 0.25 * seed_of(bed.centroid.x, bed.centroid.y), 0.4, 0.3, 5.0)
-        self.phase = 'dunes'
-        self.scatter(l.scrub, 7.5, lambda x, y: 'bush' if seed_of(x, y, 23) < 0.15 else None, 2.0)
-        self.phase = 'streets'
-        self.street_rows()
-        self.phase = 'gardens'
-        self.scatter(l.garden.difference(l.park), 5.4, self.garden_kind, 7.4)
-        self.phase = 'park'
-        self.scatter(l.park.difference(l.islands), 6.0, self.park_kind, 7.0)
-        self.phase = 'school'
-        self.scatter(l.school, 9.0, lambda x, y: 'ficus' if seed_of(x, y, 21) < 0.4 else None, 9.0)
+        self.phase = 'crowns'
+        for t in real:
+            if t[3] != 'bush' and len(self.trees) < MOST - LOW:
+                self.fit(*t)
         self.phase = 'hedges'
         # ---- some gardens have a hedge along the pavement
         edge = l.pavement.buffer(0.6).boundary.intersection(self.lawn.difference(l.park).difference(l.islands)).intersection(SQUARE)
@@ -158,63 +145,23 @@ class Things:
                 q, d = part.interpolate(s), tangent(part, s)
                 if self.tree(q.x, q.y, 'hedge', 0.95 + 0.1 * seed_of(q.x, q.y, 3), 0.75, 0.35, 1.5):
                     self.trees[-1] = (*self.trees[-1][:4], round(heading(*d), 2))
-        self.thin_out()
+        self.phase = 'bushes'
+        for bed in polygons(l.tree_beds):       # between parked cars, where no tree stands
+            if seed_of(bed.centroid.x, bed.centroid.y, 16) < 0.4:
+                self.tree(bed.centroid.x, bed.centroid.y, 'bush', 1.0, 0.4, 0.3, 1.5)
+        for t in real:
+            if t[3] == 'bush' and len(self.trees) < MOST:
+                self.fit(*t)
 
-    def thin_out(self) -> None:
-        """Too many: gardens and park lose some, evenly."""
-        spare = [i for i, t in enumerate(self.trees) if self.origin[i] in ('gardens', 'park', 'dunes') and SQUARE.contains(Point(t[0], t[1]))]
-        spare.sort(key=lambda i: seed_of(self.trees[i][0], self.trees[i][1], 24))
-        gone = set(spare[:max(0, sum(self.tally.values()) - MOST)])
-        for i in gone:
-            self.tally[self.origin[i]] -= 1
-        self.trees = [t for i, t in enumerate(self.trees) if i not in gone]
-
-    def street_rows(self) -> None:
-        """Trees along the pavements as they stand after thirty years: some streets have none, some are dense; one kind in most of a
-        street with a few strangers in it, gaps where some have died, doubles, old ones beside new ones, not all of them in line."""
-        l = self.l
-        roads = [r for r in l.net.roads if r.rank >= 2]
-        near = shapely.STRtree([r.line for r in roads])
-        for p in polygons(self.street):
-            p = shapely.geometry.polygon.orient(p, 1.0)
-            for ring in (p.exterior, *p.interiors):
-                line = LineString(ring.coords)
-                s, strangers, strange = 2.0 + 6.0 * seed_of(*ring.coords[0], 50), 0, 'broadleaf'
-                while s < line.length:
-                    q, d = line.interpolate(s), tangent(line, s)
-                    r = roads[near.nearest(q)]
-                    dice = lambda k: seed_of(q.x * 3.7, q.y * 3.1, 100 + k)
-                    street = sum(map(ord, r.name)) or r.id % 9973
-                    side = seed_of(street, s // 210, 61)              # this stretch of this side
-                    if seed_of(street, r.rank, 62) < 0.16 or side < 0.27:
-                        s += 9.0
-                        continue
-                    step = (5.0 + 3.5 * dice(0)) if side > 0.72 else (6.0 + 8.0 * dice(0))
-                    if dice(1) < 0.15:
-                        s += step * (1 + int(dice(2) * 4))            # one to four are missing
-                        continue
-                    h = seed_of(street, r.rank, 6)
-                    kind = 'date_palm' if r.rank >= 5 and h > 0.55 else 'ficus' if h < 0.6 else 'broadleaf' if h < 0.85 else 'washington_palm'
-                    if strangers:
-                        strangers, kind = strangers - 1, strange
-                    elif dice(3) < 0.08:
-                        strangers = 1 + int(dice(4) * 2)
-                        strange = kind = [k for k in ('ficus', 'broadleaf', 'olive', 'washington_palm', 'cypress') if k != kind][int(dice(5) * 4)]
-                    age = dice(6)
-                    size = 0.5 + 0.25 * dice(7) if age < 0.2 else 0.85 + 0.35 * dice(7) if age < 0.72 else 1.25 + 0.35 * dice(7)
-                    # near the kerb, or behind the people who walk there
-                    off = 0.45 + 0.6 * dice(8) if dice(9) < 0.8 else 1.95 + 0.75 * dice(8)
-
-                    def put(along, off, size, room=None):
-                        c, e = line.interpolate(along), tangent(line, along)
-                        x, y = c.x + e[1] * off, c.y - e[0] * off
-                        t = Point(x, y)
-                        if l.pavement.contains(t) and not l.islands.contains(t) and not self.close_crossings(t):
-                            return self.tree(x, y, kind, size, 0.42, 0.3, room or min(4.6, step * 0.8))
-                        return False
-                    if put(s, off, size) and dice(10) < 0.1:
-                        put(s + 2.3 + 1.4 * dice(11), 0.45 + 0.55 * dice(12), 0.55 + 0.5 * dice(13), 0.6)      # a double
-                    s += step
+    def fit(self, x, y, width, kind) -> bool:
+        """A tree with a crown as wide as the real one, at its place or up to three metres beside it, where no road, wall or way is."""
+        scale = min(max(0.5, width / (CROWN[kind] * SHRUNK)), 1.9)
+        for r in (0.0, 0.9, 1.8, 2.8):
+            for k in range(8 if r else 1):
+                a = k * math.pi / 4 + r
+                if self.tree(x + r * math.cos(a), y + r * math.sin(a), kind, scale, spacing=0.36 * width):
+                    return True
+        return False
 
     def plant_island(self, isle) -> None:
         """The green strips of the boulevards and the middle of the roundabouts."""
@@ -270,41 +217,6 @@ class Things:
         if not hasattr(self, '_crossings'):
             self._crossings = shapely.STRtree([c.line for c in self.l.crossings])
         return len(self._crossings.query(p, predicate='dwithin', distance=4.5)) > 0
-
-    def garden_kind(self, x, y):
-        r = seed_of(x, y, 20)
-        for kind, share in (('broadleaf', .047), ('ficus', .043), ('olive', .014), ('washington_palm', .012), ('cypress', .010), ('date_palm', .008), ('bush', .008)):
-            r -= share
-            if r < 0:
-                return kind
-        return None
-
-    def park_kind(self, x, y):
-        # groves with open meadows between them
-        grove = math.sin(x / 23.0 + 1.3) + math.sin(y / 19.0 + 0.4) + 0.8 * math.sin((x + y) / 37.0)
-        r = seed_of(x, y, 22)
-        if grove > 1.38:
-            return 'broadleaf' if r < .27 else 'ficus' if r < .41 else 'olive' if r < .50 else 'date_palm' if r < .53 else None
-        return 'olive' if r < .012 else 'broadleaf' if r < .03 else 'bush' if r < .04 else None
-
-    def scatter(self, shape, step, kind_at, apart) -> None:
-        for part in polygons(shape):
-            if not part.intersects(FRAME):
-                continue
-            x0, y0, x1, y1 = part.intersection(FRAME).bounds
-            shapely.prepare(part)
-            for i in range(math.floor(x0 / step), math.ceil(x1 / step)):
-                for j in range(math.floor(y0 / step), math.ceil(y1 / step)):
-                    x, y = (i + 0.1 + 0.8 * seed_of(i, j, 31)) * step, (j + 0.1 + 0.8 * seed_of(i, j, 32)) * step
-                    p = Point(x, y)
-                    if not part.contains(p) or self.l.pavement.contains(p) or self.l.path.contains(p) or self.l.plaza.contains(p):
-                        continue
-                    if not SQUARE.contains(p) and seed_of(i // 4, j // 4, 34) < 0.6:   # outside only groups
-                        continue
-                    kind = kind_at(x, y)
-                    if kind:
-                        scale = 0.9 + 0.55 * seed_of(x, y, 33)
-                        self.tree(x, y, kind, scale, spacing=apart * scale if kind != 'bush' else None)
 
     # ------------------------------------------------------------------------------------------------ props
 

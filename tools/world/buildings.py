@@ -6,6 +6,7 @@ import shapely.affinity
 from shapely.geometry import LineString, Polygon
 from shapely.ops import split
 
+import survey
 from geo import CLOSE, FAR, RING, areas, polygons, quarter, seed_of, union
 
 FLOOR = 3.05
@@ -55,6 +56,7 @@ class House:
         self.tiles = False
         self.L, self.D, self.fill = shape_of(p)
         self.kind, self.floors, self.h, self.roof, self.colour, self.known = 'slab', 4, 0.0, 'flat', 0, False
+        self.fact = {}      # what the survey knows about it
 
     @property
     def centre(self):
@@ -82,10 +84,10 @@ CHOICE = {'tower': [0, 5, 0, 3, 0, 4], 'slab': [1, 2, 1, 4, 3, 1, 6, 2, 0, 4], '
 
 
 def decide(house: House, zone: dict) -> None:
-    """Kind and floors: tags first, then size, shape and quarter (typical heights were read off the shadows of whole groups)."""
-    t, p, area = house.tags, house.p, house.p.area
+    """Kind and floors: what the survey saw first, then tags, then size, shape and quarter (typical heights were read off the shadows of whole groups)."""
+    t, p, area, fact = house.tags, house.p, house.p.area, house.fact
     b, spot, r = t.get('building', 'yes'), p.representative_point(), house.seed
-    floors, height = number(t.get('building:levels')), number(t.get('height'))
+    tag, seen = number(t.get('building:levels')), fact.get('floors')
     slim = house.L / max(house.D, 1)
     c = house.centre
     small_quarter = VILLAS[0] < c.x < VILLAS[2] and VILLAS[1] < c.y < VILLAS[3]
@@ -117,20 +119,25 @@ def decide(house: House, zone: dict) -> None:
         kind, guess = 'villa', 2
     if not house.near:      # around the square every quarter has its own height and its own roofs
         tiles, lift = quarter(c.x, c.y)[:2]
-        house.tiles = area < 450 and seed_of(c.x, c.y, 3) < tiles * 1.05 and kind in ('slab', 'villa')
+        house.tiles = kind in ('slab', 'villa') and (fact['roof'] == 'tiled' if 'roof' in fact else area < 450 and seed_of(c.x, c.y, 3) < tiles * 1.05)
         if kind in ('slab', 'villa'):
             guess = max(2, round(guess * lift + 0.25 * (r - 0.5)))
             if house.tiles:
-                kind, guess = ('villa', 2 if r < 0.7 else 3) if slim < 2.0 and not floors else ('slab', min(guess, 4))
+                kind, guess = ('villa', 2 if r < 0.7 else 3) if slim < 2.0 and not tag else ('slab', min(guess, 4))
             elif kind == 'villa' and guess > 3:
                 kind = 'slab'
-    house.floors = max(1, int(floors or guess))
+    # now and then the survey has measured the tower behind: against a number from people who live there, or for a jump of ten floors, it has to be very sure
+    if seen and fact['sure'] < 0.8 and (tag or abs(seen - guess) > 10):
+        seen = None
+    house.floors, height = max(1, int(seen or tag or guess)), fact['h'] if seen else number(t.get('height'))
     if kind in ('slab', 'commercial', 'public') and house.floors >= 11:
         kind = 'tower'
-    house.kind, house.known = kind, bool(floors)
+    elif kind == 'villa' and house.floors > 4:
+        kind = 'slab'
+    house.kind, house.known = kind, bool(seen or tag)
     house.h = height if height and height > 2.5 else 0.0
-    share = 0.25 + 0.65 * seed_of(c.x // 90, c.y // 90, 4)
-    house.roof = 'tiled' if kind == 'villa' and small_quarter and seed_of(c.x, c.y, 3) < share or house.tiles and house.floors < 6 else 'flat'
+    roof = fact.get('roof', 'tiled' if house.tiles and house.floors < 6 else 'flat')
+    house.roof = 'tiled' if roof == 'tiled' or roof == 'mixed' and kind == 'villa' else 'flat'
 
 
 # a neighbourhood was built in one decade: its houses share a few colours
@@ -241,14 +248,16 @@ def load() -> list[House]:
                 continue
         kept[i] = union(parts)
         for q in parts:
-            house = House(q, tags, near)
-            decide(house, zone)
-            out.append(house)
+            out.append(House(q, tags, near))
+    in_order = sorted(out, key=lambda h: (not h.near, round(h.centre.y), h.centre.x))       # their numbers in city.json, which the survey uses
+    for i, h in enumerate(in_order):
+        h.fact = survey.house(i, h.centre)
+    for h in out:
+        decide(h, zone)
     alike(out)
     for h in out:
         if not h.h:
             h.h = round(h.floors * TALL.get(h.kind, FLOOR) + (1.0 if h.kind != 'kiosk' else 0.0), 2)
         if h.kind not in ('slab', 'tower', 'villa'):
             h.colour = CHOICE[h.kind][int(seed_of(h.centre.x, h.centre.y, 7) * 997) % len(CHOICE[h.kind])]
-    out.sort(key=lambda h: (not h.near, round(h.centre.y), h.centre.x))
-    return out
+    return in_order

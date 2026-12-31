@@ -247,8 +247,9 @@ def arrange(city: dict, around: tuple[list, list] = ([], [])) -> dict:
         out = []
         for outside in (False, True):
             some = [q for q in city[key] if far(q[i], q[i + 1]) == outside]
-            if kind is None:
-                some = [some[n] for n in row_order(some)] if some else []
+            if kind is None:        # places for cars keep their classes, the most important first; the class itself is not written
+                parts = [[q[:3] for q in some if q[3] == k] for k in sorted({q[3] for q in some})]
+                some = [part[n] for part in parts for n in row_order(part)]
             else:
                 some = [some[n] for n in curve_order([q[i] for q in some], [q[i + 1] for q in some], 12.0)]
                 some.sort(key=kind)

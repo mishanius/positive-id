@@ -4,7 +4,7 @@ import type { CityData } from '../../contracts.ts'
 import { loadBlocks } from '../../load/blocks.ts'
 import { surfaceMaterial } from '../surface.ts'
 import { Field, PLACE, type Model } from './field.ts'
-import { loadMeshes, loadPicture, type Meshes, type Options } from './files.ts'
+import { loadMeshes, loadPicture, once, settled, type Meshes, type Options } from './files.ts'
 
 export interface RoofItem { name: string; x: number; y: number; z: number; heading: number; scale?: number }
 type Info = Record<string, { size: [number, number, number]; middle: number; radius: number; roof: boolean }>
@@ -74,7 +74,7 @@ if (signal) { // red, green, yellow in turn
 s.roughness = vMatter.x; s.metal = vMatter.y; s.translucency = cell == 8 ? .4 : cell == 11 ? .2 : 0.;
 if (signal) s.emission = on ? tint * 1.3 : vec3(0.); else if (cell == 10) s.emission = vec3(1., .8, .55) * 2. * smoothstep(.2, .4, sfNight) * (1. - smoothstep(.7, .95, sfNight));
 #endif
-#if defined(SF_HEAT) || !defined(SF_MAPS)
+#ifdef SF_HEAT
 s.sunWarm = vMatter.z; s.mirror = vMatter.w; s.heat = vThing.z;
 // thin metal, plastic and cloth forget the day at once, stone and wood do not
 if (cell != 5 && cell != 7) s.sunWarm *= 1. - .85 * sfNight;
@@ -87,12 +87,13 @@ if (cell == 0 && vThing.y < -.5 && vOwn.y > 7.5) s.heat += 14. * smoothstep(.2, 
 export class Props {
   readonly object = new THREE.Group()
   /** in the street, and on the roofs */
-  private readonly fields: [Field, Field]
+  private fields: Field[] = []
   /** so many things of the city stand here already */
   private known = 0
   private readonly models: Model[] = []
+  /** what was to be placed before the models were here */
+  private readonly waiting: (() => void)[] = []
   private readonly index = new Map<string, number>()
-  private readonly phone: boolean
   private readonly atlas: THREE.IUniform<THREE.Texture | null> = { value: null }
   private readonly colour = Array.from({ length: THINGS }, () => new THREE.Vector4(0, 1, 0, 1))
   /** for each thing: °C of its painted parts, how far its cloth moves, 1 for a traffic light and -1 for a street lamp */
@@ -100,10 +101,11 @@ export class Props {
   private readonly wear: ReturnType<typeof surfaceMaterial>
 
   private static ready: Props | null = null
-  private constructor(private readonly options: Options) {
-    this.phone = options.phone ?? false
+  private readonly options: Required<Options>
+  private constructor(options: Options) {
+    const { blocks } = this.options = settled(options)
     this.wear = surfaceMaterial({
-      name: 'things', world: true, ...(options.blocks ? { defines: { BLOCKS: 1 } } : {}), vertexHead, vertex, surface, fragmentHead: `${HEAD} uniform mediump ${options.blocks ? 'sampler2DArray' : 'sampler2D'} tAtlas;`,
+      name: 'things', world: true, ...(blocks ? { defines: { BLOCKS: 1 } } : {}), vertexHead, vertex, surface, fragmentHead: `${HEAD} uniform mediump ${blocks ? 'sampler2DArray' : 'sampler2D'} tAtlas;`,
       uniforms: { tAtlas: this.atlas, uLook: { value: LOOK.map((v) => new THREE.Vector4(...v)) }, uWarm: { value: WARM }, uTint: { value: TINTS.map((v) => new THREE.Vector3(...v)) }, uColour: { value: this.colour }, uHabit: { value: this.habit } },
     })
   }
@@ -111,16 +113,27 @@ export class Props {
   /** makes the material before any file is here, so that its shaders are built in the meantime; `load` keeps it */
   static early(options: Options): void { Props.ready = new Props(options) }
 
+  /** From far nothing of all this is drawn: the files are asked for with the first picture (`finish`), and only a computer waits for them. */
   static async load(base: string, city: CityData, options: Options = {}): Promise<Props> {
-    const made = Props.ready ?? new Props(options), { blocks } = made.options; Props.ready = null
-    const [{ about, shapes }, atlas] = await Promise.all([loadMeshes<Info>(`${base}props/things.bin`, METRES), blocks ? loadBlocks(`${base}props/atlas.bin`, { anisotropy: 2 }) : loadPicture(`${base}props/atlas.webp`, { size: made.phone ? 512 : 0 })])
+    const made = Props.ready ?? new Props(options); Props.ready = null; made.base = base
+    made.grow(city)
+    if (!made.options.blocks) await made.finish()
+    return made
+  }
+
+  private base = ''
+  readonly finish = once('things', () => this.fill())
+  private async fill(): Promise<void> {
+    const { base, options: { phone, blocks } } = this
+    const [{ about, shapes }, atlas] = await Promise.all([loadMeshes<Info>(`${base}props/things.bin`, METRES), blocks ? loadBlocks(`${base}props/atlas.bin`, { anisotropy: 2 }) : loadPicture(`${base}props/atlas.webp`, { size: phone ? 512 : 0 })])
     // sixteen materials side by side in one picture: far away they must not run into each other
     if (!blocks) atlas.minFilter = THREE.LinearMipmapNearestFilter
-    made.atlas.value = atlas
-    for (const [name, i] of Object.entries(about)) made.model(name, i, shapes)
-    made.fields.forEach((f) => made.object.add(f.object))
-    made.grow(city)
-    return made
+    this.atlas.value = atlas
+    for (const [name, i] of Object.entries(about)) this.model(name, i, shapes)
+    this.fields = ['things', 'roof things'].map((name, i) => new Field(this.models, BUDGET[phone ? 'phone' : 'computer'][i]!, name))
+    for (const f of this.fields) this.object.add(f.object)
+    // thousands of things: one lot at a time, and the page can breathe in between
+    for (const place of this.waiting.splice(0)) { await new Promise((next) => setTimeout(next)); place() }
   }
 
   private model(name: string, i: Info[string], shapes: Meshes<Info>['shapes']): void {
@@ -130,19 +143,29 @@ export class Props {
     this.models.push({ levels: [...[0, 1].map((level) => ({ geometry: shapes[`${name}/${level}`]!, ...this.wear })), null], from, middle: i.middle, radius: i.radius })
   }
 
-  private add(field: Field, items: RoofItem[], first = 0): void {
-    const known = items.filter((t) => this.index.has(t.name)), things = new Float32Array(known.length * 8)
-    known.forEach((t, i) => things.set([t.x, t.y, t.z, t.heading, t.scale ?? 1, ((first + i) * 0.61803399) % 1, this.index.get(t.name)!], i * 8))
-    field.add(things)
+  /** `field`: 0 in the street, 1 on the roofs. `step`: how the chance of one thing follows from the one before, so that neighbours are never alike */
+  private place(field: 0 | 1, items: RoofItem[], step: number, first = 0): void {
+    if (!this.fields.length) { this.waiting.push(() => this.place(field, items, step, first)); return }
+    const things = new Float32Array(items.length * 8); let o = 0
+    for (let i = 0; i < items.length; i++) {
+      const t = items[i]!, model = this.index.get(t.name)
+      if (model === undefined) continue
+      things[o] = t.x; things[o + 1] = t.y; things[o + 2] = t.z; things[o + 3] = t.heading; things[o + 4] = t.scale ?? 1; things[o + 5] = ((first + i) * step) % 1; things[o + 6] = model; o += 8
+    }
+    this.fields[field]!.add(things.subarray(0, o))
   }
 
   /** the things in the street that have come to the end of the list since the last time */
   grow(city: CityData): void {
-    this.add(this.fields[0], city.props.slice(this.known).map(([name, x, z, heading]) => ({ name, x, y: name === 'beach_umbrella' ? 0.3 : 0.14, z, heading })), this.known); this.known = city.props.length
+    const from = this.known; this.known = city.props.length
+    this.place(0, city.props.slice(from).map(([name, x, z, heading]) => ({ name, x, y: name === 'beach_umbrella' ? 0.3 : 0.14, z, heading })), 0.61803399, from)
   }
 
   /** what stands on the roofs, as often as there is something new; drawn only from ROOF_FROM pixels a metre on */
-  placeOnRoofs(items: RoofItem[]): void { this.add(this.fields[1], items) }
+  placeOnRoofs(items: RoofItem[]): void { this.place(1, items, 0.75487767) }
 
-  update(camera: THREE.PerspectiveCamera, pixelsPerMetre: (distance: number) => number, _time?: number): void { for (const f of this.fields) f.update(camera, pixelsPerMetre) }
+  update(camera: THREE.PerspectiveCamera, pixelsPerMetre: (distance: number) => number, _time?: number): void {
+    void this.finish()
+    for (const f of this.fields) f.update(camera, pixelsPerMetre)
+  }
 }

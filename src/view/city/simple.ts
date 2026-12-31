@@ -289,21 +289,25 @@ function slant(f: Frame, u0: number, u1: number, d0: number, v0: number, d1: num
 
 const FAR: RGB[] = [[0.86, 0.85, 0.82], [0.84, 0.8, 0.71], [0.78, 0.7, 0.57], [0.77, 0.76, 0.75], [0.83, 0.79, 0.7], [0.85, 0.85, 0.83], [0.84, 0.75, 0.66], [0.62, 0.6, 0.57]]
 
-/** A house on the horizon: its outline, pulled up. */
+/** A house on the horizon: its outline, pulled up; windows and balconies are thrown by the shader, as in outer.ts. */
 export function distant(w: MeshWriter, b: Building): void {
-  const p = clean(b.p), n = p.length, seed = Math.floor(b.seed * 65535), c = FAR[b.colour & 7]!
+  const p = clean(b.p), n = p.length, seed = Math.floor(b.seed * 65535)
   if (n < 6) return
-  const axis = mainAxis(p), cos = Math.cos(axis), sin = Math.sin(axis), o = boxAround(p, axis)
-  w.dirt = 0; w.ao = 1; w.warm = 0; w.e2 = 0; w.e3 = 0
-  w.paint(MAT.far, c, b.kind === 'industrial' ? 1 : 0, seed)
+  const axis = mainAxis(p), cos = Math.cos(axis), sin = Math.sin(axis), o = boxAround(p, axis), rise = Math.min(5.5, Math.max(2.7, (b.h - 1) / Math.max(1, b.floors)))
+  w.paint(MAT.outer, FAR[b.colour & 7]!, KIND[b.kind], seed)
   for (let i = 0; i < n; i += 2) {
-    const ox = p[i]!, oz = p[i + 1]!, dx = p[(i + 2) % n]! - ox, dz = p[(i + 3) % n]! - oz, l = Math.hypot(dx, dz)
-    // uv counts from the middle: the packed buffers reach 128 m to both sides
-    if (l > 0.2) new Frame(w, ox + dx / 2, oz + dz / 2, dx / l, dz / l).front(-l / 2, -0.5, l / 2, b.h, 0)
+    const ox = p[i]!, oz = p[i + 1]!, dx = p[(i + 2) % n]! - ox, dz = p[(i + 3) % n]! - oz, l = Math.hypot(dx, dz), columns = Math.min(60, Math.max(1, Math.round(l / 3.2)))
+    if (l < 0.2) continue
+    w.dirt = Math.min(1, l / columns / 8); w.ao = b.floors / 255; w.warm = columns / 255; w.e2 = 1 / 255; w.e3 = 0
+    const at = (u: number, y: number): number => w.add(ox + dx * u, y, oz + dz * u, -dz / l, 0, dx / l, u * columns, (y - 0.15) / rise), a = at(0, -0.5)
+    at(1, -0.5); at(1, b.h); at(0, b.h); w.quad(a)
   }
+  w.calm()
   w.paint(b.roof === 'tiled' ? MAT.tiles : MAT.farDeck, b.roof === 'tiled' ? [0.67, 0.46, 0.35] : [0.7, 0.7, 0.7], hash(seed, 1) % 4, seed)
   const first = w.count
   for (let i = 0; i < n; i += 2) w.add(p[i]!, b.h, p[i + 1]!, 0, 1, 0, (p[i]! - o.x) * cos + (p[i + 1]! - o.z) * sin, -(p[i]! - o.x) * sin + (p[i + 1]! - o.z) * cos)
   const t = triangulate(p)
   for (let i = 0; i < t.length; i += 3) w.tri(first + t[i]!, first + t[i + 1]!, first + t[i + 2]!)
 }
+/** what the shader takes a house for: flats, tower, offices and shops, villa, works */
+export const KIND: Record<Building['kind'], number> = { slab: 0, tower: 1, public: 2, commercial: 2, villa: 3, industrial: 4, kiosk: 4 }

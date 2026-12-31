@@ -47,29 +47,29 @@ webp('textures/water_n.webp'); sky = strict(data('textures/sky/sky.json'), 'sky.
 # ---- cars: what the simulation reads and what is drawn are the same
 kinds = strict(data('vehicles/vehicles.json'), 'vehicles.json')['kinds']; assert list(kinds) == const('src/contracts.ts', r"VEHICLES = \[(.*?)\]").replace("'", '').split(', ')
 true = dict(hatchback=(3.5, 4.4), sedan=(4.4, 4.9), suv=(4.3, 4.9), van=(4.6, 6), pickup=(5, 5.5), taxi=(4.4, 4.9), bus=(11, 12.5), truck=(6, 8), scooter=(1.7, 2.1))
-about, far = meshes('vehicles/cars.bin'); _, near = meshes('vehicles/cars_near.bin'); models = about['models']; w, h, layers = blocks('vehicles/pictures.bin'); assert layers == 1 + max(m['layer'] for m in models) and len(models) == int(const('src/view/objects/vehicles.ts', r'MODELS = (\d+)')) and {m['kind'] for m in models} == set(kinds)
+about, box = meshes('vehicles/cars_far.bin'); _, far = meshes('vehicles/cars.bin'); _, near = meshes('vehicles/cars_near.bin'); models = about['models']; w, h, layers = blocks('vehicles/pictures.bin'); assert layers == 1 + max(m['layer'] for m in models) and len(models) == int(const('src/view/objects/vehicles.ts', r'MODELS = (\d+)')) and {m['kind'] for m in models} == set(kinds)
 for k, v in kinds.items():
     for m in [v] + v.get('variants', []):
         drawn = next(d for d in models if d['kind'] == k and d['picture'] == m['picture']); assert drawn['size'][:3] == [m['width'], m['height'], m['length']] and [x[:3] for x in drawn['wheels']] == [[x['x'], x['y'], x['z']] for x in m['wheels']] and [x[3] < 0 for x in drawn['wheels']] == [x['steer'] for x in m['wheels']], (k, m['picture'])
         assert webp(m['picture']) == (1024, 1024) and os.path.exists(f'{PUB}/{m["file"]}'); assert true[k][0] <= m['length'] <= true[k][1], (k, m['length']); assert len(m['wheels']) == (2 if k == 'scooter' else 4) and any(x['steer'] for x in m['wheels']) and not all(x['steer'] for x in m['wheels']); assert all(abs(x['y'] - x['radius']) < .03 for x in m['wheels']), 'wheels on the ground'
         assert all(abs(p['x']) < m['width'] / 2 + .1 and abs(p['z']) < m['length'] / 2 and 0 <= p['y'] < m['height'] for p in m['places']), k
 for m in models: n = m['name']; assert near[f'{n}/0'] <= 7000 and far[f'{n}/1'] <= 1850 and far[f'{n}/2'] <= 450 and far[f'{n}/3'] <= 110, n
-assert far['boxes'] == 20 and len([p for p in kinds['pickup']['places'] if p['kind'] == 'bed']) == 2 and all(any(p['kind'] == 'window' for p in kinds[k]['places']) for k in ('sedan', 'suv'))
+assert box == {'boxes': 20} and len([p for p in kinds['pickup']['places'] if p['kind'] == 'bed']) == 2 and all(any(p['kind'] == 'window' for p in kinds[k]['places']) for k in ('sedan', 'suv'))
 
 # ---- trees: the program that took the pictures and the one that shows them agree
 about, simple = meshes('trees/trees.bin'); _, fine = meshes('trees/trees_near.bin'); code, photos = 'src/view/objects/trees.ts', 'tools/models/trees_far.py'; page = tuple(about['page'])
-assert blocks('trees/far.bin') == (*page, 2) and webp('trees/far_a.webp') == webp('trees/far_b.webp') == page and blocks('trees/leaves.bin')[2] == 1 and webp('trees/leaves.webp') == (1024, 1024)
+assert blocks('trees/far.bin') == (*page, 1) and webp('trees/far.webp') == page and blocks('trees/leaves.bin')[2] == 1 and webp('trees/leaves.webp') == (1024, 1024)
 views = int(const(photos, r'AZ, EL, EDGE = (\d+)')); assert views == int(const(code, r'VIEWS = (\d+)')) and const(photos, r'EL, EDGE = \d+, \((.*?)\)') == const(code, r'HEIGHTS = \[(.*?)\]')
 for s in (f'{s}_{k}' for s in SPECIES for k in (0, 1)):
     assert fine[s] <= 3000 and simple[s] <= 420 and len(about['shapes'][s]) == 2, s
-    for half, low, high, x, y, w, h in about['shapes'][s]: assert half > .5 and high > 1 > low and 0 <= x and x + views * w <= page[0] and 0 <= y and y + h <= page[1], s
+    for half, low, high, x, y, w, h in about['shapes'][s]: assert half > .5 and high > 1 > low and 0 <= x and x + views * w <= page[0] and 0 <= y and y + h <= page[1] / 2, s
 
 # ---- things
 info, g = meshes('props/things.bin'); assert set(info) == set(STREET + ROOF) and all(info[n]['roof'] == (n in ROOF) for n in info) and webp('props/atlas.webp') and blocks('props/atlas.bin')[2] == 16 and len(info) == int(const('src/view/objects/props.ts', r'THINGS = (\d+)'))
 for n in info: assert g[f'{n}/0'] <= 900 and g[f'{n}/1'] <= 110, (n, g[f'{n}/0'], g[f'{n}/1'])
 
 # ---- what a phone has to fetch
-start = ['vehicles/vehicles.json', 'vehicles/cars.bin', 'vehicles/pictures.bin', 'trees/trees.bin', 'trees/leaves.bin', 'trees/far.bin', 'props/things.bin', 'props/atlas.bin']; later = ['trees/trees_near.bin']; packed = lambda names: sum(len(gzip.compress(data(n), 6)) for n in names) / 1e6
+start = ['vehicles/vehicles.json', 'vehicles/cars_far.bin', 'trees/trees.bin', 'trees/far.bin']; later = ['vehicles/cars.bin', 'vehicles/pictures.bin', 'trees/leaves.bin', 'trees/trees_near.bin', 'props/things.bin', 'props/atlas.bin']; packed = lambda names: sum(len(gzip.compress(data(n), 6)) for n in names) / 1e6
 assert packed(start + later) < 3, 'too much for a phone'; assert size('textures') < 9 and size('vehicles') + size('trees') + size('props') < 12, 'too much to download'
 left = [f for d, _, fs in os.walk(PUB) for f in fs if (f.endswith('.tmp') or f.endswith('.glb')) and any(k in d for k in ('textures', 'vehicles', 'trees', 'props'))]; assert not left or '--old' in sys.argv, left
 print('all good:', ', '.join(f'{k} {size(k):.2f} MB' for k in ('textures', 'vehicles', 'trees', 'props')), f'; a phone fetches {packed(start):.2f} MB of cars, trees and things before the start and {packed(later):.2f} MB later')

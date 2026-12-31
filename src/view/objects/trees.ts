@@ -5,10 +5,10 @@
  */
 import * as THREE from 'three'
 import type { CityData } from '../../contracts.ts'
-import { loadBlocks } from '../../load/blocks.ts'
+import { loadBlocks, loadFlat } from '../../load/blocks.ts'
 import { surfaceMaterial } from '../surface.ts'
-import { Field, PLACE, type Level, type Model } from './field.ts'
-import { loadMeshes, loadPicture, type Options } from './files.ts'
+import { Field, PLACE, type Level } from './field.ts'
+import { loadMeshes, loadPicture, once, settled, type Options } from './files.ts'
 
 type Rgb = [number, number, number]
 interface Species {
@@ -32,11 +32,11 @@ const SPECIES: Record<string, Species> = {
   hedge: { dark: [0.014, 0.025, 0.009], light: [0.072, 0.108, 0.031], young: [0.11, 0.12, 0.036], through: 0.2, gloss: 0.55, mood: 0.5, middle: 0.65, radius: 1.3, top: 1.3, wide: 0.9 },
 }
 const BUDGET = { phone: 150_000, computer: 320_000 }
-/** pixels a metre: single leaves from the first on (sooner on a computer), simple cards from the second, below that the picture; low things later */
+/** pixels a metre: single leaves from the first on (sooner on a computer), simple cards from the second, below that the picture down to the third; low things later */
 const FROM = { phone: [20, 8.5, 0], computer: [14, 8.5, 0] }, FROM_LOW = [38, 14, 0.45]
 /** places in the files are parts of so many metres; the pictures from far: directions round the tree, heights of the camera in degrees (AZ, EL in trees_far.py) */
 const METRES = 16, VIEWS = 9, HEIGHTS = [36, 57] as const
-/** what trees.bin says about the pictures: page and margin in dots; for each shape and height half its width, lowest and highest point in metres, then left, top, width and height of its first picture in dots */
+/** what trees.bin says about the pictures: the size of the picture with both pages and the margin in dots; for each shape and height half its width, lowest and highest point in metres, then left, top, width and height of its first picture in dots */
 interface Far { page: [number, number]; edge: number; shapes: Record<string, [half: number, low: number, high: number, left: number, top: number, width: number, height: number][]> }
 
 const HEAD = 'varying vec4 vTint; varying vec3 vCrown; varying float vKind;'
@@ -75,7 +75,12 @@ vRight = right; vUp = up; vTo = to; N = normalize(vec3(0., 1., 0.) + .25 * to);
 `
 /** what a point of a tree is made of, close by from leaf and corners, far away from the pictures */
 const NEAR_LEAF = /* glsl */ `
-vec3 d = texture(tLeaf, LEAF_AT(vUv)).rgb; float matter = vColor.a, shade = vColor.r;
+#ifdef BLOCKS
+vec3 d = texture(tLeaf, vec3(vUv, 0.), -.35).rgb;
+#else
+vec3 d = texture(tLeaf, vUv).rgb;
+#endif
+float matter = vColor.a, shade = vColor.r;
 s.alpha = matter > .6 ? d.g : 1.;
 float tone = clamp(d.r * mix(.62, 1.3, vColor.b), 0., 1.2), young = smoothstep(.45, .95, d.b * .6 + vColor.b * .55);
 bool wood = matter < .4, dry = matter > .6 && matter < .9;
@@ -83,9 +88,11 @@ bool wood = matter < .4, dry = matter > .6 && matter < .9;
 s.normal = normalize(vNormal + .55 * (vec3(sfHash(floor(vCrown * 9.)), sfHash(floor(vCrown.zxy * 9.) + 5.), sfHash(floor(vCrown.yzx * 9.) + 9.)) - .5) + (d.r - .5) * .35 * vec3(.3, 1., .2));
 `
 const FAR_LEAF = /* glsl */ `
-vec2 at = vView.xy, next = vView.zw; float level = clamp(log2(max(length(dFdx(at) * PAGE), length(dFdy(at) * PAGE)) + 1e-6) - .4, 0., 2.4); // a little sharper than the rule says
-vec3 a = FAR_A(at), b = FAR_B(at);
-if (vMelt > .01) { vec3 a2 = FAR_A(next), b2 = FAR_B(next); float w = vMelt * b2.g / max(vMelt * b2.g + (1. - vMelt) * b.g, 1e-3); a = mix(a, a2, w); b = vec3(mix(b.r, b2.r, w), mix(b.g, b2.g, vMelt), mix(b.b, b2.b, w)); }
+vec2 at = vView.xy, next = vView.zw, page = vec2(textureSize(tFar, 0)); const vec2 below = vec2(0., .5);
+// a little sharper than the rule says
+float level = clamp(log2(max(length(dFdx(at) * page), length(dFdy(at) * page)) + 1e-6) - .4, 0., 2.4);
+vec3 a = textureLod(tFar, at, level).rgb, b = textureLod(tFar, at + below, level).rgb;
+if (vMelt > .01) { vec3 a2 = textureLod(tFar, next, level).rgb, b2 = textureLod(tFar, next + below, level).rgb; float w = vMelt * b2.g / max(vMelt * b2.g + (1. - vMelt) * b.g, 1e-3); a = mix(a, a2, w); b = vec3(mix(b.r, b2.r, w), mix(b.g, b2.g, vMelt), mix(b.b, b2.b, w)); }
 s.alpha = b.g; float shade = min(a.g * 1.22 + .03, 1.), tone = a.r * 1.2, young = clamp(a.b * 2. - 1., 0., 1.); bool wood = a.b < .18, dry = a.b < .42 && !wood;
 vec2 e = b.rb * 2. - 1.; s.normal = normalize(vRight * e.x + vUp * e.y + vTo * sqrt(max(1. - dot(e, e), .04)));
 `
@@ -103,110 +110,98 @@ s.albedo = leaf * mix(.17, .98, shade); s.ao = mix(.12, 1., shade);
 #ifndef SF_HEAT
 s.roughness = wood ? .9 : dry ? .8 : uGloss[species]; s.translucency = wood ? 0. : dry ? .15 : trait.w;
 #endif
-#if defined(SF_HEAT) || !defined(SF_MAPS)
+#ifdef SF_HEAT
 // by day leaves drink and stay cooler than the air, most of all in the shade; by night they keep the air's temperature. Wood keeps a little of the day
 s.heat = wood ? -.5 : mix(-2.9 + .8 * tone, .5 + .5 * shade, sfNight); s.sunWarm = wood ? 6. : 3.; s.mirror = .015;
 #endif
 `
 
-/** how the pictures are read: phones have them as blocks, both pages in one array */
-const BLOCKS = /* glsl */ `
-#ifdef BLOCKS
-uniform mediump sampler2DArray tLeaf, tFar;
-#define LEAF_AT(uv) vec3(uv, 0.)
-#define FAR_A(at) textureLod(tFar, vec3(at, 0.), level).rgb
-#define FAR_B(at) textureLod(tFar, vec3(at, 1.), level).rgb
-#define PAGE vec2(textureSize(tFar, 0).xy)
-#else
-uniform sampler2D tLeaf, tFarA, tFarB;
-#define LEAF_AT(uv) uv
-#define FAR_A(at) textureLod(tFarA, at, level).rgb
-#define FAR_B(at) textureLod(tFarB, at, level).rgb
-#define PAGE vec2(textureSize(tFarA, 0))
-#endif
-`
-const all = Object.values(SPECIES), names = Object.keys(SPECIES), shapes = names.flatMap((n) => [`${n}_0`, `${n}_1`])
+/** every species comes in two shapes */
+const all = Object.values(SPECIES), names = Object.keys(SPECIES), shapes = names.flatMap((n) => [`${n}_0`, `${n}_1`]), kinds = all.flatMap((s) => [s, s])
 
 export class Trees {
   readonly object = new THREE.Group()
   private field!: Field
-  private readonly models: Model[] = []
   /** so many trees of the city stand here already */
   private known = 0
-  private readonly pictures: Record<'tLeaf' | 'tFar' | 'tFarA' | 'tFarB', THREE.IUniform<THREE.Texture | null>> = { tLeaf: { value: null }, tFar: { value: null }, tFarA: { value: null }, tFarB: { value: null } }
+  private readonly tLeaf: THREE.IUniform<THREE.Texture | null> = { value: null }
+  private readonly tFar: THREE.IUniform<THREE.Texture | null> = { value: null }
   private readonly places = { uSize: { value: Array.from({ length: shapes.length * 2 }, () => new THREE.Vector3()) }, uCell: { value: Array.from({ length: shapes.length * 2 }, () => new THREE.Vector4()) }, uEdge: { value: new THREE.Vector2() } }
   private readonly close: ReturnType<typeof surfaceMaterial>
   private readonly wide: ReturnType<typeof surfaceMaterial>
 
   private static ready: Trees | null = null
-  private constructor(private readonly options: Options) {
-    const v3 = (k: 'dark' | 'light' | 'young') => all.map((s) => new THREE.Vector3(...s[k])), { tLeaf, tFar, tFarA, tFarB } = this.pictures, blocks: Record<string, number> = options.blocks ? { BLOCKS: 1 } : {}
+  private readonly options: Required<Options>
+  private constructor(options: Options) {
+    this.options = settled(options)
+    const v3 = (k: 'dark' | 'light' | 'young') => all.map((s) => new THREE.Vector3(...s[k])), { tLeaf, tFar, options: { blocks } } = this
     const colours = {
       uDark: { value: v3('dark') }, uLight: { value: v3('light') }, uYoung: { value: v3('young') }, uGloss: { value: all.map((s) => s.gloss) },
       uTrait: { value: all.map((s) => new THREE.Vector4(s.mood, s.dead ?? 2, s.flower ?? -1, s.through)) },
     }
-    const palette = `uniform vec3 uDark[8], uLight[8], uYoung[8]; uniform vec4 uTrait[8]; uniform float uGloss[8]; ${BLOCKS}`
-    this.close = surfaceMaterial({ name: 'trees', world: true, cutout: 0.42, defines: blocks, uniforms: { tLeaf, ...colours }, vertexHead: `${PLACE} uniform float sfTime; ${HEAD}`, vertex: near, fragmentHead: `${HEAD} ${palette}`, surface: NEAR_LEAF + LEAF })
+    const palette = `uniform vec3 uDark[8], uLight[8], uYoung[8]; uniform vec4 uTrait[8]; uniform float uGloss[8];`
+    this.close = surfaceMaterial({ name: 'trees', world: true, cutout: 0.42, ...(blocks ? { defines: { BLOCKS: 1 } } : {}), uniforms: { tLeaf, ...colours }, vertexHead: `${PLACE} uniform float sfTime; ${HEAD}`, vertex: near, fragmentHead: `${HEAD} ${palette} uniform mediump ${blocks ? 'sampler2DArray' : 'sampler2D'} tLeaf;`, surface: NEAR_LEAF + LEAF })
     // both sides of a leaf are lit like the crown it belongs to, so its normal must not be turned round
     this.close.material.side = THREE.DoubleSide
     const FAR_HEAD = 'varying vec4 vView; varying float vMelt; varying vec3 vRight, vUp, vTo;', of = (f: (a: number) => number, i: 0 | 1): string => f(THREE.MathUtils.degToRad(HEIGHTS[i])).toFixed(5)
     this.wide = surfaceMaterial({
-      name: 'far trees', world: true, cutout: 0.42, defines: { ...blocks, VIEWS: VIEWS.toFixed(1), SIN0: of(Math.sin, 0), SIN1: of(Math.sin, 1), COS0: of(Math.cos, 0), COS1: of(Math.cos, 1) },
+      name: 'far trees', world: true, cutout: 0.42, defines: { VIEWS: VIEWS.toFixed(1), SIN0: of(Math.sin, 0), SIN1: of(Math.sin, 1), COS0: of(Math.cos, 0), COS1: of(Math.cos, 1) },
       uniforms: {
-        tFar, tFarA, tFarB, ...this.places, ...colours,
+        tFar, ...this.places, ...colours,
         /** top of the crown, half its width, height of its middle */
         uBody: { value: all.flatMap((s) => { const b = new THREE.Vector3(s.top, s.wide, (s.top + Math.max(s.top - 2 * s.wide, 0)) / 2); return [b, b] }) },
       },
-      vertexHead: `${PLACE} ${HEAD} ${FAR_HEAD} uniform vec3 uSize[${shapes.length * 2}], uBody[${shapes.length}]; uniform vec4 uCell[${shapes.length * 2}]; uniform vec2 uEdge;`, vertex: far, fragmentHead: `${HEAD} ${FAR_HEAD} ${palette}`, surface: FAR_LEAF + LEAF,
+      vertexHead: `${PLACE} ${HEAD} ${FAR_HEAD} uniform vec3 uSize[${shapes.length * 2}], uBody[${shapes.length}]; uniform vec4 uCell[${shapes.length * 2}]; uniform vec2 uEdge;`, vertex: far, fragmentHead: `${HEAD} ${FAR_HEAD} ${palette} uniform mediump sampler2D tFar;`, surface: FAR_LEAF + LEAF,
     })
   }
 
   /** makes the materials before any file is here, so that their shaders are built in the meantime; `load` keeps them */
   static early(options: Options): void { Trees.ready = new Trees(options) }
 
+  /** What the wide view needs. The rest is asked for when the first picture is drawn (`finish`); only a computer waits for it. */
   static async load(base: string, city: CityData, options: Options = {}): Promise<Trees> {
-    const made = Trees.ready ?? new Trees(options), { blocks } = made.options, { tLeaf, tFar, tFarA, tFarB } = made.pictures; Trees.ready = null
-    const picture = (f: string, size = 0) => loadPicture(`${base}trees/${f}.webp`, { linear: true, size }), clamp = { wrap: THREE.ClampToEdgeWrapping }
-    const [{ about, shapes: simple }] = await Promise.all([
-      loadMeshes<Far>(`${base}trees/trees.bin`, METRES),
-      ...(blocks ? [loadBlocks(`${base}trees/leaves.bin`, { anisotropy: 2 }).then((t) => { tLeaf.value = t }), loadBlocks(`${base}trees/far.bin`, clamp).then((t) => { tFar.value = t })]
-        : [picture('leaves', made.options.phone ? 512 : 0).then((t) => { tLeaf.value = t }), picture('far_a').then((t) => { tFarA.value = t }), picture('far_b').then((t) => { tFarB.value = t })]),
-    ])
-    made.plant(city, about, simple)
-    if (!blocks) await made.finish(base)
+    const made = Trees.ready ?? new Trees(options), { phone, blocks } = made.options; Trees.ready = null; made.base = base
+    const [{ about: { page: [w, h], edge, shapes: views }, shapes: simple }, picture] = await Promise.all([
+      loadMeshes<Far>(`${base}trees/trees.bin`, METRES), blocks ? loadFlat(`${base}trees/far.bin`, { wrap: THREE.ClampToEdgeWrapping }) : loadPicture(`${base}trees/far.webp`, { linear: true }),
+    ]), { uSize, uCell, uEdge } = made.places
+    made.tFar.value = picture
+    uEdge.value.set(edge / w, edge / h)
+    shapes.forEach((n, i) => views[n]!.forEach(([half, low, high, left, top, width, height], k) => { uSize.value[i * 2 + k]!.set(half, low, high); uCell.value[i * 2 + k]!.set(left / w, top / h, width / w, height / h) }))
+    const card = new THREE.PlaneGeometry(2, 1).translate(0, 0.5, 0), flat: Level = { geometry: card, ...made.wide }; card.setAttribute('color', new THREE.BufferAttribute(new Float32Array(16).fill(1), 4))
+    made.simple = shapes.map((n) => ({ geometry: simple[n]!, ...made.close, order: 1 }))
+    made.field = new Field(kinds.map((s) => ({ levels: [null, null, flat], from: [Infinity, Infinity, made.from(s)[2]!], middle: s.middle, radius: s.radius })), phone ? BUDGET.phone : BUDGET.computer, 'trees')
+    made.object.add(made.field.object); made.grow(city)
+    if (!blocks) await made.finish()
     return made
   }
 
-  private plant(city: CityData, { page: [w, h], edge, shapes: views }: Far, simple: Record<string, THREE.BufferGeometry>): void {
-    const { uSize, uCell, uEdge } = this.places, { phone } = this.options
-    uEdge.value.set(edge / w, edge / h)
-    shapes.forEach((n, i) => views[n]!.forEach(([half, low, high, left, top, width, height], k) => { uSize.value[i * 2 + k]!.set(half, low, high); uCell.value[i * 2 + k]!.set(left / w, top / h, width / w, height / h) }))
-    const card = new THREE.PlaneGeometry(2, 1).translate(0, 0.5, 0), picture: Level = { geometry: card, ...this.wide }; card.setAttribute('color', new THREE.BufferAttribute(new Float32Array(16).fill(1), 4))
-    for (const n of shapes) {
-      const s = SPECIES[n.slice(0, -2)]!, [, second, third] = s.top < 2 ? FROM_LOW : FROM[phone ? 'phone' : 'computer']
-      // single leaves come later (`finish`)
-      this.models.push({ levels: [null, { geometry: simple[n]!, ...this.close }, picture], from: [Infinity, second!, third!], middle: s.middle, radius: s.radius })
-    }
-    this.field = new Field(this.models, phone ? BUDGET.phone : BUDGET.computer, 'trees'); this.object.add(this.field.object)
-    this.grow(city)
+  private from(s: Species): number[] { return s.top < 2 ? FROM_LOW : FROM[this.options.phone ? 'phone' : 'computer'] }
+
+  private base = ''
+  private simple: Level[] = []
+  /** what is only seen from near by: leaves, first on simple trees, then on the detailed ones */
+  readonly finish = once('trees from near by', () => this.near())
+  private async near(): Promise<void> {
+    const { base, options: { phone, blocks }, simple, field, close } = this, fine = loadMeshes(`${base}trees/trees_near.bin`, METRES)
+    this.tLeaf.value = await (blocks ? loadBlocks(`${base}trees/leaves.bin`, { anisotropy: 2 }) : loadPicture(`${base}trees/leaves.webp`, { linear: true, size: phone ? 512 : 0 }))
+    simple.forEach((level, i) => field.bring(i, 1, level, this.from(kinds[i]!)[1]!))
+    const { shapes: detailed } = await fine
+    shapes.forEach((n, i) => field.bring(i, 0, { geometry: detailed[n]!, ...close, order: 1, thrower: simple[i]!.geometry }, this.from(kinds[i]!)[0]!))
   }
 
   /** the trees that have come to the end of the list since the last time */
   grow(city: CityData): void {
-    const from = this.known, count = this.known = city.trees.length, things = new Float32Array((count - from) * 8), kinds = city.species.map((s) => Math.max(0, names.indexOf(s)))
+    const from = this.known, count = this.known = city.trees.length, things = new Float32Array((count - from) * 8), species = city.species.map((s) => Math.max(0, names.indexOf(s)))
     for (let i = from; i < count; i++) {
       const t = city.trees[i]!, seed = (i * 0.61803399) % 1, o = (i - from) * 8
-      things[o] = t[0]; things[o + 1] = 0.12; things[o + 2] = t[1]; things[o + 3] = t[4]; things[o + 4] = t[3] * (0.7 + 0.36 * ((i * 0.75487767) % 1)); things[o + 5] = seed; things[o + 6] = kinds[t[2]]! * 2 + ((seed * 7) % 1 < 0.5 ? 0 : 1)
+      things[o] = t[0]; things[o + 1] = 0.12; things[o + 2] = t[1]; things[o + 3] = t[4]; things[o + 4] = t[3] * (0.7 + 0.36 * ((i * 0.75487767) % 1)); things[o + 5] = seed; things[o + 6] = species[t[2]]! * 2 + ((seed * 7) % 1 < 0.5 ? 0 : 1)
     }
     this.field.add(things)
   }
 
-  /** the detailed trees; the game can start without them, they are only seen from near by */
-  async finish(base: string): Promise<void> {
-    const { shapes: fine } = await loadMeshes(`${base}trees/trees_near.bin`, METRES), { phone } = this.options
-    shapes.forEach((n, i) => this.field.bring(i, { geometry: fine[n]!, ...this.close, thrower: this.models[i]!.levels[1]!.geometry }, (SPECIES[n.slice(0, -2)]!.top < 2 ? FROM_LOW : FROM[phone ? 'phone' : 'computer'])[0]!))
-  }
-
   /** the wind comes from `sfTime`, which all materials share */
-  update(camera: THREE.PerspectiveCamera, pixelsPerMetre: (distance: number) => number, _time?: number): void { this.field.update(camera, pixelsPerMetre) }
+  update(camera: THREE.PerspectiveCamera, pixelsPerMetre: (distance: number) => number, _time?: number): void {
+    void this.finish()
+    this.field.update(camera, pixelsPerMetre)
+  }
 }

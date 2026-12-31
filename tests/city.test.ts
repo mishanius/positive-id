@@ -4,14 +4,57 @@ import test from 'node:test'
 import type { CityData } from '../src/contracts.ts'
 import { detail } from '../src/view/city/detail.ts'
 import { findPlans, Footprints, makeDesign, type Design, type Site } from '../src/view/city/design.ts'
+import { eachLine, kerbs, type Lines } from '../src/view/city/lines.ts'
 import { MeshWriter } from '../src/view/city/mesh.ts'
-import { signedArea, triangulate, inset } from '../src/view/city/poly.ts'
 import { outer } from '../src/view/city/outer.ts'
+import { signedArea, triangulate, inset } from '../src/view/city/poly.ts'
 import { roofPlan } from '../src/view/city/roof.ts'
+import { Sections } from '../src/view/city/sections.ts'
 import { caster, distant, simple, things, wide } from '../src/view/city/simple.ts'
+import { inputs, made, MAP, OUT, STEPS, type Step } from '../tools/city/inputs.ts'
+import { SectionWriter } from '../tools/city/write.ts'
 
-const file = new URL('../public/world/city.json', import.meta.url)
-const data: CityData = JSON.parse(fs.readFileSync(file, 'utf8'))
+const data: CityData = JSON.parse(fs.readFileSync(`${MAP}/city.json`, 'utf8')), open = (name: string): Sections => { const b = fs.readFileSync(`${OUT}/${name}.bin`); return new Sections(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer, name) }
+
+for (const step of Object.keys(STEPS) as Step[]) test(`public/city is not older than what it is made of: ${step}`, () => {
+  assert.equal(made()[step], inputs(step), `the city has to be finished again: ${STEPS[step].how}`)
+})
+
+test('a list comes back from the file as it was', () => {
+  const w = new SectionWriter('here'), n = 300, dice = (k: number): number => ((k * 7919 + 13) % 65537) - 32768
+  const lists = { i8: Int8Array.from({ length: n }, (_, i) => dice(i)), u8: Uint8Array.from({ length: n }, (_, i) => dice(i)), i16: Int16Array.from({ length: n }, (_, i) => dice(i)), u16: Uint16Array.from({ length: n }, (_, i) => dice(i)), u32: Uint32Array.from({ length: n }, (_, i) => Math.abs(dice(i) * 70001)), f32: Float32Array.from({ length: n }, (_, i) => Math.round(dice(i) * 0.4) * 0.01) }
+  for (const [k, a] of Object.entries(lists)) { w.list(`${k} raw`, a, 1, { raw: true }); w.list(k, a, 3, k === 'f32' ? { step: 0.01 } : {}) }
+  w.list('apart', lists.u8, 4, { apart: true })
+  const file = w.file(), s = new Sections(file.buffer.slice(0) as ArrayBuffer)
+  assert.equal(s.head.stamp, 'here')
+  for (const [k, a] of Object.entries(lists)) { assert.deepEqual(s.get(k), a, k); assert.deepEqual(s.get(`${k} raw`), a, `${k} raw`) }
+  assert.deepEqual(s.get('apart'), lists.u8)
+})
+
+test('the page counts the same lines as the maps that point to them', () => {
+  const s = open('ground'), l: Lines = { points: s.get('lines.points'), runs: s.get('lines.runs'), kinds: s.get('lines.kinds'), sets: s.head.numbers['lines.sets']! }, near = s.get<Uint16Array>('nearest'), n = near.length / 3, side = Math.sqrt(n), cell = 1408 / side
+  const lines: { set: number; d(x: number, z: number): number }[] = [{ set: -1, d: () => 0 }]
+  const last = eachLine(l, ({ ax, az, bx, bz, set }) => { const dx = bx - ax, dz = bz - az; lines.push({ set, d: (x, z) => { const t = Math.min(1, Math.max(0, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz))); return Math.hypot(x - ax - dx * t, z - az - dz * t) } }) })
+  let seen = 0
+  near.forEach((id, i) => {
+    if (!id || i % 37) return
+    const at = i % n, line = lines[id]!
+    assert.ok(id <= last && line.set === Math.floor(i / n), `line ${id} of ${last} in map ${Math.floor(i / n)}`)
+    assert.ok(line.d(((at % side) + 0.5) * cell - 704, (Math.floor(at / side) + 0.5) * cell - 704) < 7.7); seen++
+  })
+  assert.ok(seen > 5000)
+  const k = kerbs(l), corners = k.geometry.getAttribute('position').count
+  assert.ok(corners > 40000 && (k.geometry.getIndex()!.array as Uint32Array).every((i) => i < corners)); assert.equal(k.ranges.reduce((a, r) => a + r.count, 0), k.geometry.getIndex()!.count)
+})
+
+test('every house of the map has its far form in the files', () => {
+  const near = data.buildings.filter((b) => b.near).length, houses = open('houses').ranges('houses'), ring = open('ring'), numbers = ring.get<Float32Array>('numbers')
+  assert.equal(houses.length, near)
+  houses.forEach((q, i) => { const p = data.buildings[i]!.p; assert.ok(q.count > 0 && Math.hypot(p[0]! - q.x, p[1]! - q.z) < q.r + 2, `house ${i}`) })
+  const inner = data.buildings.filter((b) => !b.near && Math.hypot(b.p[0]!, b.p[1]!) < (data.reach ?? 1600) + 120).length
+  assert.ok(numbers.length / 4 > inner - 5 && numbers.length / 4 <= inner)
+  for (let i = 0; i < numbers.length; i += 4) assert.equal(data.buildings[numbers[i + 1]!]!.floors, numbers[i + 2])
+})
 
 test('the outline tools keep the order of the corners', () => {
   const square = [0, 0, 10, 0, 10, -10, 0, -10]
@@ -20,7 +63,7 @@ test('the outline tools keep the order of the corners', () => {
   assert.equal(triangulate(square).length, 6)
 })
 
-test('every house near by can be built, in both levels, with sound triangles', () => {
+test('every house near by can be built, in all forms, with sound triangles', () => {
   const prints = new Footprints(data.buildings), plans = findPlans(data.buildings), doors: Site['doors'] = new Map()
   for (const [x, z, heading, i] of data.entrances) doors.set(i, [...(doors.get(i) ?? []), { x, z, heading }])
   const site: Site = { built: (x, z) => prints.at(x, z) >= 0, soft: () => true, plan: (i) => plans[i]!, doors }

@@ -7,7 +7,7 @@ import { SHADE } from './fx/cloud.ts'
 import { Pass, type Target } from './pass.ts'
 import { shared } from './surface.ts'
 
-export const MARKS = 12, SMOKES = 4
+export const MARKS = 12, SMOKES = 6
 
 const shader = /* glsl */ `
 uniform sampler2D tColour, tDepth; uniform vec4 uLens;
@@ -52,9 +52,9 @@ void main() {
     vec3 side = abs(up.y) > .7 ? vec3(1., 0., 0.) : vec3(0., 1., 0.), a = normalize(cross(side, up)), b = cross(up, a); vec2 q = vec2(dot(v, a), dot(v, b)); float turn = atan(q.y, q.x), seed = float(i) * 17.3 + uMark[i].x, flat_ = smoothstep(.55, .12, abs(h));
     // streaks away from the middle, torn edges, and pale dust farther out
     float rays = noise(vec2(turn * 7. + seed, r * 1.3)) * .6 + noise(vec2(turn * 19. + seed, r * 2.)) * .4, spots = cloudy(q * 2.3 + seed);
-    float black = smoothstep(1.05, .12, r + (rays - .5) * .3 + (spots - .5) * .8) * flat_, pale = smoothstep(3., .7, r + (rays - .5) * 1.5) * flat_ * (.45 + .55 * spots);
+    float black = smoothstep(1.15, .1, r + (rays - .5) * .95 + (spots - .5) * .25) * (.62 + .38 * smoothstep(.3, .6, noise(q * 9. + seed))) * flat_, pale = smoothstep(3., .7, r + (rays - .5) * 1.5) * flat_ * (.45 + .55 * spots);
 #ifdef DAY
-    float l = dot(c.rgb, vec3(.2126, .7152, .0722)); c.rgb = mix(c.rgb, l * vec3(1.12, 1., .86) * 1.12 + .004, pale * .42); c.rgb *= mix(1., mix(.2, .5, spots), black * .92);
+    float l = dot(c.rgb, vec3(.2126, .7152, .0722)); c.rgb = mix(c.rgb, l * vec3(1.12, 1., .86) * 1.12 + .004, pale * .42); c.rgb *= mix(1., mix(.24, .55, spots), black * .88);
 #else
     // the ground cools slowly, in spots
     float age = uMarkUp[i].w; c.r += flat_ * (black * (26. * exp(-age / 7.) + 9. * exp(-age / 60.) + 1.5) * (.5 + spots) + 60. * exp(-age / 1.6) * smoothstep(.55, .1, r) + pale * 1.2 * exp(-age / 20.));

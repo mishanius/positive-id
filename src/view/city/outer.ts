@@ -8,14 +8,13 @@ import { Frame, MAT, type MeshWriter, type RGB } from './mesh.ts'
 import { boxAround, clean, edgeDistance, inside, mainAxis, triangulate } from './poly.ts'
 import { hash, part, Rand } from './rand.ts'
 import { CLAY, rectangles, slope, SLOPE, sound } from './roof.ts'
-
-const KIND: Record<Building['kind'], number> = { slab: 0, tower: 1, public: 2, commercial: 2, villa: 3, industrial: 4, kiosk: 4 }
+import { KIND } from './simple.ts'
 
 /** `t`: the shadow, positions only. The dice are those of makeDesign, so the house keeps its colours and its kind of roof when it comes close. */
 export function outer(w: MeshWriter, t: MeshWriter, b: Building, index: number, plan: number): void {
   const p = clean(b.p), n = p.length
   if (n < 6) return
-  const own = hash(index, Math.floor(b.seed * 1e6)), seed = own & 0xffff, r = new Rand(hash(own, 6)), s = makeStyle(b, new Rand(plan), new Rand(own)), tiled = b.roof === 'tiled' && !new Rand(hash(own, 91)).chance(0.2)
+  const own = hash(index, Math.floor(b.seed * 1e6)), seed = own & 0xffff, r = new Rand(hash(own, 6)), s = makeStyle(b, new Rand(plan), new Rand(own)), tiled = b.roof === 'tiled'
   const base = 0.15, rise = Math.min(5.5, Math.max(2.7, (b.h - 1) / Math.max(1, b.floors))), deck = base + rise * b.floors
   // the top of a tower stands back, once or twice
   const steps: { p: number[]; from: number; to: number }[] = [{ p, from: 0, to: b.floors }]

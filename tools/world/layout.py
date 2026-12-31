@@ -10,10 +10,11 @@ import crossings
 import lanes
 import parking
 import roads
-from geo import CLOSE, NEAR, RING, ROUND, areas, lines, polygons, quarter, sea, seed_of, union, ways
+import survey
+from geo import CLOSE, NEAR, RING, ROUND, areas, lines, polygons, sea, seed_of, union, ways
 
 WORLD = box(-15000, -15000, 15000, 15000)
-FOOT = {'footway': 2.4, 'path': 2.0, 'pedestrian': 6.0, 'steps': 3.0, 'cycleway': 2.6, 'corridor': 2.4}
+FOOT = {'footway': 2.4, 'path': 2.0, 'pedestrian': 6.0, 'steps': 3.0, 'cycleway': 2.6, 'corridor': 2.4, 'track': 2.8}
 FAR_ROADS = 4100.0
 # the walks by the sea are plain footways on the map. The first is the seaward edge of a paved walk this wide:
 BEACH_WALK, BEACH_WALK_WIDE = 617932495, 21.0
@@ -99,7 +100,7 @@ class Layout:
                                ).difference(union([solid, self.track]))
         self.beds = self.plant_beds(edge, inland, wide.difference(solid))
         self.foot = [f for f in self.foot if f.id not in (BEACH_WALK, SPORT_TRACK)]
-        self.path = union([f.shape.buffer(FOOT[f['highway']] / 2, quad_segs=4) for f in self.foot])
+        self.path = union([f.shape.buffer(FOOT[f['highway']] / 2, quad_segs=4) for f in self.foot + self.trails])
         square = [w for w in areas('highways') if w['highway'] in ('pedestrian', 'footway')] + [a for a in land if a['place'] == 'square']
         self.plaza = union([a.shape for a in square] + [self.promenade]
                            + [h.p.buffer(7, join_style='mitre') for h in near if h.kind == 'commercial'])
@@ -110,7 +111,7 @@ class Layout:
         self.apron = union([h.p.buffer(1.6, join_style='mitre') for h in near])
         homes = [h for h in near if h.kind in ('slab', 'tower', 'villa')]
         self.garden = union([h.p.buffer(16) for h in homes]).buffer(8).buffer(-8)
-        self.lawns, self.yards = self.plots(homes)
+        self.fresh, self.paved = survey.ground(survey.facts()['ground']['raster'])
         self.theatre()
         self.door_paths = Polygon()
         self.lay_market(290.0, -487.0)
@@ -123,23 +124,6 @@ class Layout:
             at = line.project(edge.interpolate(s))
             beds.append(shapely.ops.substring(line, at - 5.5, at + 5.5).buffer(1.9))
         return union([b for b in beds if walk.buffer(-0.8).contains(b)])
-
-    def plots(self, homes, frame=CLOSE):
-        """Every house has its own piece of ground: a lawn, a paved yard, or trees on bare earth (the rest)."""
-        cells = polygons(shapely.voronoi_polygons(shapely.multipoints([h.centre for h in homes]), extend_to=frame))
-        tree = shapely.STRtree(cells)
-        lawns, yards = [], []
-        for h in homes:
-            i = tree.query(h.centre, predicate='intersects')
-            if not len(i):
-                continue
-            r = seed_of(h.centre.x, h.centre.y, 15)
-            lawn, paved = (0.45, 0.35) if h.kind == 'villa' else (0.42, 0.15)
-            if not h.near:      # as it is in this quarter; under trees there is more grass than one sees from above
-                facts = quarter(h.centre.x, h.centre.y)
-                lawn, paved = min(0.4, 0.1 + facts[5] + 0.3 * facts[2]), 0.8 * facts[4]
-            (lawns if r < lawn else yards if r < lawn + paved else []).append(cells[i[0]])
-        return union(lawns).intersection(self.garden), union(yards).intersection(self.garden)
 
     def theatre(self) -> None:
         """The round open-air theatre in the park: a roofed stage in the middle, a coloured ring of seats, a paved rim with paths like spokes."""
@@ -216,8 +200,8 @@ class Layout:
             ('path', union([self.path, self.door_paths])),
             ('pavement', self.apron),
             ('sand', self.beach),
-            ('grass', union([self.park, self.field, self.lawns])),
-            ('plaza', union([self.school, self.yards])),
+            ('grass', union([self.field, self.fresh])),
+            ('plaza', self.paved),
             ('soil', CLOSE),
         ]
 

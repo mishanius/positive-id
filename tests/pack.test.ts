@@ -1,19 +1,21 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { answer, Pack } from '../src/load/pack.ts'
+import { answer, Pack, soon } from '../src/load/pack.ts'
 
 const bytes = (text: string): Uint8Array => new TextEncoder().encode(text)
 /** a pack as tools/pack/pack.mjs writes it */
-function made(files: [name: string, text: string, uses: number][]): Uint8Array {
-  const list = bytes(JSON.stringify(files.map(([name, text, uses]) => [name, bytes(text).length, uses]))), head = new Uint8Array(4)
+export function made(files: [name: string, text: string, uses: number][], next: string[] = []): Uint8Array {
+  const list = bytes(JSON.stringify([files.map(([name, text, uses]) => [name, bytes(text).length, uses]), next])), head = new Uint8Array(4)
   new DataView(head.buffer).setUint32(0, list.length, true)
   return Uint8Array.from([head, list, ...files.map(([, text]) => bytes(text))].flatMap((b) => [...b]))
 }
-/** what the line brings: pieces of any size, and no end when it breaks off */
-const line = (all: Uint8Array, piece: number, end = all.length): Promise<Response> => Promise.resolve(new Response(new ReadableStream({
+/** what the line brings: pieces of any size; it breaks off, or hangs */
+const line = (all: Uint8Array, piece: number, end = all.length, hangs = false): Promise<Response> => Promise.resolve(new Response(new ReadableStream({
   async start(c) {
     for (let at = 0; at < end; at += piece) { c.enqueue(all.slice(at, Math.min(end, at + piece))); await null }
-    if (end < all.length) c.error(new Error('gone')); else c.close()
+    if (hangs) return
+    // an error throws away what nobody has read yet
+    if (end < all.length) setTimeout(() => c.error(new Error('gone')), 20); else c.close()
   },
 })))
 const text = async (p: Pack, name: string): Promise<string | null> => { const b = await p.take(name); return b && new TextDecoder().decode(b) }
@@ -35,6 +37,15 @@ test('a pack that breaks off gives what it has, and nobody waits for the rest', 
   assert.deepEqual(await Promise.all(FILES.map(([n]) => text(p, n))), ['{"a":1}', '', 'twice wanted', null])
   assert.equal(await text(new Pack(Promise.reject(new Error('no line'))), 'a.json'), null)
   assert.equal(await text(new Pack(Promise.resolve(new Response('', { status: 404 }))), 'a.json'), null)
+})
+
+test('a pack that hangs is given up, and what a start does not need is not kept', async () => {
+  const all = made(FILES), began = performance.now(), p = new Pack(line(all, 5, all.length - 4, true), { patience: 60 })
+  assert.deepEqual(await Promise.all(FILES.map(([n]) => text(p, n))), ['{"a":1}', '', 'twice wanted', null])
+  assert.ok(performance.now() - began < 2000)
+  await assert.rejects(soon(new Promise(() => {}), 20))
+  const light = new Pack(line(all, 7), { spare: (n) => n === 'b.bin' })
+  assert.deepEqual(await Promise.all(FILES.map(([n]) => text(light, n))), ['{"a":1}', '', null, 'the last one'])
 })
 
 test('an answer out of the pack is read like one of the net', async () => {

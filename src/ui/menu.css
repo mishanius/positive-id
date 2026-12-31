@@ -1,7 +1,4 @@
 .menu { position: absolute; inset: 0; }
-.cover { position: absolute; inset: 0; background: #04110e; transition: opacity 1100ms; }
-.cover canvas { width: 100%; height: 100%; display: block; }
-.cover.gone { opacity: 0; }
 
 /* One column that ends where the thumb is. The city shows through above it. */
 .page {
