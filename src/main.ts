@@ -2,14 +2,17 @@ import type { CityData, DebugApi, GameEvent, PeopleData, Quality, SensorMode, Ti
 import { Sound } from './audio/sound.ts'
 import { Frames } from './game/frame.ts'
 import { Game, nothing } from './game/game.ts'
-import { breathe, guard, watch } from './game/guard.ts'
+import { breathe, calmly, guard, watch } from './game/guard.ts'
 import { Hands } from './game/hands.ts'
 import { Waiting } from './game/waiting.ts'
+import { Ground } from './sim/ground.ts'
 import { RAD } from './sim/math.ts'
 import { STEP, Town } from './sim/simulation.ts'
 import { sizes } from './sim/sizes.ts'
+import { Pack } from './load/pack.ts'
 import { Hud, type HudActions } from './ui/hud.ts'
 import { createView } from './view/index.ts'
+import { type Centre, readCentre, readRing } from './world/read.ts'
 
 const canvas = document.querySelector<HTMLCanvasElement>('#picture')!, base = import.meta.env.BASE_URL
 const phone = matchMedia('(pointer: coarse)').matches, query = new URLSearchParams(location.search)
@@ -102,26 +105,27 @@ hud.update(nothing(), 0)
 const waiting = new Waiting(page), quiet = document.querySelector<HTMLElement>('#quiet')!
 if (guard.safe) { quiet.hidden = false; quiet.textContent = guard.killed ? `Light picture. Last stop: ${guard.last!.step}` : 'Light picture. The settings can change it.' }
 
-/** One part after the other, never two at the same time, and nothing raw is kept: each name is written into the record before it begins. */
+/** All that a phone needs before the start, in one piece: the first script of the page has asked for it before the program itself was here. */
+const { pack: request, MORE } = globalThis as { pack?: Promise<Response>; MORE?: string }, pack = request ? new Pack(request) : null
+/** What it needs later comes as soon as the line is free. */
+const more = pack && MORE ? new Pack(pack.done.then(() => fetch(MORE))) : null
+
+/** One part after the other, and nothing raw is kept: each name is written into the record before it begins. */
 async function load(): Promise<void> {
-  await document.fonts?.ready
-  await breathe()
-  const rest = watch(phone)
-  const city = await read<CityData>('world/city.json')
-  waiting.progress(0.05)
-  hud.city(city)
-  await breathe()
-  const town = new Town(city, await file('world/ground.bin'))
-  waiting.progress(0.08)
-  await breathe()
+  const page = performance.now() / 1000, { net, unpack, end } = watch({ base, packs: [pack, more].filter((p) => p !== null), phone, gently: guard.safe })
+  // the net gives the first part of the bar, the work the rest
+  waiting.also(() => (pack ? (pack.got / pack.all) * 0.3 : 0))
+  const centre = await calmly(readCentre(await file('world/centre.bin')))
+  hud.city(centre.city)
+  const town = await calmly(Town.make(centre.city, new Ground(centre.sheet)))
   const size = sizes(await maybe<PeopleData>('people/people.json'), await maybe<VehiclesData>('vehicles/vehicles.json'))
   waiting.progress(0.1)
-  await breathe()
   guard.step('picture')
   choose(hud.settings.quality)
-  await view.init(canvas, city, (p) => waiting.progress(0.1 + p * 0.88))
-  rest()
-  await breathe()
+  let shaders = 0
+  // the picture still reads the map in its old form
+  await view.init(canvas, await read<CityData>('world/city.json'), (p) => { waiting.progress(0.1 + p * 0.88); if (p >= 6 / 7 && !shaders) shaders = performance.now() / 1000 })
+  if (shaders) shaders = performance.now() / 1000 - shaders
   guard.step('streets')
   game = new Game(town, size)
   hands = new Hands(game, canvas, hud.settings)
@@ -131,6 +135,22 @@ async function load(): Promise<void> {
   if (waiting.wish) game.start(waiting.wish)
   guard.step('menu')
   requestAnimationFrame(tick)
+  const total = performance.now() / 1000, kept = !!request && !!(await request.catch(() => null))?.headers.has('x-kept')
+  guard.loaded({ total, page, net: net.seconds, unpack: unpack.seconds, shaders, rest: Math.max(0, total - page - net.seconds - unpack.seconds - shaders), kept })
+  if (!guard.safe) quiet.textContent = `Loaded in ${total.toFixed(1)} s${kept ? ', kept on this phone' : ''}`
+  // some seconds later nobody asks for more, and what is left of the packs goes
+  void later(centre).finally(() => setTimeout(end, 30000))
+}
+
+/** What the menu does not need comes while it stands: the sounds, a copy of the game for the next visit, and the city around the centre. */
+async function later({ city, sheet }: Centre): Promise<void> {
+  sound.load()
+  if (phone && import.meta.env.PROD) setTimeout(() => void navigator.serviceWorker?.register(`${base}sw.js`).catch((e) => console.warn('not kept on this phone', e)), 1500)
+  if (guard.safe) return
+  try {
+    const ring = await calmly(readRing(await file('world/ring.bin'), city), 6, breathe)
+    game!.grow(await calmly(Town.make(city, new Ground(sheet, ring.sheet)), 6, breathe))
+  } catch (e) { console.warn('the city around the centre did not come', e) }
 }
 
 // ------------------------------------------------------------------------------------------ the loop
@@ -146,7 +166,7 @@ function log(dt: number): void {
   running += dt; since += dt
   if (now !== phase) { phase = now; since = told = 0; guard.step(now) } else if (since - told > 5) { told = since; guard.step(`${now} + ${Math.round(since)} s`) }
   if (running > 60 && running - dt <= 60 && !guard.safe) guard.well()
-  quiet.hidden = !guard.safe || h.phase !== 'menu'
+  quiet.hidden = !quiet.textContent || h.phase !== 'menu'
 }
 
 /** Pictures a second: even and cool on a phone, calm behind the menu. */

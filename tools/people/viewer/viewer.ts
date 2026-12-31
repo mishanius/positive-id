@@ -6,6 +6,7 @@
  *   &down=45    how steeply the camera looks down          &turn=30  which way they face, degrees; `each` turns them all round
  *   &mode=day|whot|bhot   &time=noon|morning|…   &phone=1   &many=300  a crowd to measure the speed
  *   &car=sedan|suv|pickup  the people take its windows or its bed
+ *   &blocks=0|1  pictures as webp or as finished blocks for the chip; left out: what the chip can do
  */
 import * as THREE from 'three'
 import { CARRIED, CLIPS, VEHICLES, type Carried, type CityData, type Clip, type CrowdState, type FrameState, type SensorMode, type TimeOfDay, type TrafficState, type VehicleKind, type VehiclesData } from '../../../src/contracts.ts'
@@ -62,6 +63,15 @@ async function riders(kind: VehicleKind, from: number): Promise<void> {
   }
 }
 
+/** how long the page is held up: a message to itself comes back at once unless something else is running */
+function busy(): () => { ms: number; longest: number; wall: number } {
+  const { port1, port2 } = new MessageChannel(), from = performance.now()
+  let last = from, ms = 0, longest = 0, going = true
+  port1.onmessage = () => { const now = performance.now(), gap = now - last; if (gap > 1) { ms += gap; longest = Math.max(longest, gap) } last = performance.now(); if (going) port2.postMessage(0) }
+  port2.postMessage(0)
+  return () => { going = false; return { ms: +ms.toFixed(1), longest: +longest.toFixed(1), wall: +(performance.now() - from).toFixed(0) } }
+}
+
 async function main(): Promise<void> {
   const canvas = document.querySelector('canvas')!, errors: string[] = []
   const ground = surfaceMaterial({
@@ -72,9 +82,11 @@ async function main(): Promise<void> {
   })
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000).rotateX(-Math.PI / 2), ground.material)
   floor.customDepthMaterial = ground.depth
-  let all!: Crowd, spent = 0, times = 0
+  let all!: Crowd, spent = 0, times = 0, load = { ms: 0, longest: 0, wall: 0 }
   const view = new GameView(async () => {
-    all = await Crowd.load('./', { phone: q.has('phone') })
+    const t = busy()
+    all = await Crowd.load('./', { phone: q.has('phone'), ...(q.has('blocks') ? { blocks: q.get('blocks') === '1' } : {}) })
+    load = t()
     const cars = q.has('car') ? await Vehicles.load('./') : null
     return {
       objects: cars ? [floor, all.object, cars.object] : [floor, all.object],
@@ -104,6 +116,6 @@ async function main(): Promise<void> {
   for (let i = 0; i < n; i++) { frame.time += 0.016; for (let k = 0; k < crowd.count; k++) crowd.phase[k]! += q.has('many') ? 0.016 : 0; view.draw(frame, 0.016) }
   look()
   const wall = performance.now() - t0
-  Object.assign(window, { result: { ms: +(wall / n).toFixed(1), update: +(spent / times).toFixed(3), fov: +fov.toFixed(3), ...view.stats(), errors, gl: gl.getError() } })
+  Object.assign(window, { result: { ms: +(wall / n).toFixed(1), update: +(spent / times).toFixed(3), fov: +fov.toFixed(3), load, ...view.stats(), errors, gl: gl.getError() } })
 }
 main().catch((e: Error) => Object.assign(window, { result: { failed: e.stack } }))

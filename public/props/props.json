@@ -330,9 +330,9 @@
  "water_tank": {
   "file": "props/things.glb",
   "size": [
-   1.95,
+   1.94,
    1.69,
-   1.29
+   1.27
   ],
   "meshes": [
    "water_tank_0",
@@ -342,7 +342,7 @@
   "radius": 1.54,
   "roof": true,
   "triangles": [
-   476,
+   572,
    45
   ]
  },

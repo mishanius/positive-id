@@ -4,7 +4,7 @@
  */
 import * as THREE from 'three'
 import { needed } from '../surface.ts'
-import { Budget } from './files.ts'
+import { Budget, many, triangles } from './files.ts'
 
 export interface Level {
   geometry: THREE.BufferGeometry; material: THREE.Material; depth: THREE.Material
@@ -12,70 +12,99 @@ export interface Level {
   thrower?: THREE.BufferGeometry
 }
 export interface Model {
-  /** finest first; a level may be null: then nothing is drawn. Models that share the same level object are drawn in one call */
+  /** finest first; a level may be null: then nothing is drawn, or it comes later (`bring`). Models that share the same level object are drawn in one call */
   levels: (Level | null)[]
   /** pixels a metre from which each level is drawn; under the last one nothing is */
   from: number[]
   /** a ball around it at scale 1: height of the middle, radius */
   middle: number; radius: number
 }
-/** x, y, z, turn, scale, one number 0..1 for all that is accidental about it, index of the model */
-export type Thing = [x: number, y: number, z: number, turn: number, scale: number, seed: number, model: number]
+/** what stands somewhere, eight numbers each: x, y, z, turn, scale, one number 0..1 for all that is accidental about it, index of the model, 0 */
+export type Things = Float32Array
 
 const BLOCK = 100
 /** from this scale on every single thing is tested, below it whole blocks are taken */
 const SINGLE = 3
 interface List { meshes: THREE.Mesh<THREE.InstancedBufferGeometry>[]; data: THREE.InstancedInterleavedBuffer; count: number; mark: number; sent: number; triangles: number }
-interface Block { x: number; y: number; z: number; r: number; first: number; count: number }
+interface Block { x: number; y: number; z: number; r: number; first: number; count: number; /** model, how many of it, next model ... */ share: number[] }
 
 export class Field {
   readonly object = new THREE.Group()
   private readonly lists: (List | null)[][]
   private readonly flat: List[] = []
   private readonly blocks: Block[] = []
-  /** 8 numbers for each thing, block by block: x, y, z, turn, scale, seed, model, 0; the shader sees them as aPlace and aLook */
-  private readonly all: Float32Array
+  /** the things block by block; the shader sees their numbers as aPlace and aLook */
+  private all: Things = new Float32Array(0)
   private readonly budget: Budget
   /** for each model the triangles of its levels */
   private readonly weight: number[][]
+  /** under this many pixels a metre nothing is drawn at all */
+  private readonly least: number
+  /** what `needed` said about each thing in this picture */
+  private sight = new Uint8Array(0)
 
   /** `budget`: triangles in one picture; over it the simpler levels come sooner */
-  constructor(private readonly models: Model[], things: Thing[], limit: number, name: string) {
+  constructor(private readonly models: Model[], limit: number, private readonly name: string) {
     this.budget = new Budget(limit)
-    const byBlock = new Map<string, Thing[]>()
-    for (const t of things) { const k = `${Math.floor(t[0] / BLOCK)},${Math.floor(t[2] / BLOCK)}`, list = byBlock.get(k); if (list) list.push(t); else byBlock.set(k, [t]) }
-    this.all = new Float32Array(things.length * 8)
-    let at = 0
-    for (const list of byBlock.values()) {
-      const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity], first = at
-      for (const t of list) {
-        this.all.set([t[0], t[1], t[2], t[3], t[4], t[5], t[6], 0], at++ * 8)
-        const m = models[t[6]]!, r = m.radius * t[4], p = [t[0], t[1] + m.middle * t[4], t[2]]
-        for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k]!, p[k]! - r); hi[k] = Math.max(hi[k]!, p[k]! + r) }
-      }
-      this.blocks.push({ x: (lo[0]! + hi[0]!) / 2, y: (lo[1]! + hi[1]!) / 2, z: (lo[2]! + hi[2]!) / 2, r: Math.hypot(hi[0]! - lo[0]!, hi[1]! - lo[1]!, hi[2]! - lo[2]!) / 2, first, count: list.length })
-    }
+    this.least = Math.min(...models.map((m) => (m.levels.length > m.from.length && m.levels.at(-1) ? 0 : m.from.at(-1)!)))
     const made = new Map<object, List>()
-    this.lists = models.map((m, i) => m.levels.map((level) => {
+    this.lists = models.map((m) => m.levels.map((level) => {
       if (!level) return null
-      const known = made.get(level)
-      if (known) return known
-      const meshes = (level.thrower ? [level.geometry, level.thrower] : [level.geometry]).map((shape, k) => {
-        const geometry = new THREE.InstancedBufferGeometry(); geometry.index = shape.index; geometry.instanceCount = 0
-        // three asks for it when it sorts; the corners may be gone from memory by then
-        geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e5)
-        for (const [name, a] of Object.entries(shape.attributes)) geometry.setAttribute(name, a)
-        const mesh = new THREE.Mesh(geometry, level.material); mesh.name = `${name} ${i}`; mesh.frustumCulled = false; mesh.visible = false; mesh.customDepthMaterial = level.depth
-        // the simpler shape is drawn from the sun only (shadow.ts looks at layer 1)
-        mesh.castShadow = k === 1 || !level.thrower; if (k === 1) mesh.layers.set(1)
-        this.object.add(mesh)
-        return mesh
-      })
-      const l: List = { meshes, data: null as unknown as THREE.InstancedInterleavedBuffer, count: 0, mark: 0, sent: 0, triangles: level.geometry.index!.count / 3 }
-      this.room(l, 32); this.flat.push(l); made.set(level, l)
+      const l = made.get(level) ?? this.list(level)
+      made.set(level, l)
       return l
     }))
     this.weight = this.lists.map((levels) => levels.map((l) => l?.triangles ?? 0))
+  }
+
+  /** More things, at the start and later. They are put in the order of their blocks: counted first, then each goes straight to its place. */
+  add(things: Things): void {
+    const n = things.length / 8, before = this.all.length / 8, all = new Float32Array(this.all.length + things.length), { models, blocks } = this
+    all.set(this.all)
+    let left = Infinity, right = -Infinity, near = Infinity, away = -Infinity
+    for (let o = 0; o < things.length; o += 8) { const x = things[o]!, z = things[o + 2]!; if (x < left) left = x; if (x > right) right = x; if (z < near) near = z; if (z > away) away = z }
+    const wide = n ? Math.floor((right - left) / BLOCK) + 1 : 0, deep = n ? Math.floor((away - near) / BLOCK) + 1 : 0, next = new Uint32Array(wide * deep + 1), of = new Uint32Array(n)
+    for (let i = 0; i < n; i++) next[(of[i] = Math.floor((things[i * 8]! - left) / BLOCK) + wide * Math.floor((things[i * 8 + 2]! - near) / BLOCK)) + 1]!++
+    for (let k = 1; k < next.length; k++) next[k]! += next[k - 1]!
+    for (let k = 0; k < next.length; k++) next[k]! += before
+    const first = next.slice()
+    for (let i = 0; i < n; i++) { const to = next[of[i]!]!++ * 8; for (let k = 0; k < 8; k++) all[to + k] = things[i * 8 + k]! }
+    const many = new Uint32Array(models.length)
+    for (let k = 0; k < wide * deep; k++) {
+      const count = first[k + 1]! - first[k]!
+      if (!count) continue
+      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, z0 = Infinity, z1 = -Infinity
+      many.fill(0)
+      for (let o = first[k]! * 8; o < first[k + 1]! * 8; o += 8) {
+        const m = models[all[o + 6]!]!, size = all[o + 4]!, r = m.radius * size, x = all[o]!, y = all[o + 1]! + m.middle * size, z = all[o + 2]!
+        x0 = Math.min(x0, x - r); x1 = Math.max(x1, x + r); y0 = Math.min(y0, y - r); y1 = Math.max(y1, y + r); z0 = Math.min(z0, z - r); z1 = Math.max(z1, z + r); many[all[o + 6]!]!++
+      }
+      const share: number[] = []
+      many.forEach((c, m) => { if (c) share.push(m, c) })
+      blocks.push({ x: (x0 + x1) / 2, y: (y0 + y1) / 2, z: (z0 + z1) / 2, r: Math.hypot(x1 - x0, y1 - y0, z1 - z0) / 2, first: first[k]!, count, share })
+    }
+    this.all = all; this.sight = new Uint8Array(all.length / 8)
+  }
+
+  private list(level: Level): List {
+    const meshes = (level.thrower ? [level.geometry, level.thrower] : [level.geometry]).map((shape, k) => {
+      const mesh = new THREE.Mesh(many(shape), level.material); mesh.name = this.name; mesh.frustumCulled = false; mesh.visible = false; mesh.customDepthMaterial = level.depth
+      // the simpler shape is drawn from the sun only (shadow.ts looks at layer 1)
+      mesh.castShadow = k === 1 || !level.thrower; if (k === 1) mesh.layers.set(1)
+      this.object.add(mesh)
+      return mesh
+    })
+    const l: List = { meshes, data: null as unknown as THREE.InstancedInterleavedBuffer, count: 0, mark: 0, sent: 0, triangles: triangles(level.geometry) }
+    this.room(l, 32); this.flat.push(l)
+    return l
+  }
+
+  /** a finest level that comes after the start: until now its place was empty and its limit out of reach */
+  bring(model: number, level: Level, from: number): void {
+    const l = this.list(level), order = this.lists[model]![1]?.meshes[0]!.renderOrder ?? 0
+    for (const m of l.meshes) m.renderOrder = order
+    this.lists[model]![0] = l
+    this.weight[model]![0] = l.triangles; this.models[model]!.from[0] = from
   }
 
   private room(l: List, n: number): void {
@@ -96,19 +125,21 @@ export class Field {
     for (const l of this.flat) { l.count = 0; l.mark = 17 }
     near.length = 0; budget.clear()
     for (const b of this.blocks) {
+      const scale = pixelsPerMetre(Math.hypot(b.x - eye.x, b.y - eye.y, b.z - eye.z))
+      if (scale < this.least) continue
       const seen = needed(b.x, b.y, b.z, b.r)
       if (!seen) continue
-      const scale = pixelsPerMetre(Math.hypot(b.x - eye.x, b.y - eye.y, b.z - eye.z))
       near.push({ block: b, seen, scale })
+      if (scale <= SINGLE) { for (let k = 0; k < b.share.length; k += 2) budget.count(scale, models[b.share[k]!]!.from, weight[b.share[k]!]!, seen === 1 ? 1 : 0, b.share[k + 1]!); continue }
       for (let i = b.first; i < b.first + b.count; i++) {
-        const see = scale > SINGLE ? this.seen(i) : seen
+        const see = this.sight[i] = this.seen(i)
         if (see) { const model = all[i * 8 + 6]!; budget.count(scale, models[model]!.from, weight[model]!, see === 1 ? 1 : 0) }
       }
     }
     const stretch = budget.stretch()
     for (const { block: b, seen, scale } of near) {
       for (let i = b.first; i < b.first + b.count; i++) {
-        const see = scale > SINGLE ? this.seen(i) : seen
+        const see = scale > SINGLE ? this.sight[i]! : seen
         if (!see) continue
         const o = i * 8, model = all[o + 6]!, { from } = models[model]!
         // what only throws its shadow into the picture may be simple
@@ -130,7 +161,7 @@ export class Field {
     }
   }
 
-  private seen(i: number): number {
+  private seen(i: number): 0 | 1 | 2 {
     const o = i * 8, m = this.models[this.all[o + 6]!]!, size = this.all[o + 4]!
     return needed(this.all[o]!, this.all[o + 1]! + m.middle * size, this.all[o + 2]!, m.radius * size)
   }

@@ -72,7 +72,7 @@ def on_streets(net, street, drives_line, walls, crossings, islands) -> list[Bay]
     return keep
 
 
-def in_lots(net, lots, street, walls, pavement) -> tuple[list[Bay], list[Bay]]:
+def in_lots(net, lots, street, walls, pavement, frame=CLOSE) -> tuple[list[Bay], list[Bay]]:
     """Rows on both sides of the mapped aisles, and rows of our own where no aisle is mapped. Every twelfth place is a bed with a tree."""
     out: list[Bay] = []
     beds: list[Bay] = []
@@ -111,7 +111,7 @@ def in_lots(net, lots, street, walls, pavement) -> tuple[list[Bay], list[Bay]]:
                     s = 1.0 + (k + 0.5) * WIDE
                     off = r.width / 2 + LONG / 2
                     x, y = a[0] + d[0] * s + n[0] * off, a[1] + d[1] * s + n[1] * off
-                    if not CLOSE.contains(Point(x, y)):
+                    if not frame.contains(Point(x, y)):
                         continue
                     f = 1 if seed_of(x, y, 3) < 0.8 else -1    # most drive in forwards
                     add(Bay(x, y, n[0] * f, n[1] * f, LONG, WIDE, False), roomy if lots.distance(Point(x, y)) < 8 else None, k % 12 == 5)

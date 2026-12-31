@@ -1,7 +1,7 @@
 {
  "kinds": {
   "hatchback": {
-   "file": "vehicles/hatchback.glb",
+   "file": "vehicles/cars.bin",
    "picture": "vehicles/hatchback.webp",
    "length": 4.05,
    "width": 1.657,
@@ -76,15 +76,9 @@
     0.46,
     1.22
    ],
-   "triangles": [
-    5598,
-    1799,
-    379,
-    90
-   ],
    "variants": [
     {
-     "file": "vehicles/compact.glb",
+     "file": "vehicles/cars.bin",
      "picture": "vehicles/compact.webp",
      "length": 3.65,
      "width": 1.481,
@@ -158,18 +152,12 @@
       0.21,
       0.46,
       1.23
-     ],
-     "triangles": [
-      5949,
-      1800,
-      380,
-      90
      ]
     }
    ]
   },
   "sedan": {
-   "file": "vehicles/sedan.glb",
+   "file": "vehicles/cars.bin",
    "picture": "vehicles/sedan.webp",
    "length": 4.62,
    "width": 1.784,
@@ -258,15 +246,9 @@
     0.46,
     1.26
    ],
-   "triangles": [
-    5753,
-    1800,
-    379,
-    114
-   ],
    "variants": [
     {
-     "file": "vehicles/wagon.glb",
+     "file": "vehicles/cars.bin",
      "picture": "vehicles/wagon.webp",
      "length": 4.66,
      "width": 1.797,
@@ -348,18 +330,12 @@
        "z": -0.9,
        "heading": 1.5708
       }
-     ],
-     "triangles": [
-      5607,
-      1799,
-      379,
-      117
      ]
     }
    ]
   },
   "suv": {
-   "file": "vehicles/suv.glb",
+   "file": "vehicles/cars.bin",
    "picture": "vehicles/suv.webp",
    "length": 4.62,
    "width": 1.789,
@@ -448,15 +424,9 @@
     0.46,
     1.54
    ],
-   "triangles": [
-    6556,
-    1800,
-    379,
-    90
-   ],
    "variants": [
     {
-     "file": "vehicles/offroad.glb",
+     "file": "vehicles/cars.bin",
      "picture": "vehicles/offroad.webp",
      "length": 4.42,
      "width": 1.982,
@@ -544,18 +514,12 @@
       0.19,
       0.46,
       1.52
-     ],
-     "triangles": [
-      5260,
-      1799,
-      380,
-      89
      ]
     }
    ]
   },
   "van": {
-   "file": "vehicles/van.glb",
+   "file": "vehicles/cars.bin",
    "picture": "vehicles/van.webp",
    "length": 5.4,
    "width": 1.902,
@@ -610,15 +574,9 @@
      "heading": 0
     }
    ],
-   "triangles": [
-    5241,
-    1799,
-    380,
-    90
-   ],
    "variants": [
     {
-     "file": "vehicles/minivan.glb",
+     "file": "vehicles/cars.bin",
      "picture": "vehicles/minivan.webp",
      "length": 4.75,
      "width": 1.739,
@@ -672,18 +630,12 @@
        "z": 0.43,
        "heading": 0
       }
-     ],
-     "triangles": [
-      5956,
-      1799,
-      380,
-      89
      ]
     }
    ]
   },
   "pickup": {
-   "file": "vehicles/pickup.glb",
+   "file": "vehicles/cars.bin",
    "picture": "vehicles/pickup.webp",
    "length": 5.3,
    "width": 1.823,
@@ -765,51 +717,45 @@
      "z": -2.02,
      "heading": 0.6
     }
-   ],
-   "triangles": [
-    5658,
-    1799,
-    379,
-    89
    ]
   },
   "taxi": {
-   "file": "vehicles/taxi.glb",
-   "picture": "vehicles/taxi.webp",
-   "length": 4.7,
-   "width": 1.814,
-   "height": 1.597,
+   "file": "vehicles/cars.bin",
+   "picture": "vehicles/sedan.webp",
+   "length": 4.62,
+   "width": 1.784,
+   "height": 1.627,
    "wheels": [
     {
      "mesh": "wheel",
-     "x": -0.751,
-     "y": 0.328,
-     "z": -1.396,
-     "radius": 0.328,
+     "x": -0.739,
+     "y": 0.323,
+     "z": -1.372,
+     "radius": 0.323,
      "steer": false
     },
     {
      "mesh": "wheel",
-     "x": 0.751,
-     "y": 0.328,
-     "z": -1.396,
-     "radius": 0.328,
+     "x": 0.739,
+     "y": 0.323,
+     "z": -1.372,
+     "radius": 0.323,
      "steer": false
     },
     {
      "mesh": "wheel",
-     "x": -0.751,
-     "y": 0.328,
-     "z": 1.431,
-     "radius": 0.328,
+     "x": -0.739,
+     "y": 0.323,
+     "z": 1.407,
+     "radius": 0.323,
      "steer": true
     },
     {
      "mesh": "wheel",
-     "x": 0.755,
-     "y": 0.33,
-     "z": 1.416,
-     "radius": 0.328,
+     "x": 0.742,
+     "y": 0.324,
+     "z": 1.392,
+     "radius": 0.323,
      "steer": true
     }
    ],
@@ -817,47 +763,41 @@
     {
      "kind": "seat",
      "x": 0.37,
-     "y": 0.43,
-     "z": -0.06,
+     "y": 0.41,
+     "z": -0.08,
      "heading": 0
     },
     {
      "kind": "seat",
      "x": -0.37,
-     "y": 0.43,
-     "z": -0.06,
+     "y": 0.41,
+     "z": -0.08,
      "heading": 0
     },
     {
      "kind": "seat",
      "x": 0.4,
-     "y": 0.43,
-     "z": -0.92,
+     "y": 0.41,
+     "z": -0.94,
      "heading": 0
     },
     {
      "kind": "seat",
      "x": -0.4,
-     "y": 0.43,
-     "z": -0.92,
+     "y": 0.41,
+     "z": -0.94,
      "heading": 0
     }
    ],
    "roof": [
-    -0.96,
+    -0.94,
     0.1,
     0.46,
-    1.29
-   ],
-   "triangles": [
-    5782,
-    1799,
-    380,
-    95
+    1.26
    ]
   },
   "bus": {
-   "file": "vehicles/bus.glb",
+   "file": "vehicles/cars.bin",
    "picture": "vehicles/bus.webp",
    "length": 11.6,
    "width": 2.483,
@@ -911,16 +851,10 @@
      "z": 2.98,
      "heading": 0
     }
-   ],
-   "triangles": [
-    7000,
-    1799,
-    380,
-    236
    ]
   },
   "truck": {
-   "file": "vehicles/truck.glb",
+   "file": "vehicles/cars.bin",
    "picture": "vehicles/truck.webp",
    "length": 6.9,
    "width": 2.47,
@@ -974,16 +908,10 @@
      "z": 2.14,
      "heading": 0
     }
-   ],
-   "triangles": [
-    6999,
-    1800,
-    380,
-    159
    ]
   },
   "scooter": {
-   "file": "vehicles/scooter.glb",
+   "file": "vehicles/cars.bin",
    "picture": "vehicles/scooter.webp",
    "length": 1.9,
    "width": 0.906,
@@ -1014,12 +942,6 @@
      "z": -0.2,
      "heading": 0
     }
-   ],
-   "triangles": [
-    7000,
-    1799,
-    380,
-    182
    ]
   }
  }

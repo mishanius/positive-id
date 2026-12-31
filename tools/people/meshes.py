@@ -11,7 +11,8 @@ from mathutils.bvhtree import BVHTree
 from rig import BODY, CACHE, ID, fold
 
 # triangles of each level: head, hair cards, both hands, everything else at most
-LODS = (dict(head=1500, opacity=460, hands=920, body=3400), dict(head=190, opacity=60, hands=110, body=640), dict(head=30, opacity=8, hands=12, body=116))
+# close by a person is 330 pixels tall: a triangle of these is still only a few pixels large
+LODS = (dict(head=760, opacity=320, hands=600, body=2700), dict(head=120, opacity=40, hands=72, body=420), dict(head=30, opacity=8, hands=12, body=116))
 # where the pictures of the library lie in ours: left, top, width, height, of 1024
 ATLAS = {'body': (0, 0, 1024, 672), 'head': (0, 672, 352, 352), 'opacity': (352, 672, 352, 352), 'extra': (704, 672, 320, 352)}
 

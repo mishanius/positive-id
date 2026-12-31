@@ -5,3 +5,6 @@ dist
 tools/**/cache
 tools/**/.venv
 __pycache__
+tools/world/out
+tools/**/out
+tools/survey

@@ -8,7 +8,8 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
 const server = http.createServer((q, s) => {
   const p = path.join(process.env.DIST, decodeURIComponent(q.url.split('?')[0]).replace(/\/$/, '/index.html'))
   fs.readFile(p, (e, d) => { s.writeHead(e ? 404 : 200, { 'content-type': TYPES[path.extname(p)] ?? 'application/octet-stream', ...(d ? { 'content-length': d.length } : {}) }); s.end(e ? '' : d) })
-}).listen(0)
+}).listen(0, '127.0.0.1')
+await new Promise((r) => server.once('listening', r))
 const url = `http://127.0.0.1:${server.address().port}/?debug=1`, what = process.argv[2] ?? 'start'
 const browser = await chromium.launch({ executablePath: process.env.CHROME, args: ['--use-angle=gl-egl', '--ignore-gpu-blocklist', '--enable-gpu'] })
 const shape = { phone: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, hasTouch: true, isMobile: true }, desk: { viewport: { width: 1280, height: 720 } } }
@@ -92,7 +93,7 @@ if (what === 'touch' || what === 'touch-wide') {
   await button('button.main'); await page.waitForTimeout(700)
   say('after two taps:', (await state(page)).phase)
   // one finger drags the ground: the point under it stays under it
-  const before = await state(page), mark = await page.evaluate(() => { const s = window.__pid.state(), o = window.__pid.origin; return { x: (s.sight.lon - o.lon) * 111320 * Math.cos((o.lat * Math.PI) / 180), y: -0.9, z: -(s.sight.lat - o.lat) * 111320 } })
+  const before = await state(page), mark = await page.evaluate(() => { const s = window.__pid.state(), o = window.__pid.origin; return { x: (s.sight.lon - o.lon) * 111320 * Math.cos((o.lat * Math.PI) / 180), y: window.__pid.game.sim.drone.target[1] - 0.9, z: -(s.sight.lat - o.lat) * 111320 } })
   await touch('touchStart', [W / 2, H / 2])
   for (let i = 1; i <= 10; i++) { await touch('touchMove', [W / 2 + i * 9, H / 2 - i * 6]); await page.waitForTimeout(30) }
   await page.waitForTimeout(400)
@@ -302,6 +303,27 @@ if (what === 'switch') {
     const s = await page.evaluate(() => window.__pid.stats())
     await shot(page, `switch-${q}-${fov}`); say(q, fov, 'degrees:', s.drawCalls, 'calls', s.triangles, 'triangles', s.width, 'x', s.height)
   }
+}
+
+if (what === 'outside') {
+  // the city around the square: the cross goes there, people and cars are there, and it costs little
+  const page = await open(process.argv[3] ?? 'phone')
+  await page.evaluate(() => { window.__pid.start(2, 5) }); await page.waitForTimeout(1500)
+  for (const [x, z] of [[760, 0], [0, 850], [1200, -300]]) {
+    const r = await page.evaluate(([x, z]) => {
+      window.__pid.look({ x, z, fov: innerHeight > innerWidth ? 14 : 8 }); window.__pid.step(0.1)
+      const { sim } = window.__pid.game, near = (p) => Math.hypot(p.x - x, p.z - z) < 160
+      return { people: sim.crowd.list.filter((p) => p.visible && p.car < 0 && near(p)).length, driving: sim.traffic.cars.filter((c) => c.mode === 'drive' && near(c)).length, parked: sim.traffic.cars.filter((c) => c.mode === 'parked' && near(c)).length }
+    }, [x, z])
+    await page.waitForTimeout(2500)
+    const s = await page.evaluate(() => window.__pid.stats()); await shot(page, `outside-${x}-${z}`)
+    say(`at ${x}, ${z}:`, r, s.drawCalls, 'calls', s.triangles, 'triangles', s.fps.toFixed(0), 'fps')
+  }
+  // a finger pulls the ground to the edge: it ends softly
+  const cdp = await page.context().newCDPSession(page), { width: W, height: H } = page.viewportSize(), touch = (type, ...p) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: p.map(([x, y], id) => ({ x, y, id })) })
+  await page.evaluate(() => window.__pid.look({ x: 1450, z: 0, fov: 14, azimuth: Math.PI / 2 }))
+  for (let k = 0; k < 6; k++) { await touch('touchStart', [W / 2, H * 0.2]); for (let i = 1; i <= 8; i++) { await touch('touchMove', [W / 2, H * (0.2 + i * 0.07)]); await page.waitForTimeout(25) } await touch('touchEnd'); await page.waitForTimeout(120); say('pulled', k + 1, 'times: the cross is at', await page.evaluate(() => Math.round(window.__pid.game.sim.drone.target[0]))) }
+  say('one second of model time costs', await page.evaluate(() => { const t = performance.now(); window.__pid.step(20); return +((performance.now() - t) / 20).toFixed(1) }), 'ms on this machine')
 }
 
 console.log(errors.length ? `${errors.length} errors` : 'no errors')

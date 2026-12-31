@@ -104,7 +104,7 @@ const STONE: RGB[] = [lin(0.5, 0.43, 0.32), lin(0.46, 0.38, 0.27), lin(0.55, 0.5
 const BAND = lin(0.24, 0.24, 0.25)
 
 /** `plan`: what all houses of an estate share, `own`: how this one was painted and has aged */
-function makeStyle(b: Building, r: Rand, own: Rand): Style {
+export function makeStyle(b: Building, r: Rand, own: Rand): Style {
   const c = b.colour & 7, tall = b.floors > 9, old = b.kind === 'slab' && b.floors < 10 && r.chance(0.85)
   // houses of one estate were painted in different years: some have faded, some have been done again in a warmer or a paler colour
   const again = own.next(), base = b.kind === 'villa' || b.roof === 'tiled' ? own.pick([WALL[0]!, WALL[0]!, WALL[1]!, WALL[2]!, WALL[6]!, lin(0.5, 0.33, 0.24), lin(0.52, 0.42, 0.2), lin(0.42, 0.32, 0.24)]) : again < 0.62 ? WALL[c]! : mix(WALL[c]!, WALL[own.int(3)]!, own.range(0.35, 0.85))
@@ -340,7 +340,7 @@ export function findPlans(buildings: Building[]): Int32Array {
   const plan = new Int32Array(buildings.length), first = new Map<string, number[]>()
   buildings.forEach((b, i) => {
     plan[i] = hash(Math.floor(b.seed * 1e6), 77)
-    if (!b.near || b.p.length < 6) return
+    if (b.p.length < 6) return
     let girth = 0
     for (let k = 0, j = b.p.length - 2; k < b.p.length; j = k, k += 2) girth += Math.hypot(b.p[k]! - b.p[j]!, b.p[k + 1]! - b.p[j + 1]!)
     const key = [b.kind, b.floors, b.colour, b.p.length, Math.round(Math.log(Math.abs(signedArea(b.p))) * 14), Math.round(Math.log(girth) * 20)].join()

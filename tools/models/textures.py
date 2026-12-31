@@ -16,9 +16,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CACHE = os.path.join(HERE, 'cache')
 OUT = os.path.join(HERE, '..', '..', 'public', 'textures')
 N = 1024
+# what is written. The ground is drawn from 512 (384 on a phone), and at the narrowest view a pixel is 8 mm: more would only be download
+WRITE = 512
 
-# name: source, metres a tile covers, wanted average (sRGB), how much of the large blotches to take out (they show the tiling),
-# contrast of the colour, saturation of the variation, turn by quarter turns
+# name: source, metres a tile covers, wanted average (sRGB), how much of the large blotches to take out (they show the tiling), contrast
 T = {
     'asphalt':        dict(src='Asphalt023L', size=2.5, mean=(122, 120, 117), flat=.8),
     'asphalt_worn':   dict(src='Asphalt027C', size=2.6, mean=(112, 110, 107), flat=.75),
@@ -42,9 +43,8 @@ T = {
     'metal':          dict(src='box_profile_metal_sheet', size=2.0, mean=(176, 180, 182), flat=.5, grey=True),
 }
 SKIES = {'clear': 'kloofendal_43d_clear_puresky', 'partly_cloudy': 'kloofendal_48d_partly_cloudy_puresky'}
-# a phone has to load it: 9 MB for everything, so the third picture is half as large
-BUDGET = {'c': 250_000, 'n': 250_000, 'r': 60_000}
-BEST = {'c': 82, 'n': 86, 'r': 82}
+BUDGET = {'c': 90_000, 'n': 90_000, 'r': 45_000}
+BEST = {'c': 86, 'n': 88, 'r': 84}
 
 
 def strict(path, data):
@@ -89,8 +89,9 @@ def srgb(l): return np.where(l <= .0031308, l * 12.92, 1.055 * np.clip(l, 1e-9, 
 
 def save(a, path, kind):
     """the best WebP under the budget; written beside the target and moved, so nobody ever reads half a file"""
+    k = N // WRITE; light = (lambda v: v) if kind != 'c' else lin; dark = (lambda v: v) if kind != 'c' else srgb
+    a = dark(light(a.astype(np.float64)).reshape(WRITE, k, WRITE, k, 3).mean((1, 3)))                       # averaged as light, not as numbers
     im = Image.fromarray((np.clip(a, 0, 1) * 255 + .5).astype(np.uint8), 'RGB')
-    if kind == 'r': im = im.resize((N // 2, N // 2), Image.BOX)
     for q in range(BEST[kind], 20, -4):
         b = io.BytesIO(); im.save(b, 'WEBP', quality=q, method=5, use_sharp_yuv=True)
         if b.tell() <= BUDGET[kind]: break

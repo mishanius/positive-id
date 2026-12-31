@@ -22,6 +22,10 @@ export interface CityData {
   origin: { lat: number; lon: number }
   /** half side of the playable square in metres; people, traffic and targets stay inside it */
   half: number
+  /** the camera may look this far from the middle, in metres; between `half` and `reach` the city is simpler, but lively and complete */
+  reach?: number
+  /** which build of the map this is, 12 characters */
+  stamp?: string
   buildings: Building[]
   /** x, z, index into `species`, scale, turn */
   trees: [number, number, number, number, number][]
@@ -103,8 +107,9 @@ export type Carried = (typeof CARRIED)[number]
 export const isWeapon = (carried: number): boolean => carried >= 1 && carried <= 3
 
 /**
- * public/people/people.json. Animation is baked: people.bin holds, for every avatar, every frame and every bone, the
- * top three rows of the skinning matrix as half floats (three RGBA texels a bone, one frame a row).
+ * public/people/people.json. The movements are baked: a row of people.bin is one moment, a texel of it (two 32 bit numbers)
+ * the turn and the place of one bone. Only the moments that a movement needs are kept, once for all women and once for all
+ * men; the chip blends between two of them (tools/people/moves.py). A clip lasts `frames / fps` seconds.
  */
 export interface PeopleData {
   fps: number
@@ -220,8 +225,8 @@ export interface FrameState {
 export type Quality = 'high' | 'medium' | 'low'
 
 export interface View {
-  /** loads everything it draws; progress 0..1 */
-  init(canvas: HTMLCanvasElement, city: CityData, onProgress: (p: number) => void): Promise<void>
+  /** loads everything it draws; progress 0..1. The city may still be on its way: the chip and the shaders start without it. Asks for files with fetch, which answers from the pack */
+  init(canvas: HTMLCanvasElement, city: CityData | Promise<CityData>, onProgress: (p: number) => void): Promise<void>
   resize(width: number, height: number, dpr: number): void
   setQuality(q: Quality): void
   draw(frame: FrameState, dt: number): void

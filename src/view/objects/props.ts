@@ -1,12 +1,13 @@
-/** Street and roof things: lamps, benches, bins, shelters, solar heaters, tanks, air conditioners. One picture of 16 materials for all of them. */
+/** Street and roof things: lamps, benches, bins, shelters, solar heaters, tanks, air conditioners. Sixteen materials of one square metre and one shader for all of them. */
 import * as THREE from 'three'
 import type { CityData } from '../../contracts.ts'
+import { loadBlocks } from '../../load/blocks.ts'
 import { surfaceMaterial } from '../surface.ts'
-import { Field, PLACE, type Model, type Thing } from './field.ts'
-import { join, loadPicture, loadShapes, type Shape } from './files.ts'
+import { Field, PLACE, type Model } from './field.ts'
+import { loadMeshes, loadPicture, type Meshes, type Options } from './files.ts'
 
 export interface RoofItem { name: string; x: number; y: number; z: number; heading: number; scale?: number }
-type Info = Record<string, { size: [number, number, number]; middle: number; radius: number; roof?: boolean; meshes: string[] }>
+type Info = Record<string, { size: [number, number, number]; middle: number; radius: number; roof: boolean }>
 
 /** the houses draw simple roof things themselves below this many pixels a metre (ROOF_ITEMS_FROM in city.ts) */
 const ROOF_FROM = 9
@@ -15,7 +16,7 @@ const BUDGET = { phone: [30_000, 32_000], computer: [60_000, 70_000] } as const
 
 /** by material, in the order of MATTER in tools/models/things.py: roughness, metal, °C gained in full sun, share of the cold sky mirrored */
 const LOOK: [number, number, number, number][] = [
-  [0.42, 0, 9, 0.12], [0.12, 0, 15, 0.22], [0.45, 0.75, 9, 0.3], [0.6, 0, 6, 0.05], [0.6, 0, 6, 0.05], [0.8, 0, 9, 0.04], [0.5, 0, 10, 0.05], [0.9, 0, 11, 0.04],
+  [0.42, 0, 9, 0.08], [0.12, 0, 26, 0.1], [0.45, 0.75, 9, 0.3], [0.6, 0, 6, 0.05], [0.6, 0, 6, 0.05], [0.8, 0, 9, 0.04], [0.5, 0, 10, 0.05], [0.9, 0, 11, 0.04],
   [0.9, 0, 8, 0.03], [0.85, 0, 13, 0.03], [0.2, 0, 6, 0.1], [0.65, 0, 3, 0.04], [0.06, 0, 5, 0.3], [0.35, 0, 8, 0.1], [0.8, 0, 6, 0.04], [0.85, 0.2, 10, 0.05],
 ]
 /** °C above the air whatever the sun does: the fan of an air conditioner, its fins, leaves */
@@ -32,80 +33,116 @@ const SECOND: Record<string, [number, number, number][]> = {
   water_tank: [[0.9, 0.89, 0.84], [0.05, 0.05, 0.055], [0.05, 0.05, 0.055], [0.45, 0.36, 0.2]], laundry_line: [[0.7, 0.68, 0.62], [0.05, 0.06, 0.1], [0.5, 0.2, 0.3]], beach_umbrella: [[0.7, 0.2, 0.15], [0.1, 0.3, 0.5], [0.8, 0.75, 0.6], [0.6, 0.5, 0.1]],
 }
 
-const HEAD = 'varying vec3 vOwn; varying float vSeed;'
+/** all these colours in one list, and for each thing: first of its own, how many, first of its second ones, how many */
+const TINTS: [number, number, number][] = [[0.8, 0.8, 0.8]], stretch = (list?: [number, number, number][]): [number, number] => (list ? [TINTS.push(...list) - list.length, list.length] : [0, 1])
+const COLOURS = new Map([...new Set([...Object.keys(OWN), ...Object.keys(SECOND)])].map((n) => [n, [...stretch(OWN[n]), ...stretch(SECOND[n])] as const]))
+/** things at most; places in the file are parts of so many metres */
+const THINGS = 24, METRES = 16
+
+/** vThing: chance, 1 for a traffic light and -1 for a street lamp, °C of its own; vMatter: a line of LOOK; vCell: which of the sixteen */
+const HEAD = 'varying vec3 vOwn; flat varying vec3 vThing; flat varying vec4 vMatter; flat varying int vCell;'
+const vertexHead = /* glsl */ `
+${PLACE} attribute float aPart; uniform float sfTime; uniform vec4 uLook[16], uColour[${THINGS}]; uniform float uWarm[16]; uniform vec3 uTint[${TINTS.length}], uHabit[${THINGS}];
+${HEAD}`
 const vertex = /* glsl */ `
-vSeed = aLook.y; vOwn = P; P *= aLook.x;
+int thing = int(aLook.z + .5), cell = int(aPart + .5); vec3 habit = uHabit[thing]; ivec4 at = ivec4(uColour[thing] + .5);
+P *= ${METRES}.; vOwn = P; P *= aLook.x;
+vCell = cell; vMatter = uLook[cell]; vThing = vec3(aLook.y, habit.z, uWarm[cell] + (cell == 0 ? habit.x : 0.));
+// magenta and cyan stand for the thing's own changing colours
+if (color.r > .9 && color.g < .1 && color.b > .9) vColor.rgb = uTint[at.x + int(aLook.y * 97.) % at.y]; else if (color.r < .1 && color.g > .9 && color.b > .9) vColor.rgb = uTint[at.z + int(aLook.y * 61.) % at.w];
 // cloth moves in the wind
-int cell = int(floor(uv.y * 4.)) * 4 + int(floor(uv.x * 4.));
-if (cell == 8) P += N * sin(sfTime * 2.3 + P.x * 3. + P.y * 2. + vSeed * 40.) * uFlap * smoothstep(1.9, .6, P.y);
+if (cell == 8) P += N * sin(sfTime * 2.3 + P.x * 3. + P.y * 2. + aLook.y * 40.) * habit.y * smoothstep(1.9, .6, P.y);
 P = turned(P) + aPlace.xyz; N = turned(N);
 `
 const surface = /* glsl */ `
-int cell = int(floor(vUv.y * 4.)) * 4 + int(floor(vUv.x * 4.));
-vec4 look = uLook[cell]; vec3 tint = vColor.rgb;
-if (tint.r > .9 && tint.g < .1 && tint.b > .9) tint = uOwn[int(vSeed * 97.) % OWNS]; else if (tint.r < .1 && tint.g > .9 && tint.b > .9) tint = uSecond[int(vSeed * 61.) % SECONDS];
-s.albedo = texture(tAtlas, vUv).rgb * tint; s.ao = vColor.a; s.roughness = look.x; s.metal = look.y; s.sunWarm = look.z; s.mirror = look.w;
-s.heat = uWarm[cell] + (cell == 0 ? uPaintWarm : 0.);
-// thin metal, plastic and cloth forget the day at once, stone and wood do not
-if (cell != 5 && cell != 7) s.sunWarm *= 1. - .85 * sfNight;
+#ifdef BLOCKS
+vec3 c = texture(tAtlas, vec3(vUv, float(vCell))).rgb;
+#else
+vec3 c = texture(tAtlas, (vec2(vCell % 4, vCell / 4) + vUv) / 4.).rgb;
+#endif
+int cell = vCell; vec3 tint = vColor.rgb; float seed = vThing.x;
+s.albedo = c * tint; s.ao = vColor.a;
 // years on a roof: dust on what faces up, dirt towards the ground
-float up = max(vNormal.y, 0.), dirt = sfNoise(vOwn * 3.1 + vSeed * 70.);
+float up = max(vNormal.y, 0.), dirt = sfNoise(vOwn * 3.1 + seed * 70.);
 s.albedo = mix(s.albedo, vec3(.42, .37, .29) * (.4 + luminance(s.albedo)), up * .3 * dirt * (cell == 12 ? .3 : 1.));
 s.albedo *= mix(.62 + .3 * dirt, 1., smoothstep(0., .35, vOwn.y));
-if (cell == 8) s.translucency = .4;
-if (cell == 11) { s.translucency = .2; s.heat = mix(s.heat + .6 * dirt, .6, sfNight); }
-if (cell == 10) {
-  if (uSignal > .5) { // red, green, yellow in turn
-    float t = fract(sfTime / 34. + vSeed), which = tint.r > .5 ? (tint.g > .2 ? 2. : 0.) : 1.; bool on = t < .48 ? which < .5 : t < .93 ? which == 1. : which > 1.5;
-    s.emission = on ? tint * 1.3 : vec3(0.); s.albedo *= on ? 1. : .12; s.heat = on ? 9. : 1.;
-  } else { s.emission = vec3(1., .8, .55) * 2. * smoothstep(.2, .4, sfNight) * (1. - smoothstep(.7, .95, sfNight)); s.heat = 25. * smoothstep(.2, .5, sfNight); }
+bool signal = cell == 10 && vThing.y > .5, on = false;
+if (signal) { // red, green, yellow in turn
+  float t = fract(sfTime / 34. + seed), which = tint.r > .5 ? (tint.g > .2 ? 2. : 0.) : 1.; on = t < .48 ? which < .5 : t < .93 ? which == 1. : which > 1.5; s.albedo *= on ? 1. : .12;
 }
-if (cell == 0 && uSignal < -.5 && vOwn.y > 7.5) s.heat += 14. * smoothstep(.2, .5, sfNight);
+#ifndef SF_HEAT
+s.roughness = vMatter.x; s.metal = vMatter.y; s.translucency = cell == 8 ? .4 : cell == 11 ? .2 : 0.;
+if (signal) s.emission = on ? tint * 1.3 : vec3(0.); else if (cell == 10) s.emission = vec3(1., .8, .55) * 2. * smoothstep(.2, .4, sfNight) * (1. - smoothstep(.7, .95, sfNight));
+#endif
+#if defined(SF_HEAT) || !defined(SF_MAPS)
+s.sunWarm = vMatter.z; s.mirror = vMatter.w; s.heat = vThing.z;
+// thin metal, plastic and cloth forget the day at once, stone and wood do not
+if (cell != 5 && cell != 7) s.sunWarm *= 1. - .85 * sfNight;
+if (cell == 11) s.heat = mix(s.heat + .6 * dirt, .6, sfNight);
+if (signal) s.heat = on ? 9. : 1.; else if (cell == 10) s.heat = 25. * smoothstep(.2, .5, sfNight);
+if (cell == 0 && vThing.y < -.5 && vOwn.y > 7.5) s.heat += 14. * smoothstep(.2, .5, sfNight);
+#endif
 `
 
 export class Props {
   readonly object = new THREE.Group()
-  private readonly fields: Field[] = []
+  /** in the street, and on the roofs */
+  private readonly fields: [Field, Field]
+  /** so many things of the city stand here already */
+  private known = 0
   private readonly models: Model[] = []
   private readonly index = new Map<string, number>()
-  private phone = false
+  private readonly phone: boolean
+  private readonly atlas: THREE.IUniform<THREE.Texture | null> = { value: null }
+  private readonly colour = Array.from({ length: THINGS }, () => new THREE.Vector4(0, 1, 0, 1))
+  /** for each thing: °C of its painted parts, how far its cloth moves, 1 for a traffic light and -1 for a street lamp */
+  private readonly habit = Array.from({ length: THINGS }, () => new THREE.Vector3())
+  private readonly wear: ReturnType<typeof surfaceMaterial>
 
-  static async load(base: string, city: CityData, options: { phone?: boolean } = {}): Promise<Props> {
-    const made = new Props(); made.phone = options.phone ?? false
-    const [info, shapes, atlas] = await Promise.all([fetch(`${base}props/props.json`).then((r) => r.json()) as Promise<Info>, loadShapes(`${base}props/things.glb`), loadPicture(`${base}props/atlas.webp`, made.phone ? { size: [512, 512] } : {})])
-    // materials lie side by side in the picture: far away they must not run into each other
-    atlas.minFilter = THREE.LinearMipmapNearestFilter
-    for (const [name, i] of Object.entries(info)) made.model(name, i, shapes, atlas)
-    const street: Thing[] = []
-    city.props.forEach(([name, x, z, heading], i) => { const m = made.index.get(name); if (m !== undefined) street.push([x, name === 'beach_umbrella' ? 0.3 : 0.14, z, heading, 1, (i * 0.61803399) % 1, m]) })
-    made.add(street, BUDGET[made.phone ? 'phone' : 'computer'][0], 'things')
+  private static ready: Props | null = null
+  private constructor(private readonly options: Options) {
+    this.phone = options.phone ?? false
+    this.wear = surfaceMaterial({
+      name: 'things', world: true, ...(options.blocks ? { defines: { BLOCKS: 1 } } : {}), vertexHead, vertex, surface, fragmentHead: `${HEAD} uniform mediump ${options.blocks ? 'sampler2DArray' : 'sampler2D'} tAtlas;`,
+      uniforms: { tAtlas: this.atlas, uLook: { value: LOOK.map((v) => new THREE.Vector4(...v)) }, uWarm: { value: WARM }, uTint: { value: TINTS.map((v) => new THREE.Vector3(...v)) }, uColour: { value: this.colour }, uHabit: { value: this.habit } },
+    })
+  }
+
+  /** makes the material before any file is here, so that its shaders are built in the meantime; `load` keeps it */
+  static early(options: Options): void { Props.ready = new Props(options) }
+
+  static async load(base: string, city: CityData, options: Options = {}): Promise<Props> {
+    const made = Props.ready ?? new Props(options), { blocks } = made.options; Props.ready = null
+    const [{ about, shapes }, atlas] = await Promise.all([loadMeshes<Info>(`${base}props/things.bin`, METRES), blocks ? loadBlocks(`${base}props/atlas.bin`, { anisotropy: 2 }) : loadPicture(`${base}props/atlas.webp`, { size: made.phone ? 512 : 0 })])
+    // sixteen materials side by side in one picture: far away they must not run into each other
+    if (!blocks) atlas.minFilter = THREE.LinearMipmapNearestFilter
+    made.atlas.value = atlas
+    for (const [name, i] of Object.entries(about)) made.model(name, i, shapes)
+    made.fields.forEach((f) => made.object.add(f.object))
+    made.grow(city)
     return made
   }
 
-  private model(name: string, i: Info[string], shapes: Record<string, Shape>, atlas: THREE.Texture): void {
-    const colours = (list?: [number, number, number][]) => (list ?? [[0.8, 0.8, 0.8]]).map((c) => new THREE.Vector3(...c)), own = colours(OWN[name]), second = colours(SECOND[name])
-    const made = surfaceMaterial({
-      name: 'things', world: true, defines: { OWNS: own.length, SECONDS: second.length }, vertexHead: `${PLACE} uniform float sfTime, uFlap; ${HEAD}`, vertex, surface,
-      fragmentHead: `${HEAD} uniform sampler2D tAtlas; uniform vec4 uLook[16]; uniform float uWarm[16]; uniform float uPaintWarm, uSignal; uniform vec3 uOwn[OWNS], uSecond[SECONDS];`,
-      uniforms: { tAtlas: { value: atlas }, uLook: { value: LOOK.map((v) => new THREE.Vector4(...v)) }, uWarm: { value: WARM }, uPaintWarm: { value: PAINT_WARM[name] ?? 0 }, uFlap: { value: name === 'laundry_line' ? 0.05 : 0 }, uSignal: { value: name === 'traffic_light' ? 1 : name === 'street_lamp' ? -1 : 0 }, uOwn: { value: own }, uSecond: { value: second } },
-    })
-    const tall = Math.max(...i.size), from = i.roof ? [28, ROOF_FROM] : [THREE.MathUtils.clamp(60 / tall, 9, 42), name === 'bollard' || name === 'sign_post' ? 5 : Math.max(0.9, 3 / tall)]
-    this.index.set(name, this.models.length)
-    this.models.push({ levels: [...i.meshes.map((m) => ({ geometry: join([{ shape: shapes[m]! }]), ...made })), null], from, middle: i.middle, radius: i.radius })
+  private model(name: string, i: Info[string], shapes: Meshes<Info>['shapes']): void {
+    const id = this.models.length, tall = Math.max(...i.size), from = i.roof ? [28, ROOF_FROM] : [THREE.MathUtils.clamp(60 / tall, 9, 42), name === 'bollard' || name === 'sign_post' ? 5 : Math.max(0.9, 3 / tall)]
+    this.colour[id]!.set(...(COLOURS.get(name) ?? [0, 1, 0, 1])); this.habit[id]!.set(PAINT_WARM[name] ?? 0, name === 'laundry_line' ? 0.05 : 0, name === 'traffic_light' ? 1 : name === 'street_lamp' ? -1 : 0)
+    this.index.set(name, id)
+    this.models.push({ levels: [...[0, 1].map((level) => ({ geometry: shapes[`${name}/${level}`]!, ...this.wear })), null], from, middle: i.middle, radius: i.radius })
   }
 
-  private add(things: Thing[], budget: number, name: string): void {
-    if (!things.length) return
-    const f = new Field(this.models, things, budget, name)
-    this.fields.push(f); this.object.add(f.object)
+  private add(field: Field, items: RoofItem[], first = 0): void {
+    const known = items.filter((t) => this.index.has(t.name)), things = new Float32Array(known.length * 8)
+    known.forEach((t, i) => things.set([t.x, t.y, t.z, t.heading, t.scale ?? 1, ((first + i) * 0.61803399) % 1, this.index.get(t.name)!], i * 8))
+    field.add(things)
   }
 
-  /** what stands on the roofs; drawn only from ROOF_FROM pixels a metre on */
-  placeOnRoofs(items: RoofItem[]): void {
-    const things: Thing[] = []
-    items.forEach((t, i) => { const m = this.index.get(t.name); if (m !== undefined) things.push([t.x, t.y, t.z, t.heading, t.scale ?? 1, (i * 0.75487767) % 1, m]) })
-    this.add(things, BUDGET[this.phone ? 'phone' : 'computer'][1], 'roof things')
+  /** the things in the street that have come to the end of the list since the last time */
+  grow(city: CityData): void {
+    this.add(this.fields[0], city.props.slice(this.known).map(([name, x, z, heading]) => ({ name, x, y: name === 'beach_umbrella' ? 0.3 : 0.14, z, heading })), this.known); this.known = city.props.length
   }
+
+  /** what stands on the roofs, as often as there is something new; drawn only from ROOF_FROM pixels a metre on */
+  placeOnRoofs(items: RoofItem[]): void { this.add(this.fields[1], items) }
 
   update(camera: THREE.PerspectiveCamera, pixelsPerMetre: (distance: number) => number, _time?: number): void { for (const f of this.fields) f.update(camera, pixelsPerMetre) }
 }

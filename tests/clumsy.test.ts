@@ -28,7 +28,7 @@ test('clumsy hands: tapping, dragging, zooming, locking and firing at random nev
       if (i % 2) {
         const f = frames.fill(game.sim, rng.next(), 'day', 'noon', 1 / 30), h = game.show(), { drone } = game.sim
         for (const v of [...f.camera.position, ...f.camera.target, f.camera.fov, f.laser.x, f.missile.x, f.missile.y, h.lock.x, h.lock.w, h.sight.range, h.zoom, ...h.footprint]) assert.ok(Number.isFinite(v), `mission ${mission}, step ${i}: ${JSON.stringify(h)}`)
-        assert.ok(Math.abs(drone.target[0]) < 760 && Math.abs(drone.target[2]) < 760 && drone.target[1] < 160 && f.camera.fov > 0.1 && f.camera.fov < 100, `mission ${mission}, step ${i}: ${drone.target} fov ${f.camera.fov}`)
+        assert.ok(Math.abs(drone.target[0]) < town.world.reach + 120 && Math.abs(drone.target[2]) < town.world.reach + 120 && drone.target[1] < 160 && f.camera.fov > 0.1 && f.camera.fov < 100, `mission ${mission}, step ${i}: ${drone.target} fov ${f.camera.fov}`)
         assert.ok(f.camera.position[1] > 1000 && drone.view[1] < -0.25, `it looks at the city: ${drone.view}`)
         game.sim.events.length = 0
       }

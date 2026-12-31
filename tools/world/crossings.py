@@ -42,14 +42,18 @@ def cast(asphalt, islands, p: Point, n, longest=99.0, alone=False) -> tuple[list
     return [(ray.interpolate(a).coords[0], ray.interpolate(b).coords[0]) for a, b in pieces[first:last + 1]], room
 
 
-def find(net, asphalt, islands, walls) -> list[Crossing]:
+def find(net, asphalt, islands, walls, frame=CLOSE, least=2) -> list[Crossing]:
+    """`frame`: where; `least`: only on streets of this rank and above."""
+    inner = frame.buffer(-4)
+    shapely.prepare(inner)
+    shapely.prepare(walls)
     shapely.prepare(asphalt)
     shapely.prepare(islands)
-    streets = [r for r in net.roads if r.rank >= 2]
+    streets = [r for r in net.roads if r.rank >= least]
     lines_of = shapely.STRtree([r.line for r in streets])
     wanted = []
     for p in points():
-        if p['highway'] != 'crossing' or p['crossing'] == 'unmarked' or not CLOSE.contains(p.shape):
+        if p['highway'] != 'crossing' or p['crossing'] == 'unmarked' or not inner.contains(p.shape):
             continue
         for i in list(lines_of.query(p.shape.buffer(0.6), predicate='intersects'))[:1]:
             r = streets[i]
@@ -63,7 +67,7 @@ def find(net, asphalt, islands, walls) -> list[Crossing]:
     ring_at = {n: a.road.width / 2 for a in net.arms if a.road.ring for n in (a.a, a.b)}
     for a in net.arms:
         r = a.road
-        if not a.forward or r.rank < 2 or r.ring or a.line.length < 14:
+        if not a.forward or r.rank < least or r.ring or a.line.length < 14 or not inner.intersects(a.line):
             continue
         for node, flip in ((a.a, False), (a.b, True)):
             if count.get(node, 0) < 3:
@@ -109,7 +113,7 @@ def find(net, asphalt, islands, walls) -> list[Crossing]:
         n = np.array([d[1], -d[0]])
         ends = (tuple(np.array(parts[0][0]) - n * min(BEHIND, room[0] / 2)), tuple(np.array(parts[-1][1]) + n * min(BEHIND, room[1] / 2)))
         whole = LineString(ends)
-        if whole.distance(walls) < 0.3 or not CLOSE.buffer(-4).contains(whole):
+        if whole.distance(walls) < 0.3 or not inner.contains(whole):
             return None
         for c in out:
             bent = abs(c.along[0] * d[1] - c.along[1] * d[0])
@@ -122,12 +126,12 @@ def find(net, asphalt, islands, walls) -> list[Crossing]:
         c = lay(level, r, at, line)
         if c:
             out.append(c)
-    return tie(net, asphalt, islands, out, lay)
+    return tie(net, asphalt, islands, out, lay, frame) if least <= 2 else out
 
 
-def tie(net, asphalt, islands, out, lay) -> list[Crossing]:
+def tie(net, asphalt, islands, out, lay, frame) -> list[Crossing]:
     """Every block that streets close in gets a crossing to its neighbours, until all blocks hang together."""
-    blocks = [p for p in polygons(CLOSE.difference(asphalt)) if p.area > 3]
+    blocks = [p for p in polygons(frame.difference(asphalt)) if p.area > 3]
     tree = shapely.STRtree(blocks)
     group = list(range(len(blocks)))
 
@@ -148,7 +152,7 @@ def tie(net, asphalt, islands, out, lay) -> list[Crossing]:
             group[top(s[0])] = top(k)
     for c in out:
         unite(c)
-    arms = sorted((a for a in net.arms if a.forward and a.road.rank >= 2 and not a.road.ring and a.line.length > 12), key=lambda a: (a.road.rank, -a.line.length))
+    arms = sorted((a for a in net.arms if a.forward and a.road.rank >= 2 and not a.road.ring and a.line.length > 12 and frame.intersects(a.line)), key=lambda a: (a.road.rank, -a.line.length))
     for a in arms:
         for share in (0.5, 0.35, 0.65, 0.22, 0.78):
             c = lay(3, a.road, a.line.length * share, a.line, 6.0)

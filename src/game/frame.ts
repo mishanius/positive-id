@@ -2,7 +2,7 @@ import type { CrowdState, FrameState, SensorMode, TimeOfDay, TrafficState, Vec3 
 import { turn } from '../sim/math.ts'
 import type { Simulation } from '../sim/simulation.ts'
 
-const PEOPLE = 900, CARS = 1300
+const PEOPLE = 900, CARS = 4000
 
 const crowdState = (n: number): CrowdState => ({
   count: 0, x: new Float32Array(n), y: new Float32Array(n), z: new Float32Array(n), heading: new Float32Array(n), clip: new Uint8Array(n), phase: new Float32Array(n),

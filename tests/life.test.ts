@@ -107,6 +107,29 @@ test('cars drive round burning wrecks', () => {
   assert.ok(wrecks >= 3); assert.ok(longest < 100)
 })
 
+test('cars park and leave without touching those beside them', () => {
+  let events = 0, touched = 0
+  for (let seed = 1; seed <= 2; seed++) {
+    const sim = new Simulation(town, models, { ...MISSIONS[1].setup, seed }), { traffic } = sim, was = new Map<number, string>(), c = still()
+    for (let i = 0; i < 600 * 60; i++) {
+      sim.step(c)
+      for (const q of traffic.cars) {
+        if (was.get(q.id) === 'move' && q.mode !== 'move') events++
+        was.set(q.id, q.mode)
+        if (q.mode !== 'move' || i % 6) continue
+        // the four corners of one in the box of the other, ten centimetres are forgiven
+        const inside = (o: typeof q, p: typeof q): boolean => [[1, 1], [1, -1], [-1, 1], [-1, -1]].some(([u, v]) => {
+          const s = Math.sin(p.heading), k = Math.cos(p.heading), x = p.x + (s * u * p.length) / 2 - (k * v * p.width) / 2 - o.x, z = p.z + (k * u * p.length) / 2 + (s * v * p.width) / 2 - o.z
+          return Math.abs(x * Math.sin(o.heading) + z * Math.cos(o.heading)) < o.length / 2 - 0.1 && Math.abs(-x * Math.cos(o.heading) + z * Math.sin(o.heading)) < o.width / 2 - 0.1
+        })
+        traffic.near(q.x, q.z, (o) => { if (o.mode === 'parked' && (inside(o, q) || inside(q, o))) touched++ })
+      }
+    }
+  }
+  console.log(`${events} cars have parked or left in twenty minutes, touching others in ${touched} looks`)
+  assert.ok(events >= 8); assert.equal(touched, 0)
+})
+
 test('one second of model time costs less than 25 ms with 260 people and 110 cars', () => {
   const sim = new Simulation(town, models, BUSY)
   run(sim, 20)

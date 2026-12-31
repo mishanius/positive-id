@@ -41,7 +41,7 @@ export function movementOf(clip: Clip, thing: Carried): { clip: Movement; thing:
     case 'none':
       return as(clip, clip === 'phone' ? 'phone' : 'none')
     case 'umbrellaClosed':
-      return clip === 'talk' || clip === 'phone' ? as('idle2') : as(clip)
+      return clip === 'talk' || clip === 'phone' ? as('idle2') : as(clip === 'walkUmbrella' || clip === 'walkShoulder' ? 'walk' : clip)
     default:
       return as(clip)
   }

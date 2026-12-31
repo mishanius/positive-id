@@ -12,7 +12,7 @@ export const MARKS = 12, SMOKES = 4
 const shader = /* glsl */ `
 uniform sampler2D tColour, tDepth; uniform vec4 uLens;
 #ifdef DAY
-uniform sampler2D tShade; uniform float uSame, uStrength;
+uniform sampler2D tShade; uniform float uSame, uStrength; uniform vec3 uVeil;
 #endif
 #ifdef BLASTS
 uniform sampler2D tSmoke, tCloud; uniform float uCloudy; uniform vec3 uEye, uAhead, uRight, uUp, uBurst; uniform float uFlash, uLaser, uTime, uLight; uniform vec4 uFire[${SMOKES}]; uniform vec3 uSpot; uniform mat3 sfShadowAxes; uniform int uMarks;
@@ -32,6 +32,11 @@ void main() {
 #endif
 #ifdef BLASTS
   vec2 at = uvAt * 2. - 1.; vec3 P = uEye + z * (uAhead + at.x * uRight + at.y * uUp);
+#ifdef DAY
+  // soot and shade darken the ground, not the air in front of it
+  float all = dot(c.rgb, vec3(.2126, .7152, .0722)); c.rgb = max(c.rgb - uVeil, 0.);
+  float sunny = clamp(1. - (1. - c.a) * all / max(dot(c.rgb, vec3(.2126, .7152, .0722)), 1e-6), 0., 1.);
+#endif
   for (int i = 0; i < uMarks; i++) {
     vec3 v = P - uMark[i].xyz, up = uMarkUp[i].xyz; float R = uMark[i].w, h = dot(v, up), r = length(v) / R;
     // the shock runs over the ground and lifts the dust that lies there
@@ -57,10 +62,11 @@ void main() {
   }
 #ifdef DAY
   vec3 l = sfShadowAxes * P;
-  for (int i = 0; i < ${SMOKES}; i++) { vec4 b = uSmokeBox[i]; vec2 q = (l.xy - b.xy) / b.zw; if (max(abs(q.x), abs(q.y)) < 1.) { float t = texture(tSmoke, vec2(q.x * .5 + .5, (clamp(q.y * .5 + .5, .02, .98) + float(i)) / ${SMOKES}.)).r; c.rgb *= 1. - clamp(c.a, 0., 1.) * (1. - t); } }
+  for (int i = 0; i < ${SMOKES}; i++) { vec4 b = uSmokeBox[i]; vec2 q = (l.xy - b.xy) / b.zw; if (max(abs(q.x), abs(q.y)) < 1.) { float t = texture(tSmoke, vec2(q.x * .5 + .5, (clamp(q.y * .5 + .5, .02, .98) + float(i)) / ${SMOKES}.)).r; c.rgb *= 1. - sunny * (1. - t); } }
   // a fire lights what is around it: brighter than daylight close by, and all there is at night
   for (int i = 0; i < ${SMOKES}; i++) if (uFire[i].w > 0.) { vec3 v = P - uFire[i].xyz; float r2 = dot(v, v), flicker = .8 + .2 * sin(uTime * 11. + float(i)) * sin(uTime * 17.3); c.rgb += c.rgb / uLight * vec3(1., .42, .11) * uFire[i].w * flicker * .7 / (1. + r2 * .13); }
   if (uFlash > 0.) { float r = distance(P, uBurst); c.rgb += (c.rgb * 3. + .02) * vec3(1., .78, .5) * uFlash / (1. + r * r * .02); }
+  c.rgb += uVeil;
 #else
   if (uFlash > 0.) { float r = distance(P, uBurst); c.r += min(uFlash * uFlash * 3., 200.) / (1. + r * r * .015); }
   if (uLaser > 0.) { float r = distance(P, uSpot); c.r += uLaser * (52. * exp(-r * r * 60.) + 7. * exp(-r * r * 7.)); }
@@ -78,7 +84,7 @@ void main() {
 export class Join {
   readonly uniforms = {
     tColour: { value: null as THREE.Texture | null }, tDepth: { value: null as THREE.Texture | null }, tShade: { value: null as THREE.Texture | null }, tSmoke: { value: null as THREE.Texture | null }, tCloud: { value: null as THREE.Texture | null }, uCloudy: { value: 0 }, uLens: { value: new THREE.Vector4() },
-    uSame: { value: 1 }, uStrength: { value: 1 }, uEye: { value: new THREE.Vector3() }, uAhead: { value: new THREE.Vector3() }, uRight: { value: new THREE.Vector3() }, uUp: { value: new THREE.Vector3() },
+    uSame: { value: 1 }, uStrength: { value: 1 }, /** light of the air between the camera and the ground */ uVeil: { value: new THREE.Vector3() }, uEye: { value: new THREE.Vector3() }, uAhead: { value: new THREE.Vector3() }, uRight: { value: new THREE.Vector3() }, uUp: { value: new THREE.Vector3() },
     /** the last blast: where, and how bright its light still is */
     uBurst: { value: new THREE.Vector3() }, uFlash: { value: 0 }, uSpot: { value: new THREE.Vector3() }, uLaser: { value: 0 }, uTime: shared.sfTime, sfShadowAxes: shared.sfShadowAxes,
     /** where it burns, and how hard; the light that lies on everything without it */
@@ -100,6 +106,9 @@ export class Join {
     const u = this.uniforms, e = camera.matrixWorld.elements, t = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))
     u.tColour.value = from.texture; u.tDepth.value = from.depthTexture; u.uLens.value.set(camera.near, camera.far, off, 0)
     u.uEye.value.copy(camera.position); u.uAhead.value.set(-e[8]!, -e[9]!, -e[10]!)
+    // the same air as in surface.ts, for a point on the ground under the cross
+    const a = shared.sfAir.value, height = Math.max(camera.position.y, 1) / a.y, towards = Math.max(u.uAhead.value.dot(shared.sfSunDir.value), 0)
+    u.uVeil.value.copy(shared.sfAirColor.value).multiplyScalar((1 + a.w * towards ** 3) * (1 - Math.exp((-a.x * off * (1 - Math.exp(-height))) / height)) * 0.96)
     u.uRight.value.set(e[0]!, e[1]!, e[2]!).multiplyScalar(t * camera.aspect); u.uUp.value.set(e[4]!, e[5]!, e[6]!).multiplyScalar(t)
     this.passes[day ? (blasts ? 1 : 0) : 2]!.draw(renderer, into)
   }

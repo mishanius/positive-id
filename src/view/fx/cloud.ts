@@ -7,7 +7,7 @@ import * as THREE from 'three'
 export const GRID = 40
 /** size of the picture of its shadow */
 export const SHADE = 48
-const MOST = 560
+const MOST = 640
 /** what is known of a puff */
 const X = 0, Y = 1, Z = 2, VX = 3, VY = 4, VZ = 5, R = 6, GROW = 7, MASS = 8, HEAT = 9, AGE = 10, LIFE = 11, DRAG = 12, LIFT = 13, COOL = 14, SOOT = 15, F = 16
 
@@ -46,6 +46,7 @@ export class Cloud {
   private due = 0
   private seed = 1
   private spawn = 0
+  private smoulder = 0
   private readonly lowest = new THREE.Vector3()
   private readonly highest = new THREE.Vector3()
 
@@ -64,7 +65,7 @@ export class Cloud {
   }
 
   start(kind: CloudKind, at: THREE.Vector3, normal: THREE.Vector3, seed: number): void {
-    this.kind = kind; this.age = 0; this.alive = true; this.count = 0; this.due = 0; this.spawn = 0; this.seed = 1 + Math.floor(Math.abs(seed) * 1e6) % 2147483000
+    this.kind = kind; this.age = 0; this.alive = true; this.count = 0; this.due = 0; this.spawn = 0; this.smoulder = 0; this.seed = 1 + Math.floor(Math.abs(seed) * 1e6) % 2147483000
     this.source.copy(at); this.burn = kind === 'fire' ? 1 : 0
     if (kind === 'fire') return
     const n = normal, r = () => this.rnd(), wall = kind === 'wall'
@@ -102,17 +103,22 @@ export class Cloud {
         this.puff(s.x + Math.cos(a) * l * 0.8, s.y + 0.6 + this.rnd() * 0.5, s.z + Math.sin(a) * l, 0, 1.6 + this.rnd() * 1.6, 0, 0.5 * k + this.rnd() * 0.3, 0.36 + this.rnd() * 0.24, 0.6 + 0.7 * k * this.rnd(), k * (0.8 + 0.2 * this.rnd()), 9 + this.rnd() * 8, 0.8, 5.2, 0.72 + this.rnd() * 0.45, 1)
       }
     }
-    // what was torn up burns for a few seconds more
-    if (this.kind === 'blast' && t < 5) {
-      this.spawn += dt * 20 * (1 - t / 5)
-      for (; this.spawn > 1; this.spawn--) { const a = this.rnd() * 6.2832, l = 1.5 * this.rnd(), s = this.source; this.puff(s.x + Math.cos(a) * l, s.y + 0.3, s.z + Math.sin(a) * l, 0, 1.2 + this.rnd() * 1.6, 0, 0.3 + this.rnd() * 0.25, 0.5 + this.rnd() * 0.3, 1.2 + 1.4 * this.rnd(), 0.75 + 0.25 * this.rnd(), 1.4 + this.rnd() * 1.4, 1, 5, 1 + this.rnd() * 0.6, 1) }
+    // what was torn up burns for a few seconds more, and smokes for much longer: the column stands on the crater and leans with the wind
+    if (this.kind !== 'fire' && t < 17) {
+      const s = this.source, put = (what: 'flame' | 'smoke') => {
+        const a = this.rnd() * 6.2832, l = 1.4 * this.rnd(), x = s.x + Math.cos(a) * l + this.off.x, z = s.z + Math.sin(a) * l + this.off.z
+        if (what === 'flame') this.puff(x, s.y + 0.3, z, 0, 1.2 + this.rnd() * 1.6, 0, 0.32 + this.rnd() * 0.25, 0.5 + this.rnd() * 0.3, 0.5 + 0.6 * this.rnd(), 0.75 + 0.25 * this.rnd(), 1.4 + this.rnd() * 1.4, 1, 5, 1 + this.rnd() * 0.6, 1)
+        else this.puff(x, s.y + 0.6, z, 0, 2.2 + this.rnd() * 1.8, 0, 0.8 + this.rnd() * 0.5, 0.42 + this.rnd() * 0.24, 11 + this.rnd() * 9, 0.16, 9 + this.rnd() * 7, 0.55 + this.rnd() * 0.3, 5.5, 0.35, 0.12 + this.rnd() * 0.42)
+      }
+      if (t < 5) for (this.spawn += dt * 20 * (1 - t / 5); this.spawn > 1; this.spawn--) put('flame')
+      for (this.smoulder += dt * 9 * (1 - t / 17); this.smoulder > 1; this.smoulder--) put('smoke')
     }
     this.hottest = 0
     this.lowest.set(1e9, 1e9, 1e9); this.highest.set(-1e9, -1e9, -1e9)
     for (let i = 0; i < this.count; i++) {
       const o = i * F, age = (p[o + AGE]! += dt)
       if (age > p[o + LIFE]!) { this.count--; p.copyWithin(o, this.count * F, (this.count + 1) * F); i--; continue }
-      const k = Math.exp(-p[o + DRAG]! * dt), h = p[o + HEAT]!, high = Math.max(p[o + Y]! - floor, 0), blow = this.kind === 'fire' ? Math.min(high * 0.055 + 0.06, 1) : Math.min(high * 0.12 + 0.25, 1.35)
+      const k = Math.exp(-p[o + DRAG]! * dt), h = p[o + HEAT]!, high = Math.max(p[o + Y]! - floor, 0), blow = this.kind === 'fire' ? Math.min(high * 0.055 + 0.06, 1) : Math.min(high * 0.085 + 0.12, 1.1)
       // the air carries it along: wind that grows with height, and slow whirls
       const px = p[o + X]!, py = p[o + Y]!, pz = p[o + Z]!, w = Math.min(age * 0.8, 1) * (0.5 + 0.09 * high)
       const cx = Math.sin(py * 0.31 + t * 0.7 + i) + Math.sin(pz * 0.23 - t * 0.5), cy = Math.sin(px * 0.27 + t * 0.6 + i * 1.3), cz = Math.sin(px * 0.29 - t * 0.55) + Math.sin(py * 0.25 + i * 0.7)
@@ -157,9 +163,10 @@ export class Cloud {
       const x0 = Math.max(0, Math.ceil(x - rx)), x1 = Math.min(G - 1, Math.floor(x + rx)), y0 = Math.max(0, Math.ceil(y - ry)), y1 = Math.min(G - 1, Math.floor(y + ry)), z0 = Math.max(0, Math.ceil(z - rz)), z1 = Math.min(G - 1, Math.floor(z + rz))
       for (let c = z0; c <= z1; c++) { const ez = ((c - z) / rz) ** 2; for (let b = y0; b <= y1; b++) { const ey = ez + ((b - y) / ry) ** 2; if (ey >= 1) continue; const row = (c * G + b) * G; for (let a = x0; a <= x1; a++) { const e = ey + ((a - x) / rx) ** 2; if (e < 1) { const w = m * (1 - e) * (1 - e); d[row + a]! += w; h[row + a]! += w * hot } } } }
     }
-    let peak = 0.02
-    for (let i = 0; i < d.length; i++) if (d[i]! > peak) peak = d[i]!
-    this.peak = peak
+    // a small flame can be a hundred times denser than the smoke around it: measured against it, the smoke would count as nothing
+    let peak = 0.02, sum = 0, filled = 0
+    for (let i = 0; i < d.length; i++) { const v = d[i]!; if (v > 0.01) { sum += v; filled++; if (v > peak) peak = v } }
+    this.peak = peak = Math.min(peak, Math.max(0.05, (7 * sum) / Math.max(filled, 1)))
 
     // light is thrown on from grain to grain, so it reaches much deeper than the eye: only a part of the thickness counts
     // sunlight, plane by plane away from the sun, along the axis on which the sun stands highest
@@ -186,7 +193,7 @@ export class Cloud {
       let sky = 1
       for (let y = G - 1; y >= 0; y--) {
         const i = (z * G + y) * G + x, q = i * 4, v = d[i]!
-        out[q] = 255 * Math.sqrt(v / peak); out[q + 1] = 255 * light[i]!; out[q + 2] = 255 * sky; out[q + 3] = v > 0 ? 255 * Math.min(1, h[i]! / v) : 0
+        out[q] = 255 * Math.min(1, Math.sqrt(v / peak)); out[q + 1] = 255 * light[i]!; out[q + 2] = 255 * sky; out[q + 3] = v > 0 ? 255 * Math.min(1, h[i]! / v) : 0
         sky *= Math.exp(-k * v)
       }
     }

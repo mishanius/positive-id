@@ -12,7 +12,8 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
 const server = http.createServer((q, s) => {
   const file = path.join(process.env.DIST, decodeURIComponent(q.url.split('?')[0]).replace(/\/$/, '/index.html'))
   fs.readFile(file, (e, d) => { s.writeHead(e ? 404 : 200, { 'content-type': TYPES[path.extname(file)] ?? 'application/octet-stream' }); s.end(e ? '' : d) })
-}).listen(0)
+}).listen(0, '127.0.0.1')
+await new Promise((r) => server.once('listening', r))
 const url = `http://127.0.0.1:${server.address().port}/src/ui/dev.html`
 
 const SIZES = {

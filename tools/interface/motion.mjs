@@ -8,7 +8,8 @@ import http from 'node:http'
 import path from 'node:path'
 
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.woff2': 'font/woff2', '.jpg': 'image/jpeg' }
-const server = http.createServer((q, s) => { const f = path.join(process.env.DIST, decodeURIComponent(q.url.split('?')[0])); fs.readFile(f, (e, d) => { s.writeHead(e ? 404 : 200, { 'content-type': TYPES[path.extname(f)] ?? 'application/octet-stream' }); s.end(e ? '' : d) }) }).listen(0)
+const server = http.createServer((q, s) => { const f = path.join(process.env.DIST, decodeURIComponent(q.url.split('?')[0])); fs.readFile(f, (e, d) => { s.writeHead(e ? 404 : 200, { 'content-type': TYPES[path.extname(f)] ?? 'application/octet-stream' }); s.end(e ? '' : d) }) }).listen(0, '127.0.0.1')
+await new Promise((r) => server.once('listening', r))
 const browser = await chromium.launch({ executablePath: process.env.CHROME, args: ['--use-angle=gl-egl', '--ignore-gpu-blocklist', '--enable-gpu'] })
 const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, hasTouch: true, isMobile: true })
 const page = await context.newPage()

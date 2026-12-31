@@ -6,15 +6,16 @@ import { type Control, settle, still } from '../src/sim/drone.ts'
 import { type Setup, Simulation, Town } from '../src/sim/simulation.ts'
 import { sizes } from '../src/sim/sizes.ts'
 import { KIND } from '../src/sim/traffic.ts'
+import { whole } from '../src/world/read.ts'
 import { makePlain } from './city.ts'
 
-const NOBODY: Setup = { seed: 1, people: 0, driving: 0, parked: 0, alike: 0, gathered: 0, night: false, foot: 0, pickups: 0, cars: 0, skill: 0, area: 1e9 }
+const NOBODY: Setup = { seed: 1, people: 0, driving: 0, parked: 0, alike: 0, gathered: 0, night: false, foot: 0, pickups: 0, cars: 0, skill: 1, area: 1e9 }
 const NORTH = Math.PI, DOWN = (42 * Math.PI) / 180
 type Impact = Extract<GameEvent, { type: 'impact' }>
 
 /** A world where nothing happens by itself. The drone looks north at the point x, 0. */
-function quiet(city: CityData, x = 0): Simulation {
-  const sim = new Simulation(new Town(city), sizes(), NOBODY)
+function quiet(city: CityData, x = 0, setup = NOBODY): Simulation {
+  const sim = new Simulation(whole(Town.make(city)), sizes(), setup)
   sim.drone.pose({ x, z: 0, azimuth: NORTH, down: DOWN, range: 2000, short: 1.5 })
   return sim
 }
@@ -92,6 +93,17 @@ test('on the wall when the target has gone behind it, and the man lives', () => 
   const { impact } = shoot(sim, () => { if (states.at(-1) !== sim.drone.state) states.push(sim.drone.state) })
   assert.equal(impact.surface, 'building'); assert.equal(p.alive, true)
   assert.deepEqual(states, ['locked', 'blocked', 'lost', 'off'])
+})
+
+test('in the easy missions he stops at the corner, where he can still be seen when the missile arrives', () => {
+  let hit = 0
+  for (let seed = 1; seed <= 20; seed++) {
+    const sim = quiet(makePlain([{ x0: 3, x1: 90, z0: 4, z1: 18, h: 24 }]), -8, { ...NOBODY, seed, skill: 0 }), p = man(sim, -8, 0, 380)
+    run(sim, 0.5); lock(sim); shoot(sim)
+    if (!p.alive) hit++
+    else assert.ok(p.x > 3 || p.doing === 'look')
+  }
+  assert.ok(hit >= 16, `${hit} of 20`)
 })
 
 test('the player can steer the missile away', () => {
@@ -181,6 +193,19 @@ test('fingers: the ground stays under them, a tap goes there, turning the phone 
   assert.ok(Math.hypot(drone.target[0] - before[0], drone.target[2] - before[2]) < 0.01)
   assert.ok(drone.fov < fov && Math.abs(drone.fov - drone.short) < 1e-9)
   assert.ok(x !== 0 && y === 0 && z !== 0)
+})
+
+test('the edge of the map is soft: every pull outwards moves less, and none ends outside', () => {
+  const sim = quiet(makePlain()), { drone } = sim, c = still(), { reach } = sim.town.world, steps: number[] = []
+  drone.pose({ x: 0, z: 0, short: 4 })
+  for (let i = 0; i < 40; i++) { const x = drone.target[0]; c.drag = true; c.fromX = 0.12; run(sim, 1 / 60, c); steps.push(drone.target[0] - x) }
+  const free = steps[0], outside = steps.findIndex((s) => s < free * 0.9)
+  assert.ok(outside > 5 && drone.target[0] > reach - 12 && drone.target[0] <= reach, `${drone.target[0]} of ${reach}`)
+  for (let i = outside + 1; i < 40; i++) assert.ok(steps[i] <= steps[i - 1] + 0.05 && steps[i] >= -0.05, `${steps[i]}`)
+  // and back it is as light as anywhere
+  const x = drone.target[0]
+  c.drag = true; c.fromX = -0.12; run(sim, 1 / 60, c)
+  assert.ok(x - drone.target[0] > free * 0.8)
 })
 
 test('the mouse moves the cross exactly, within 60 ms, and then it holds its spot while the drone flies on', () => {

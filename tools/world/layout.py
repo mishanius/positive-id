@@ -10,11 +10,11 @@ import crossings
 import lanes
 import parking
 import roads
-from geo import CLOSE, NEAR, areas, lines, polygons, sea, seed_of, union, ways
+from geo import CLOSE, NEAR, RING, ROUND, areas, lines, polygons, quarter, sea, seed_of, union, ways
 
 WORLD = box(-15000, -15000, 15000, 15000)
 FOOT = {'footway': 2.4, 'path': 2.0, 'pedestrian': 6.0, 'steps': 3.0, 'cycleway': 2.6, 'corridor': 2.4}
-FAR_ROADS = NEAR + 2300.0
+FAR_ROADS = 4100.0
 # the walks by the sea are plain footways on the map. The first is the seaward edge of a paved walk this wide:
 BEACH_WALK, BEACH_WALK_WIDE = 617932495, 21.0
 SPORT_WALK, SPORT_TRACK = 749919266, 749919271      # a walk and a red running track beside it, along the boulevard
@@ -27,11 +27,12 @@ def width_of_pavement(road: roads.Road) -> float:
 
 
 class Layout:
-    def __init__(self, net: roads.Net, houses: list):
-        self.net, self.houses = net, houses
+    def __init__(self, net: roads.Net, wide: roads.Net, houses: list):
+        """`net`: the streets of the square; `wide`: those of the whole city around, for the lanes."""
+        self.net, self.wide, self.houses = net, wide, houses
         self.water = sea()
         self.lake = union([a.shape for a in areas('land') if a['natural'] == 'water']).buffer(0).difference(self.water)
-        self.far_roads = [r for r in roads.load(FAR_ROADS) if not r.aisle and (r.rank >= 2 or r.line.length > 90)]
+        self.far_roads = [r for r in roads.load(FAR_ROADS) if r.rank >= 2 or (r.line.length > 160 and not r.aisle)]
         near = [h for h in houses if h.near]
         self.walls = union([h.p for h in near])
         frame = CLOSE.buffer(60)
@@ -44,7 +45,8 @@ class Layout:
         street = roads.asphalt(net, NEAR + 60, True).difference(off_walls)
         islands = self.find_islands(street)
         self.crossings = crossings.find(net, street, islands, self.walls)
-        self.lanes = lanes.build(net, lambda r: r.rank >= 2, self.walls, self.crossings)
+        around = union([h.p for h in houses if h.near or math.hypot(h.centre.x, h.centre.y) < RING + 60])
+        self.lanes = lanes.build(wide, lambda r: r.rank >= 2, around, self.crossings)
         # where cars turn there has to be road under all their wheels
         turning = union([l.line.buffer(2.3 if l.uturn else 1.35) for l in self.lanes if l.kind != 'lane']).difference(off_walls)
         self.street = union([street, turning])
@@ -122,9 +124,9 @@ class Layout:
             beds.append(shapely.ops.substring(line, at - 5.5, at + 5.5).buffer(1.9))
         return union([b for b in beds if walk.buffer(-0.8).contains(b)])
 
-    def plots(self, homes):
+    def plots(self, homes, frame=CLOSE):
         """Every house has its own piece of ground: a lawn, a paved yard, or trees on bare earth (the rest)."""
-        cells = polygons(shapely.voronoi_polygons(shapely.multipoints([h.centre for h in homes]), extend_to=CLOSE))
+        cells = polygons(shapely.voronoi_polygons(shapely.multipoints([h.centre for h in homes]), extend_to=frame))
         tree = shapely.STRtree(cells)
         lawns, yards = [], []
         for h in homes:
@@ -133,6 +135,9 @@ class Layout:
                 continue
             r = seed_of(h.centre.x, h.centre.y, 15)
             lawn, paved = (0.45, 0.35) if h.kind == 'villa' else (0.42, 0.15)
+            if not h.near:      # as it is in this quarter; under trees there is more grass than one sees from above
+                facts = quarter(h.centre.x, h.centre.y)
+                lawn, paved = min(0.4, 0.1 + facts[5] + 0.3 * facts[2]), 0.8 * facts[4]
             (lawns if r < lawn else yards if r < lawn + paved else []).append(cells[i[0]])
         return union(lawns).intersection(self.garden), union(yards).intersection(self.garden)
 
@@ -217,17 +222,13 @@ class Layout:
         ]
 
     def scenery(self) -> list:
-        """Outside: the same idea with fewer corners."""
-        frame = box(-FAR_ROADS, -FAR_ROADS, FAR_ROADS, FAR_ROADS)
-        ring = frame.difference(CLOSE)
+        """Far outside: streets and land use with few corners."""
         easy = lambda s, t=1.5: s.simplify(t)
         far_roads = self.far_roads
         asphalt = easy(union([r.line.simplify(0.8).buffer(r.width / 2 + 0.4, quad_segs=2) for r in far_roads]), 0.7)
         land = areas('land')
         pick = lambda test, t=2.0: easy(union([a.shape for a in land if test(a)]).buffer(0), t)
-        around = box(-1500, -1500, 1500, 1500)      # farther away a pavement is thinner than a pixel
-        homes = union([h.p.buffer(9, join_style='mitre') for h in self.houses if not h.near and h.seed < 0.5 and around.contains(h.centre)])
-        paved = easy(union([r.line.simplify(0.8).buffer(r.width / 2 + 3.4, quad_segs=2) for r in far_roads if r.rank >= 2 and around.intersects(r.line)]), 0.9)
+        homes = union([h.p.minimum_rotated_rectangle.buffer(7, join_style='mitre') for h in self.houses if not ROUND.contains(h.centre) and h.seed < 0.4])
         piers = union([w.shape.buffer(5, cap_style='flat') for w in ways('land') if w['man_made'] in ('pier', 'breakwater')]
                       + [a.shape for a in land if a['man_made'] in ('breakwater', 'pier')])
         return [
@@ -236,11 +237,10 @@ class Layout:
             ('lake', easy(self.lake, 1.0)),
             ('asphalt', asphalt),
             ('parking', pick(lambda a: a['amenity'] == 'parking' and a['parking'] not in ('underground', 'multi-storey'))),
-            ('pavement', paved),
             ('grass', pick(lambda a: a['leisure'] in ('park', 'garden', 'pitch') or a['landuse'] in ('grass', 'orchard', 'cemetery', 'forest'))),
             ('sand', pick(lambda a: a['natural'] in ('beach', 'sand'), 4.0)),
             ('pavement', easy(union([a.shape for a in land if a['landuse'] in ('industrial', 'port', 'container_terminal')]), 2.0)),
-            ('grass', easy(homes.buffer(6).buffer(-6), 2.0).intersection(ring)),
+            ('grass', easy(homes, 2.0)),
             ('grass', pick(lambda a: a['landuse'] in ('farmland', 'meadow'), 4.0)),
             ('soil', WORLD),
         ]

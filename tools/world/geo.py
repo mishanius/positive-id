@@ -21,11 +21,17 @@ CACHE = HERE / 'cache'
 ORIGIN = (31.798737, 34.637186)  # lat, lon
 HALF = 600.0      # the playable square
 NEAR = 680.0      # full detail
-FAR = 2600.0      # buildings of the scenery
+REACH = 1600.0    # the camera may look this far from the middle
+RING = 1700.0     # so far out the city is complete, only coarser than inside
+FAR = 4000.0      # so far out stand the houses of the scenery
 GRID = 0.01       # everything snaps to centimetres, so that neighbours share exact corners
 
 SQUARE = box(-HALF, -HALF, HALF, HALF)
 CLOSE = box(-NEAR, -NEAR, NEAR, NEAR)
+ROUND = Point(0, 0).buffer(RING, quad_segs=16)
+BELT = ROUND.difference(CLOSE)
+STROLL = 900.0    # so far out people walk
+NEXT_TO = box(-STROLL, -STROLL, STROLL, STROLL).difference(CLOSE)
 
 _project = Transformer.from_crs(
     'EPSG:4326', f'+proj=tmerc +lat_0={ORIGIN[0]} +lon_0={ORIGIN[1]} +k=1 +ellps=WGS84', always_xy=True)
@@ -130,6 +136,22 @@ def sea() -> Polygon:
     ring = np.vstack([[pts[0, 0] - 9000, -far], pts, [pts[-1, 0] + 9000, far], [-far, far], [-far, -far]])
     shape = Polygon(ring)
     return shape if shape.is_valid else max(polygons(shape.buffer(0)), key=lambda p: p.area)
+
+
+@functools.cache
+def _quarters() -> dict:
+    return json.loads((HERE / 'quarters.json').read_text())
+
+
+def quarter(x: float, y: float) -> tuple[float, ...]:
+    """What the quarter looks like in reality: share of tiled roofs among small houses, height compared with the usual one,
+    share of tree crowns between the houses, share of white roofs; of the open ground between the houses: share of paving, of lawn."""
+    part = _quarters()['ring' if math.hypot(x, y) < RING else 'outside']
+    i, j, q = math.floor(x / part['cell']), math.floor(y / part['cell']), part['q']
+    for a, b in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1), (1, -1), (-1, 1)):
+        if (v := q.get(f'{i + a},{j + b}')) is not None:
+            return tuple(v)
+    return 0.0, 1.0, 0.18, 0.7, 0.53, 0.09
 
 
 # ------------------------------------------------------------------------------------------------ small geometry

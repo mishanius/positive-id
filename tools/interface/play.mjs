@@ -14,7 +14,8 @@ const missing = new Set()
 const server = http.createServer((q, s) => {
   const name = decodeURIComponent(q.url.split('?')[0]).replace(/\/$/, '/index.html'), file = path.join(process.env.DIST, name)
   fs.readFile(file, (e, d) => { if (e) missing.add(name); s.writeHead(e ? 404 : 200, { 'content-type': TYPES[path.extname(file)] ?? 'application/octet-stream', 'content-length': e ? 0 : d.length }); s.end(e ? '' : d) })
-}).listen(0)
+}).listen(0, '127.0.0.1')
+await new Promise((r) => server.once('listening', r))
 const [w, h] = process.argv[2] === 'sideways' ? [844, 390] : [390, 844]
 const tag = w > h ? 'sideways' : 'upright'
 const browser = await chromium.launch({ executablePath: process.env.CHROME, args: ['--use-angle=gl-egl', '--ignore-gpu-blocklist', '--enable-gpu'] })

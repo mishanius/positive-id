@@ -6,7 +6,7 @@ import { Rng } from '../src/sim/math.ts'
 import { CROWNS, World } from '../src/sim/world.ts'
 import { makeCity } from './city.ts'
 
-const city = makeCity(), world = new World(city, new Ground(city))
+const city = makeCity(), world = new World(city, new Ground())
 const unit = (v: Vec3): Vec3 => { const d = Math.hypot(...v); return [v[0] / d, v[1] / d, v[2] / d] }
 
 test('a ray from above finds the roof, the wall with its outward normal, and the ground', () => {

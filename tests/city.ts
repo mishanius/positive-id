@@ -2,10 +2,10 @@ import type { Building, CityData, Lane, WalkKind } from '../src/contracts.ts'
 
 /**
  * A small made-up city for the tests: three by three streets, junctions with every turn, zebra crossings, pavements, doors,
- * parked rows, trees, benches, two bus stops, and a beach in the west.
+ * parked rows, trees, benches, two bus stops, and a beach in the west. `around`: the same streets go on far outside the square.
  */
-export function makeCity(): CityData {
-  const HALF = 200, STREETS = [-110, 0, 110]
+export function makeCity(around = false): CityData {
+  const HALF = around ? 640 : 200, STREETS = around ? [-550, -440, -330, -220, -110, 0, 110, 220, 330, 440, 550] : [-110, 0, 110], WEST = -HALF + 30
   const LANE = 1.7, BAY = 4.7, WALK = 7.2, BOX = 9, ZEBRA = 12.5
   const lanes: Lane[] = [], buildings: Building[] = [], curbs: CityData['curbs'] = [], marks: CityData['marks'] = []
   const trees: CityData['trees'] = [], parking: CityData['parking'] = [], props: CityData['props'] = [], entrances: CityData['entrances'] = []
@@ -73,10 +73,10 @@ export function makeCity(): CityData {
   const line = (flat: boolean, at: number, v: number) => { const k = `${flat},${at}`; onLine.set(k, [...(onLine.get(k) ?? []), v]) }
   const doors: [number, number, number, number][] = [] // door node x, z, pavement node x, z
   const heights = [14, 26, 17, 40, 11, 32, 20, 60, 14]
-  const cells = [[-HALF, -110], [-110, 0], [0, 110], [110, HALF]]
+  const ends = [-HALF, ...STREETS, HALF], cells = ends.slice(1).map((to, i) => [ends[i], to])
   let n = 0
   for (const [x0, x1] of cells) for (const [z0, z1] of cells) {
-    const left = x0 === -HALF ? -166 : x0 + 12, right = x1 === HALF ? HALF - 6 : x1 - 12
+    const left = x0 === -HALF ? WEST + 4 : x0 + 12, right = x1 === HALF ? HALF - 6 : x1 - 12
     const top = z0 === -HALF ? -HALF + 6 : z0 + 12, low = z1 === HALF ? HALF - 6 : z1 - 12
     // two slabs along the streets east and west, and a tower in the middle
     for (const [bx0, bx1, bz0, bz1, side] of [[left, left + 14, top, low - 12, -1], [right - 14, right, top + 14, low, 1]] as const) {
@@ -104,7 +104,7 @@ export function makeCity(): CityData {
   for (const across of STREETS) for (const side of [-1, 1]) for (const flat of [true, false]) {
     const at = across + side * WALK
     const values = [-HALF + 4, HALF - 4, ...(onLine.get(`${flat},${at}`) ?? [])]
-    if (flat) values[0] = -170
+    if (flat) values[0] = WEST
     for (const s of STREETS) values.push(s - ZEBRA, s - WALK, s + WALK, s + ZEBRA)
     values.sort((a, b) => a - b)
     for (let i = 0; i + 1 < values.length; i++) {
@@ -118,17 +118,17 @@ export function makeCity(): CityData {
   }
   for (const [x, z, wx, wz] of doors) if (wx !== x || wz !== z) edges.push([node(x, z), node(wx, wz), 2])
   const shore = [...STREETS.flatMap((s) => [s - WALK, s + WALK]), -HALF + 10, HALF - 10].sort((a, b) => a - b)
-  for (let i = 0; i + 1 < shore.length; i++) edges.push([node(-170, shore[i]), node(-170, shore[i + 1]), 3])
+  for (let i = 0; i + 1 < shore.length; i++) edges.push([node(WEST, shore[i]), node(WEST, shore[i + 1]), 3])
 
   // ---- what stands around
   for (const across of STREETS) for (const side of [-1, 1]) {
-    for (let v = -150; v < HALF - 8; v += 9) {
+    for (let v = -HALF + 50; v < HALF - 8; v += 9) {
       if (STREETS.some((s) => Math.abs(v - s) < 17)) continue
       const at = across + side * (WALK - 0.9)
       if (Math.floor(v) % 2 === 0) trees.push([v, at, 0, 0.8, v]) // along the east-west streets, in groups
       if (Math.floor(v) % 5 === 0) trees.push([at, v, 1, 0.9, v])
     }
-    for (let v = -160; v < HALF - 8; v += 5.6) {
+    for (let v = -HALF + 40; v < HALF - 8; v += 5.6) {
       if (STREETS.some((s) => Math.abs(v - s) < 19)) continue
       parking.push([v, across + side * BAY, side > 0 ? Math.PI / 2 : -Math.PI / 2])
       parking.push([across + side * BAY, v, side > 0 ? Math.PI : 0])
@@ -139,7 +139,7 @@ export function makeCity(): CityData {
   for (let v = -165; v < HALF; v += 30) props.push(['street_lamp', v, 6.2, 0])
 
   return {
-    origin: { lat: 31.8, lon: 34.64 }, half: HALF, buildings, trees, species: ['ficus', 'washington_palm'], props, parking, lanes,
+    origin: { lat: 31.8, lon: 34.64 }, half: 200, ...(around ? { reach: HALF } : {}), buildings, trees, species: ['ficus', 'washington_palm'], props, parking, lanes,
     walks: { nodes, edges }, entrances, curbs, marks, ground: [],
     areas: [
       { kind: 'beach', p: [-198, 190, -174, 190, -174, -190, -198, -190] },

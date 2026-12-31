@@ -1,18 +1,21 @@
 """Makes public/trees: every tree of the city, drawn and grown by this program, no foreign models.
 
-    tools/models/.venv/bin/python -I tools/models/trees.py [picture|shapes]
+    tools/models/.venv/bin/python -I tools/models/trees.py [picture|shapes]        then trees_far.py, which photographs them and writes the files of the shapes
 
-leaves.webp holds data, not colours: red = light or dark, green = cover (cut out), blue = young and yellow or old and dark. The colours of a species are in
-src/view/objects/trees.ts. trees.glb: one mesh for each <species>_<shape>_<level>. Vertex colours: r shade inside the crown, g how much the wind moves it,
-b light or dark leaf, a matter: 1 leaf, 0.75 dry leaf, 0.5 closed mass of leaves, 0.25 bark, 0 palm bark.
+leaves.webp (computers) and leaves.bin (phones, as blocks) hold data, not colours: red = light or dark, green = cover (cut out), blue = young and yellow or
+old and dark. The colours of a species are in src/view/objects/trees.ts. One mesh for each <species>_<shape>_<level>. Vertex colours: r shade inside the
+crown, g how much the wind moves it, b light or dark leaf, a matter: 1 leaf, 0.75 dry leaf, 0.5 closed mass of leaves, 0.25 bark, 0 palm bark.
 The size of the crowns at scale 1 is fixed: the simulation uses the same numbers for what hides a target (CROWNS in src/sim/world.ts).
 """
-import json, math, os, subprocess, sys
+import math, os, sys
 import numpy as np
 from PIL import Image, ImageDraw
 from scipy.ndimage import uniform_filter
 
-HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.join(HERE, '..', '..'); OUT = os.path.join(ROOT, 'public', 'trees'); CACHE = os.path.join(HERE, 'cache')
+HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.join(HERE, '..', '..'); sys.path.append(os.path.join(HERE, '..', 'pack'))
+from blocks import resize, write_blocks
+
+OUT = os.path.join(ROOT, 'public', 'trees'); CACHE = os.path.join(HERE, 'cache')
 N, SS = 1024, 4
 # cells of the picture in pixels: x, y, width, height
 CELL = {'frond': (0, 0, 1024, 160), 'ficus0': (0, 160, 256, 256), 'ficus1': (256, 160, 256, 256), 'broad0': (512, 160, 256, 256), 'broad1': (768, 160, 256, 256),
@@ -112,6 +115,8 @@ def draw():
     sh = Sheet(128, 96)
     for _ in range(170): x, y = rng.normal(64, 22), rng.normal(48, 16); q = rng.uniform(2.5, 4); sh.poly([(x + q * math.cos(t), y + q * math.sin(t)) for t in np.linspace(0, 6.3, 9)[:-1]], rng.uniform(.3, .9), .9)
     put('dates', sh.done()); im = Image.fromarray((np.clip(page, 0, 1) * 255 + .5).astype(np.uint8)); im.save(f'{OUT}/leaves.webp.tmp', 'WEBP', quality=90, method=6, use_sharp_yuv=True); os.replace(f'{OUT}/leaves.webp.tmp', f'{OUT}/leaves.webp')
+    # every leaf counts in the smaller levels as much as it covers
+    a = np.asarray(im); small = resize(np.dstack([a, a[..., 1]]), 256, 256, False); write_blocks(f'{OUT}/leaves.bin', [small], (5, 5), False, True, last=lambda v, _: np.dstack([v[..., 0], v[..., 3], v[..., 2], np.full_like(v[..., 3], 255)]))
     print('leaves.webp', os.path.getsize(f'{OUT}/leaves.webp') // 1000, 'kB; cover', {k: round(float(page[y:y + h, x:x + w, 1].mean()), 2) for k, (x, y, w, h) in CELL.items()})
 
 
@@ -322,17 +327,12 @@ SPECIES = {
 
 
 def grow():
-    head, data, at, info = {'meshes': []}, [], 0, {}
+    out = {}
     for name, f in SPECIES.items():
         for shape in range(2):
-            for level in range(4 if shape == 0 else 2):               # far away one shape is enough
-                p, n, uv, c, t = f(shape, level).arrays(); assert np.isfinite(p).all() and uv.min() >= 0 and uv.max() <= 1, name; a = {}
-                for k, v in dict(POSITION=p, NORMAL=n, TEXCOORD_0=uv, COLOR_0=c).items(): b = v.astype(np.float32).tobytes(); a[k] = [at, v.shape[1]]; data.append(b); at += len(b)
-                b = t.astype(np.uint32).tobytes(); head['meshes'].append(dict(name=f'{name}_{shape}_{level}', vertices=len(p), triangles=len(t), attributes=a, index=at)); data.append(b); at += len(b)
-                info.setdefault(name, []).append((len(t), np.round(p.max(0) - p.min(0), 1).tolist()))
-    os.makedirs(f'{CACHE}/raw', exist_ok=True); json.dump(head, open(f'{CACHE}/raw/trees.json', 'w')); open(f'{CACHE}/raw/trees.bin', 'wb').write(b''.join(data)); subprocess.run(['node', f'{HERE}/pack.mjs', f'{CACHE}/raw/trees.json', f'{OUT}/trees.glb'], check=True, capture_output=True, cwd=ROOT)
-    for k, v in info.items(): print(f'{k:16s}', 'triangles', [a for a, _ in v], 'size', v[0][1])
-    print('trees.glb', os.path.getsize(f'{OUT}/trees.glb') // 1000, 'kB')
+            for level in range(2):
+                p, n, uv, c, t = made = f(shape, level).arrays(); assert np.isfinite(p).all() and uv.min() >= 0 and uv.max() <= 1, name; out.update({f'{name}_{shape}_{level}/{i}': a for i, a in enumerate(made)}); print(f'{name} {shape} {level}: {len(t)} triangles, size', np.round(p.max(0) - p.min(0), 1).tolist())
+    os.makedirs(CACHE, exist_ok=True); np.savez(f'{CACHE}/trees.npz', **out)
 
 
 if __name__ == '__main__':

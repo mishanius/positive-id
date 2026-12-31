@@ -48,6 +48,14 @@ test('one area for men who are together or in one car, and a dead man has none',
   Object.assign(b, { x: a.x + 3, z: a.z, doing: 'look', until: 1e9, want: 0 }); Object.assign(a, { doing: 'look', until: 1e9, want: 0 })
   for (let i = 0; i < 60 * 7; i++) game.step()
   assert.equal(r.about(a), r.about(b)); assert.ok(areas.length < before)
+  // four are one group while the car stands with them, and two when it drives away
+  Object.assign(a, { x: pickup.x + 6, z: pickup.z }); Object.assign(b, { x: pickup.x + 9, z: pickup.z }); pickup.halt = 1e9
+  for (let i = 0; i < 60 * 7; i++) { pickup.speed = 0; game.step() }
+  assert.equal(r.about(a), r.about(both[0]), 'one group of four')
+  pickup.halt = 0
+  Object.assign(a, { x: a.x + 90 }); Object.assign(b, { x: b.x + 90 })
+  for (let i = 0; i < 60 * 7; i++) game.step()
+  assert.notEqual(r.about(a), r.about(both[0])); assert.equal(r.about(a), r.about(b)); assert.equal(r.about(both[0]), r.about(both[1]))
   // both die: their area is gone at once
   const area = r.about(a)!
   sim.blast(a.x + 1.5, a.y, a.z)

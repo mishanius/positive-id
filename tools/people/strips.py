@@ -4,7 +4,7 @@ Every strip has the same pattern of corners, so one instanced call can draw any 
 strip number and a person. One corner is four whole numbers of 32 bits:
     x  place x, y            y  place z, direction of the surface (8 + 8 bits)
     z  uv                    w  three bones (5 bits each) and the first two weights (8 bits each)
-Carried things use the same table form; there z is colour and tint, w is roughness, metal and the hand.
+Carried things follow the bodies in the same table; there z is colour and tint, w is roughness, metal and the hand.
 """
 import numpy as np
 
@@ -81,6 +81,12 @@ def corners_of(pieces_):
     return t[(t[:, 0] != t[:, 1]) & (t[:, 1] != t[:, 2]) & (t[:, 0] != t[:, 2])]
 
 
+def coarse(v, bits, full):
+    """whole numbers of `full` bits that use only the upper `bits`: nobody sees the rest, and zeros pack to nothing"""
+    s = 1 << (full - bits)
+    return np.minimum(np.round(np.asarray(v, float) / s), (1 << bits) - 1).astype(np.uint32) * s
+
+
 def octahedral(n):
     n = np.where(np.abs(n).sum(1, keepdims=True) > 1e-6, n, [0.0, 1.0, 0.0])
     n = n / np.abs(n).sum(1, keepdims=True)
@@ -92,8 +98,7 @@ def octahedral(n):
 def table(pos, normal, z, w, floor):
     q = np.round((pos - [-1.25, floor, -1.25]) / SPAN * 65535)
     assert q.min() >= 0 and q.max() <= 65535, 'larger than the table allows'
-    q = q.astype(np.uint32)
-    e = octahedral(normal)
+    q, e = coarse(q, 12, 16), coarse(octahedral(normal), 6, 8)  # 0.6 mm, 3 degrees
     return np.stack([q[:, 0] | q[:, 1] << 16, q[:, 2] | e[:, 0] << 16 | e[:, 1] << 24, z.astype(np.uint32), w.astype(np.uint32)], 1)
 
 
@@ -102,8 +107,14 @@ def skinned(m, bones):
     j, w = m['joints'].astype(np.uint32)[:, :3], m['weights'].astype(float)[:, :3]
     w[:, bones:] = 0
     w /= w.sum(1, keepdims=True)
-    q = np.round(w * 255).astype(np.uint32)
-    uv = np.round(np.clip(m['uv'], 0, 1) * 65535).astype(np.uint32)
+    # shares of 31 that add up exactly: a body whose shares do not would swell
+    n = np.floor(w * 31 + 1e-9)
+    order = np.argsort(-(w * 31 - n), axis=1)
+    for k in range(3):
+        n[np.arange(len(n)), order[:, k]] += k < 31 - np.floor(w * 31 + 1e-9).sum(1)
+    assert (n.sum(1) == 31).all()
+    q = np.round(n * 255 / 31).astype(np.uint32)
+    uv = coarse(np.clip(m['uv'], 0, 1) * 65535, 12, 16)
     return table(m['pos'], m['normal'], uv[:, 0] | uv[:, 1] << 16, j[:, 0] | j[:, 1] << 5 | j[:, 2] << 10 | q[:, 0] << 15 | q[:, 1] << 23, -0.25)
 
 

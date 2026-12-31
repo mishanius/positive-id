@@ -6,7 +6,7 @@ import shapely.affinity
 from shapely.geometry import LineString, Polygon
 from shapely.ops import split
 
-from geo import CLOSE, FAR, areas, polygons, seed_of, union
+from geo import CLOSE, FAR, RING, areas, polygons, quarter, seed_of, union
 
 FLOOR = 3.05
 TALL = {'commercial': 4.2, 'public': 3.7, 'industrial': 5.5, 'kiosk': 3.0}
@@ -52,6 +52,7 @@ class House:
         self.p = shapely.geometry.polygon.orient(p, 1.0)
         self.tags, self.near = tags, near
         self.seed = round(seed_of(p.centroid.x, p.centroid.y), 4)
+        self.tiles = False
         self.L, self.D, self.fill = shape_of(p)
         self.kind, self.floors, self.h, self.roof, self.colour, self.known = 'slab', 4, 0.0, 'flat', 0, False
 
@@ -114,13 +115,32 @@ def decide(house: House, zone: dict) -> None:
         kind, guess = 'slab', 4
     else:
         kind, guess = 'villa', 2
+    if not house.near:      # around the square every quarter has its own height and its own roofs
+        tiles, lift = quarter(c.x, c.y)[:2]
+        house.tiles = area < 450 and seed_of(c.x, c.y, 3) < tiles * 1.05 and kind in ('slab', 'villa')
+        if kind in ('slab', 'villa'):
+            guess = max(2, round(guess * lift + 0.25 * (r - 0.5)))
+            if house.tiles:
+                kind, guess = ('villa', 2 if r < 0.7 else 3) if slim < 2.0 and not floors else ('slab', min(guess, 4))
+            elif kind == 'villa' and guess > 3:
+                kind = 'slab'
     house.floors = max(1, int(floors or guess))
     if kind in ('slab', 'commercial', 'public') and house.floors >= 11:
         kind = 'tower'
     house.kind, house.known = kind, bool(floors)
     house.h = height if height and height > 2.5 else 0.0
     share = 0.25 + 0.65 * seed_of(c.x // 90, c.y // 90, 4)
-    house.roof = 'tiled' if kind == 'villa' and small_quarter and seed_of(c.x, c.y, 3) < share else 'flat'
+    house.roof = 'tiled' if kind == 'villa' and small_quarter and seed_of(c.x, c.y, 3) < share or house.tiles and house.floors < 6 else 'flat'
+
+
+# a neighbourhood was built in one decade: its houses share a few colours
+OLD = ([1, 2, 1, 1, 6, 2], [2, 2, 1, 6, 2, 1], [1, 4, 1, 3, 1, 2], [3, 1, 3, 2, 0, 1])
+NEW = ([0, 0, 5, 0, 4, 3], [4, 1, 4, 0, 4, 2], [0, 3, 0, 5, 3, 0], [4, 0, 1, 4, 5, 0])
+
+
+def palette(x: float, y: float, floors: int) -> list[int]:
+    books = NEW if floors >= 8 else OLD
+    return books[int(seed_of(x // 330, y // 330, 8) * 997) % len(books)]
 
 
 def alike(houses: list[House]) -> None:
@@ -141,10 +161,11 @@ def alike(houses: list[House]) -> None:
                     family.append(j)
                     todo.append(j)
         head = next((group[j] for j in family if group[j].known), h)
-        colour = CHOICE[head.kind][int(seed_of(head.centre.x, head.centre.y, 7) * 997) % len(CHOICE[head.kind])]
+        book = CHOICE[head.kind] if head.near else palette(head.centre.x, head.centre.y, head.floors)
+        colour = book[int(seed_of(head.centre.x, head.centre.y, 7) * 997) % len(book)]
         for j in family:
             b = group[j]
-            if not b.known:
+            if not b.known and not b.tiles and not head.tiles:
                 b.floors, b.kind = head.floors, head.kind
             b.colour = colour if b.kind != 'villa' else CHOICE['villa'][int(seed_of(b.centre.x, b.centre.y, 7) * 997) % 5]
 
@@ -168,6 +189,15 @@ def on_a_base(p: Polygon) -> tuple[Polygon, list[Polygon]]:
     return tower, rest
 
 
+def few_corners(p: Polygon, most: int) -> Polygon:
+    """The outline with at most this many corners, for houses that are only seen from far away."""
+    for tolerance in (0.8, 1.4, 2.2, 3.2, 4.5, 6.5):
+        q = p.simplify(tolerance)
+        if len(q.exterior.coords) - 1 <= most:
+            return q
+    return p.minimum_rotated_rectangle
+
+
 def load() -> list[House]:
     zone = zones()
     for z in zone.values():
@@ -177,15 +207,20 @@ def load() -> list[House]:
         if 'building' not in f.tags or f['building'] in ('no', 'roof', 'ruins', 'construction') or f['layer'] == '-1':
             continue
         c = f.shape.centroid
-        if max(abs(c.x), abs(c.y)) > FAR:
+        away = math.hypot(c.x, c.y)
+        if away > FAR:
             continue
         near = CLOSE.intersects(f.shape)
-        for p in clean(f.shape, 0.3 if near else 0.9):
-            if near and (number(f['building:levels']) or 0) >= 12 and p.area > 1500:
+        if away > RING:
+            shapes = [few_corners(q, 8 if q.area < 3000 else 12) for q in polygons(f.shape.simplify(0.6))]
+            raw += [(r, f.tags, False) for q in shapes for r in clean(q, 0.6) if r.area > 55]
+            continue
+        for p in clean(f.shape, 0.3 if near else 0.6):
+            if (number(f['building:levels']) or 0) >= 12 and p.area > 1500:
                 tower, rest = on_a_base(p)
                 raw.append((tower, f.tags, near))
                 raw += [(q, {'building': 'commercial', 'building:levels': '3'}, near) for q in rest]
-            elif near or p.area > 50:
+            elif near or p.area > 36:
                 raw.append((p, f.tags, near))
     stage = next(a.shape.centroid for a in areas('land') if a['amenity'] == 'theatre' and a.shape.area > 4600)
     raw.append((shapely.set_precision(stage.buffer(11.5, quad_segs=5), 0.01), {'building': 'public', 'building:levels': '2'}, True))

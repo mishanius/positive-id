@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build && node tools/pack/pack.mjs",
     "test": "node --test --experimental-strip-types \"tests/*.test.ts\""
   },
   "dependencies": { "three": "0.188.0" },

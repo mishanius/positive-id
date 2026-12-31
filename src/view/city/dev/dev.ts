@@ -52,7 +52,7 @@ async function main(): Promise<void> {
     const first = Math.round(performance.now() - t), again = performance.now()
     // the first picture settles light and levels, the second is the one to look at
     // two more after everything is there, so that the numbers are those of a calm picture
-    for (let i = 0, rest = 2 + v.repeat; rest > 0 && i < 90; i++, pictures++) { draw(); if (city.settled) rest-- }
+    for (let i = 0, rest = 2 + v.repeat; rest > 0 && i < 2000; i++, pictures++) { draw(); if (city.whole) rest-- }
     finish()
     return { first, ms: Math.round((performance.now() - again) / (pictures - 1)), pictures, heaviest, ...view.stats(), settled: city.settled, gl: gl.getError(), errors: errors.splice(0) }
   }

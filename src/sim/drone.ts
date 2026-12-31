@@ -44,6 +44,10 @@ const PATIENCE = 0.6, MEMORY = 2
 /** seconds the camera glides to a place that was tapped, in the picture and on the small map */
 const GLIDE = 0.25, JOURNEY = 0.6
 const SPEED = 45, FAST = 110
+/** over the last metres before the edge of the map every movement outwards gets shorter */
+const HEAVY = 80
+/** the flattest view, as the sine of its angle below the horizon: 14 degrees, further out than the map goes */
+const LEVEL = 0.25
 
 /** The aircraft on its circle, the camera that holds a spot of ground, and the lock that follows a target. */
 export class Drone {
@@ -87,6 +91,7 @@ export class Drone {
   // axes of the picture: direction of view, right, up
   private d: Vec3 = [0, -1, 0]; private r: Vec3 = [1, 0, 0]; private u: Vec3 = [0, 0, -1]
   private v: Vec3 = [0, -1, 0]
+  private was: Vec3 = [0, 0, 0]
 
   constructor(world: World) { this.world = world }
 
@@ -128,6 +133,12 @@ export class Drone {
   /** Height of the picture in metres at the point under the cross. */
   get height(): number { return 2 * this.range * Math.tan((this.fov * RAD) / 2) }
 
+  /** Where the drone will be in so many seconds, when nobody touches it; into `out`. */
+  later(seconds: number, out: Vec3): void {
+    const a = this.angle + (this.speed * seconds) / this.radius
+    out[0] = this.centre[0] + Math.cos(a) * this.radius; out[1] = this.position[1]; out[2] = this.centre[1] + Math.sin(a) * this.radius
+  }
+
   private fly(dt: number, circle: -1 | 0 | 1): void {
     this.time += dt
     if (circle) this.way = circle
@@ -163,9 +174,11 @@ export class Drone {
     const l = space(v[0], v[1], v[2]); v[0] /= l; v[1] /= l; v[2] /= l
   }
 
-  /** Where the direction v meets the city. Leaves do not count: the cross rests on the ground. */
+  /** Where the direction v meets the city. Leaves do not count: the cross rests on the ground. It never looks at the sky. */
   private meet(out: Vec3): void {
-    const { position: p, v } = this, t = this.world.far(p, v, 9000, false)
+    const { position: p, v } = this
+    if (v[1] > -LEVEL) { const k = Math.sqrt((1 - LEVEL * LEVEL) / (v[0] * v[0] + v[2] * v[2])); v[0] *= k; v[1] = -LEVEL; v[2] *= k }
+    const t = this.world.far(p, v, 9000, false)
     out[0] = p[0] + v[0] * t; out[1] = p[1] + v[1] * t; out[2] = p[2] + v[2] * t
   }
 
@@ -193,23 +206,38 @@ export class Drone {
       this.axes(this.goal)
       this.through(-Math.tan(this.right), -Math.tan(this.up))
       this.meet(this.target)
+      // on the way between two places near the edge the view does not swing out over it
+      const { target: at, world: { reach } } = this
+      if (Math.max(Math.abs(at[0]), Math.abs(at[2])) > reach) { at[0] = clamp(at[0], -reach, reach); at[1] = 0; at[2] = clamp(at[2], -reach, reach) }
     }
     this.axes(this.target)
     this.view[0] = this.d[0]; this.view[1] = this.d[1]; this.view[2] = this.d[2]
   }
 
-  /** The camera stays inside the map. */
-  private fence(p: Vec3): void {
-    const edge = this.world.half + 40
-    if (Math.abs(p[0]) > edge || Math.abs(p[2]) > edge) { p[0] = clamp(p[0], -edge, edge); p[2] = clamp(p[2], -edge, edge); p[1] = 0 }
+  /** The camera stays over the map, and the edge is soft: what goes further out than `from` comes less and less far, and never beyond it. */
+  private fence(p: Vec3, from: Vec3): void {
+    const soft = this.world.reach - HEAVY
+    for (let i = 0; i < 3; i += 2) {
+      const far = Math.abs(p[i]), was = Math.max(soft, p[i] * from[i] > 0 ? Math.abs(from[i]) : 0)
+      if (far <= was) continue
+      p[i] = Math.sign(p[i]) * (soft + HEAVY - Math.max(0, soft + HEAVY - was) * Math.exp((was - far) / HEAVY))
+      p[1] = 0
+    }
+  }
+
+  /** The new goal is where the direction v meets the city, as far as the edge lets it. */
+  private land(): void {
+    const { goal: g, was } = this
+    was[0] = g[0]; was[2] = g[2]
+    this.meet(g)
+    this.fence(g, was)
   }
 
   /** Turns the camera by angles, right and up. The new goal is the first thing the view meets, so the cross holds a roof as well as a street. */
   private turn(right: number, up: number): void {
     this.axes(this.goal)
     this.through(Math.tan(right), Math.tan(up))
-    this.meet(this.goal)
-    this.fence(this.goal)
+    this.land()
     this.lag()
     this.gliding = -1
   }
@@ -230,8 +258,7 @@ export class Drone {
     const beta = Math.atan(b), s = clamp((gy / l) * Math.sqrt(1 + a * a + b * b) * Math.cos(beta), -1, 1)
     const down = clamp(beta - Math.asin(s), 0.12, 1.5), heading = Math.atan2(gx, gz) + Math.atan2(a, Math.cos(down) + b * Math.sin(down))
     v[0] = Math.sin(heading) * Math.cos(down); v[1] = -Math.sin(down); v[2] = Math.cos(heading) * Math.cos(down)
-    this.meet(this.goal)
-    this.fence(this.goal)
+    this.land()
     this.right = this.up = 0; this.gliding = -1
   }
 
@@ -276,7 +303,7 @@ export class Drone {
     if (c.go) {
       if (this.mark) this.drop()
       const at: Vec3 = [c.goX, 0, c.goZ]
-      this.fence(at)
+      this.fence(at, this.goal)
       this.glideTo(at[0], this.world.ground.height(at[0], at[2]), at[2], JOURNEY)
       if (this.zoom < 6) this.zoom = 8
     }
@@ -285,7 +312,7 @@ export class Drone {
       if (m && !(this.mark && m.kind === this.mark.kind && m.id === this.mark.id)) this.take(m, prey(m))
       else if (!m) {
         if (this.mark) this.drop()
-        if (c.tap) { this.ray(x, y, this.v); const at: Vec3 = [0, 0, 0]; this.meet(at); this.fence(at); this.glideTo(at[0], at[1], at[2]) }
+        if (c.tap) { this.ray(x, y, this.v); const at: Vec3 = [0, 0, 0]; this.meet(at); this.fence(at, this.goal); this.glideTo(at[0], at[1], at[2]) }
       }
     }
     if (this.mark) this.follow(dt, prey(this.mark))
@@ -318,6 +345,9 @@ export class Drone {
     this.goal[0] = this.target[0]; this.goal[1] = this.target[1]; this.goal[2] = this.target[2]
     this.right = this.up = 0; this.gliding = -1
     this.axes(this.goal); this.through(0, 0); this.meet(this.goal)
+    // a car can have led it over the edge
+    const { reach } = this.world, x = clamp(this.goal[0], -reach, reach), z = clamp(this.goal[2], -reach, reach)
+    if (x !== this.goal[0] || z !== this.goal[2]) this.glideTo(x, 0, z)
   }
 
   private follow(dt: number, p: Prey): void {

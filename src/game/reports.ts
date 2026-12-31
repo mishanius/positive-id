@@ -64,15 +64,20 @@ export class Reports {
     return !!m && g.men.some((p) => (m.kind === 'person' ? p.id === m.id : p.car === m.id))
   }
 
-  /** Who is dead leaves his group, who comes close joins one, and who walks away gets a report of his own. `later`: the least wait for it. */
+  /** Who is dead leaves his group, who comes close joins one, and those who go away get a report of their own. `later`: the least wait for it. */
   private sort(later: number): void {
-    const { rng, time } = this, alone = (p: Person): Group => ({ men: [p], area: null, at: time, due: later ? time + rng.range(later, later * 2) : time })
+    const { rng, time } = this, group = (men: Person[]): Group => ({ men, area: null, at: time, due: later ? time + rng.range(later, later * 2) : time })
     for (const g of this.groups) g.men = g.men.filter((p) => p.alive)
     this.groups = this.groups.filter((g) => g.men.length)
-    for (const p of this.sim.armed.men) if (p.alive && !this.groups.some((g) => g.men.includes(p))) this.groups.push(alone(p))
+    for (const p of this.sim.armed.men) if (p.alive && !this.groups.some((g) => g.men.includes(p))) this.groups.push(group([p]))
     for (const g of [...this.groups]) {
-      if (g.men.length < 2) continue
-      for (const p of [...g.men]) if (g.men.length > 1 && !g.men.some((q) => q !== p && this.together(p, q, APART))) { g.men.splice(g.men.indexOf(p), 1); this.groups.push(alone(p)) }
+      // the part of the first man stays the group; two who drive away from two who walk are another one
+      for (let rest = g.men, own = true; rest.length; own = false) {
+        const part = [rest[0]]
+        for (const p of part) part.push(...rest.filter((q) => !part.includes(q) && this.together(p, q, APART)))
+        rest = rest.filter((p) => !part.includes(p))
+        if (own) g.men = part; else this.groups.push(group(part))
+      }
     }
     for (let i = 0; i < this.groups.length; i++) for (let k = this.groups.length - 1; k > i; k--) {
       const a = this.groups[i], b = this.groups[k]

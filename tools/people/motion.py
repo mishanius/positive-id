@@ -3,7 +3,8 @@ import numpy as np
 
 from rig import BODY, CACHE, HOLD, ID, PARENT, SOURCE, about, basis, below, unit
 
-FPS = 20
+# pictures a second while the movements are made; moves.py keeps only the moments that are needed
+FPS = 60
 
 
 def quat(r):
@@ -105,9 +106,10 @@ def sample(s, at, wrap):
     return out
 
 
-def gait(rest, name, frames, speed):
-    """One full cycle on the spot, exactly `frames` long. The steps are stretched so that a foot on the ground
+def gait(rest, name, seconds, speed):
+    """One full cycle on the spot, exactly so many seconds long. The steps are stretched so that a foot on the ground
     moves back at exactly `speed`: then the feet of a person who moves at that speed stand still."""
+    frames = round(seconds * FPS)
     s = load(rest, name)
     n = len(s) - 1
     way = (s.root[-1] - s.root[0]) * [1, 0, 1]
@@ -127,8 +129,9 @@ def gait(rest, name, frames, speed):
     return stand_still(stand_still(s))
 
 
-def loop(rest, name, frames, start=None, blend=18):
+def loop(rest, name, seconds, start=None, blend=0.9):
     """The piece of a long recording whose end fits its beginning best, closed without a jump."""
+    frames, blend = round(seconds * FPS), round(blend * FPS)
     s = load(rest, name)
     long = int(round(frames * s.fps / FPS))
     b = int(round(blend * s.fps / FPS))
@@ -176,7 +179,7 @@ def stand_still(s, near=0.012, off=0.036):
         step[:, 1] = 0
         weight = np.maximum(both.max(1), np.roll(both.max(1), 1))
         # begin in the middle of the air, where nothing is loaded
-        air = int(np.argmin(np.convolve(np.tile(weight, 3), np.ones(5), 'same')[n:2 * n]))
+        air = int(np.argmin(np.convolve(np.tile(weight, 3), np.ones(FPS // 4 | 1), 'same')[n:2 * n]))
         order = (air + np.arange(n)) % n
         path = -np.concatenate([np.zeros((1, 3)), np.cumsum(step[order], 0)])[:n]
         w = weight[order]

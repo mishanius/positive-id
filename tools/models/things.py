@@ -2,16 +2,20 @@
 
     tools/models/.venv/bin/python -I tools/models/things.py [picture|shapes]
 
-atlas.webp: 4 x 4 materials of one square metre. What a material does in light and heat is in src/view/objects/props.ts (same order as MATTER).
-things.glb: meshes <name>_0 and <name>_1 (under 60 triangles). Vertex colours: rgb tint of the material, magenta = the thing's own changing colour,
-cyan = its second colour; alpha = shade. Models look to +z and stand on y = 0. props.json: name -> size, roof, meshes.
+Sixteen materials of one square metre: 4 x 4 in atlas.webp (computers), one layer each in atlas.bin (phones, as blocks). What a material does in light and
+heat is in src/view/objects/props.ts (same order as MATTER). things.bin (buffers.py): meshes <name>/0 and <name>/1 (under 60 triangles); the part of a corner
+is the number of its material, uv lies in that square metre. Vertex colours: rgb tint of the material, magenta = the thing's own changing colour, cyan = its
+second colour; alpha = shade. Models look to +z and stand on y = 0. `about`: name -> middle and radius of a ball around it, size, whether it stands on roofs.
 """
-import json, math, os, subprocess, sys
+import math, os, sys
 import numpy as np
 from PIL import Image
 from scipy.ndimage import gaussian_filter, zoom
 
-HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.join(HERE, '..', '..'); OUT = os.path.join(ROOT, 'public', 'props'); CACHE = os.path.join(HERE, 'cache')
+HERE = os.path.dirname(os.path.abspath(__file__)); OUT = os.path.join(HERE, '..', '..', 'public', 'props'); sys.path[:0] = [HERE, os.path.join(HERE, '..', 'pack')]
+from blocks import resize, write_blocks
+from buffers import write_meshes
+
 MATTER = ['paint', 'solar', 'zinc', 'fan', 'louvre', 'wood', 'plastic', 'concrete', 'cloth', 'rubber', 'lamp', 'leaves', 'glass', 'poster', 'mesh', 'rust']
 S = 256
 OWN, SECOND = (1, 0, 1), (0, 1, 1)
@@ -55,18 +59,20 @@ def draw():
     def mesh(): g = np.minimum(np.abs((x * 24) % 1 - .5), np.abs((y * 24) % 1 - .5)) * 2; return c3(np.where(g < .4, .5, .16) * (1 - .3 * noise(r, 4)), .75, 1, .8)
     def rust(): return c3(.16 + .2 * noise(r, 9, 5), 1, .52, .3)
     for i, m in enumerate(MATTER): page[i // 4 * S:(i // 4 + 1) * S, i % 4 * S:(i % 4 + 1) * S] = locals()[m]()
-    v = np.clip(page, 0, 1); v = np.where(v <= .0031308, v * 12.92, 1.055 * v ** (1 / 2.4) - .055); Image.fromarray((v * 255 + .5).astype(np.uint8)).save(f'{OUT}/atlas.webp.tmp', 'WEBP', quality=84, method=6, use_sharp_yuv=True); os.replace(f'{OUT}/atlas.webp.tmp', f'{OUT}/atlas.webp'); print('atlas.webp', os.path.getsize(f'{OUT}/atlas.webp') // 1000, 'kB')
+    v = np.clip(page, 0, 1); v = np.where(v <= .0031308, v * 12.92, 1.055 * v ** (1 / 2.4) - .055); v = (v * 255 + .5).astype(np.uint8); cells = [v[S * (i // 4):S * (i // 4 + 1), S * (i % 4):S * (i % 4 + 1)] for i in range(16)]
+    write_blocks(f'{OUT}/atlas.bin', [np.dstack([resize(c, 128, 128, True), np.full((128, 128), 255, np.uint8)]) for c in cells], (8, 8), True)
+    Image.fromarray(v).save(f'{OUT}/atlas.webp.tmp', 'WEBP', quality=84, method=6, use_sharp_yuv=True); os.replace(f'{OUT}/atlas.webp.tmp', f'{OUT}/atlas.webp'); print('atlas.webp', os.path.getsize(f'{OUT}/atlas.webp') // 1000, 'kB')
 
 
 # ------------------------------------------------------------------------------------------------ building
 
 class Shape:
-    def __init__(s, seed=1): s.p, s.n, s.uv, s.c, s.t, s.at = [], [], [], [], [], 0; s.r = np.random.default_rng(seed)
+    def __init__(s, seed=1): s.p, s.n, s.uv, s.c, s.t, s.m, s.at = [], [], [], [], [], [], 0; s.r = np.random.default_rng(seed)
 
     def add(s, p, n, uv, matter, tint, tri, shade=None):
         """uv in metres; it is laid into the square metre of the material"""
         p, n, uv = (np.asarray(v, float) for v in (p, n, uv)); size = np.maximum(np.ptp(uv, 0), 1e-6); k = np.minimum(1, .97 / size); uv = (uv - uv.min(0)) * k; uv = uv + s.r.random(2) * (.97 - np.minimum(size * k, .97)) + .015
-        i = MATTER.index(matter); a = np.clip(.62 + p[:, 1] * .9, 0, 1) if shade is None else np.broadcast_to(shade, len(p)); s.p.append(p); s.n.append(n); s.uv.append((np.array([i % 4, i // 4]) + np.clip(uv, .012, .988)) / 4); s.c.append(np.column_stack([np.broadcast_to(tint, (len(p), 3)), a])); s.t.append(np.asarray(tri) + s.at); s.at += len(p)
+        i = MATTER.index(matter); a = np.clip(.62 + p[:, 1] * .9, 0, 1) if shade is None else np.broadcast_to(shade, len(p)); s.p.append(p); s.n.append(n); s.uv.append(np.clip(uv, .012, .988)); s.m.append(np.full(len(p), i)); s.c.append(np.column_stack([np.broadcast_to(tint, (len(p), 3)), a])); s.t.append(np.asarray(tri) + s.at); s.at += len(p)
 
     def quad(s, a, b, c, d, matter, tint=(1, 1, 1), shade=None, both=False, full=False):
         p = np.array([a, b, c, d], float); n = np.cross(p[1] - p[0], p[3] - p[0]); n /= max(np.linalg.norm(n), 1e-9); w, h = np.linalg.norm(p[1] - p[0]), np.linalg.norm(p[3] - p[0]); uv = [(0, h), (w, h), (w, 0), (0, 0)] if not full else [(0, 1), (1, 1), (1, 0), (0, 0)]
@@ -99,7 +105,7 @@ class Shape:
             uv = np.concatenate([np.column_stack([a * r, np.full(w, l)]), np.column_stack([a * r, np.zeros(w)])]) if abs(n[1]) < .8 else p[:, [0, 2]] - np.array(at)[[0, 2]] + r
             t = [[j, j + 1, w + j + 1] for j in range(sides) if r0 > 1e-6] + [[j, w + j + 1, w + j] for j in range(sides) if r1 > 1e-6]; s.add(p, m, uv, matter, tint, t, shade)
 
-    def arrays(s): n = np.concatenate(s.n); return np.concatenate(s.p), n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9), np.concatenate(s.uv), np.clip(np.concatenate(s.c), 0, 1), np.concatenate(s.t)
+    def arrays(s): n = np.concatenate(s.n); return np.concatenate(s.p), n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9), np.concatenate(s.uv), np.clip(np.concatenate(s.c), 0, 1), np.concatenate(s.t), np.concatenate(s.m)
 
 
 def rotate(p, axis, a):
@@ -308,7 +314,7 @@ def ac_unit_big(s, l):
 def water_tank(s, l):
     k = 16 if l == 0 else 7; c = SECOND; r = .62; s.turned([(r, .1), (r, 1.35), (r * .8, 1.52), (r * .32, 1.6), (0, 1.6)] if l == 0 else [(r, .1), (r, 1.38), (r * .4, 1.6), (0, 1.6)], k, 'plastic', c)
     if l == 0:
-        for y in (.4, .75, 1.1): s.turned([(r, y - .04), (r + .025, y - .015), (r + .025, y + .015), (r, y + .04)], k, 'plastic', c)
+        for y in (.38, .62, .86, 1.1): s.turned([(r, y - .03), (r + .014, y - .012), (r + .014, y + .012), (r, y + .03)], k, 'plastic', c)
         s.turned([(.2, 1.58), (.2, 1.66), (0, 1.69)], 10, 'plastic', (.3, .3, .3), shade=1); s.box((-.6, 0, -.6), (.6, .1, .6), 'concrete', skip='y'); s.tube([(.6, .22, 0), (.8, .22, 0), (.8, .05, 0), (1.3, .05, .1)], .025, 5, 'zinc')
     else: s.box((-.6, 0, -.6), (.6, .1, .6), 'concrete', skip='y')
 
@@ -359,21 +365,14 @@ THINGS = {
 }
 
 
-def strict(path, data):
-    """json that every browser reads (no NaN), beside its place and then moved"""
-    text = json.dumps(data, indent=1, allow_nan=False); open(path + '.tmp', 'w').write(text); os.replace(path + '.tmp', path)
-
-
 def build():
-    head, data, at, info = {'meshes': []}, [], 0, {}
+    meshes, info = {}, {}
     for name, (f, roof) in THINGS.items():
         for level in (0, 1):
-            s = Shape(3); f(s, level); p, n, uv, c, t = s.arrays(); assert np.isfinite(p).all() and np.isfinite(n).all() and uv.min() >= 0 and uv.max() <= 1, name; g = np.cross(p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]]); wrong = ((g * n[t].sum(1)).sum(1) < -1e-9).mean(); a = {}
-            for k, v in dict(POSITION=p, NORMAL=n, TEXCOORD_0=uv, COLOR_0=c).items(): b = v.astype(np.float32).tobytes(); a[k] = [at, v.shape[1]]; data.append(b); at += len(b)
-            b = t.astype(np.uint32).tobytes(); head['meshes'].append(dict(name=f'{name}_{level}', vertices=len(p), triangles=len(t), attributes=a, index=at)); data.append(b); at += len(b); size = p.max(0) - p.min(0)
-            if level == 0: lo, hi = p.min(0), p.max(0); info[name] = dict(file='props/things.glb', size=np.round(size, 2).tolist(), meshes=[f'{name}_0', f'{name}_1'], middle=round(float((lo[1] + hi[1]) / 2), 2), radius=round(float(np.linalg.norm(p - (0, (lo[1] + hi[1]) / 2, 0), axis=1).max()), 2), **({'roof': True} if roof else {}))
-            info[name].setdefault('triangles', []).append(len(t)); print(f'{name + " " + str(level):24s} {len(t):5d} triangles  size {np.round(size, 2).tolist()}' + (f'  {wrong:.0%} INSIDE OUT' if wrong > 0 else '')) if level == 0 or wrong > 0 or len(t) > 60 else None
-    os.makedirs(f'{CACHE}/raw', exist_ok=True); json.dump(head, open(f'{CACHE}/raw/things.json', 'w')); open(f'{CACHE}/raw/things.bin', 'wb').write(b''.join(data)); subprocess.run(['node', f'{HERE}/pack.mjs', f'{CACHE}/raw/things.json', f'{OUT}/things.glb'], check=True, capture_output=True, cwd=ROOT); strict(f'{OUT}/props.json', info); print('things.glb', os.path.getsize(f'{OUT}/things.glb') // 1000, 'kB')
+            s = Shape(3); f(s, level); p, n, uv, c, t, m = meshes[f'{name}/{level}'] = s.arrays(); assert np.isfinite(p).all() and np.isfinite(n).all(), name; g = np.cross(p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]]); wrong = ((g * n[t].sum(1)).sum(1) < -1e-9).mean(); size = p.max(0) - p.min(0)
+            if level == 0: middle = float(p[:, 1].max() + p[:, 1].min()) / 2; info[name] = dict(size=np.round(size, 2).tolist(), middle=round(middle, 2), radius=round(float(np.linalg.norm(p - (0, middle, 0), axis=1).max()), 2), roof=bool(roof))
+            if level == 0 or wrong > 0 or len(t) > 60: print(f'{name + " " + str(level):24s} {len(t):5d} triangles  size {np.round(size, 2).tolist()}' + (f'  {wrong:.0%} INSIDE OUT' if wrong > 0 else ''))
+    write_meshes(f'{OUT}/things.bin', meshes, 16, info)
 
 
 if __name__ == '__main__':

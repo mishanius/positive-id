@@ -6,6 +6,7 @@ export class Waiting {
   /** the mission the player has already chosen, 0: none */
   wish = 0
   private share = 0
+  private other: () => number = () => 0
   private root: HTMLElement
   // the menu builds its page anew when the player comes back from the settings: so the button is looked for again and again
   private timer = setInterval(() => this.show(), 150)
@@ -14,7 +15,11 @@ export class Waiting {
 
   progress(share: number): void { this.share = Math.max(this.share, share) }
 
+  /** Something else that moves the bar, asked again and again. */
+  also(share: () => number): void { this.other = share }
+
   private show(): void {
+    this.progress(this.other())
     const button = this.root.querySelector<HTMLButtonElement>('.title button.main'), percent = Math.floor(this.share * 100)
     if (!button) return
     const text = `${this.wish ? 'Starts in a moment' : 'Preparing the city'} ... ${percent}%`

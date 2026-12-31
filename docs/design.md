@@ -31,7 +31,7 @@ The game is played **on a phone**, in the browser, upright or sideways, with the
   field of view across the short side (0.45 to 30 degrees); the vertical `fov` of the camera follows from it and from the shape of the screen.
 - **Cool and even:** 30 pictures a second on phones by default (60 can be chosen), never more than 60 on a computer; 20 behind the menu, 0 when the page is hidden. The size of the picture
   adapts before the rate drops. Ten minutes of play must not make the phone hot.
-- **Light to load:** the first playable picture after at most 30 MB; graphics memory under 350 MB on a phone (textures at 512 there); no more than 900,000 triangles and 200 draw calls in the worst view on a phone.
+- **Light to load:** see chapter 0e; graphics memory under 350 MB on a phone (textures at 512 there); no more than 900,000 triangles and 200 draw calls in the worst view on a phone.
 - **A page that behaves like an app:** no scrolling, no page zoom, no text selection, no pull to refresh; safe areas; `100dvh`; web app manifest and icons for the home screen; the screen stays on while playing; pause when
   the page is hidden or a call comes in; sound starts with the first tap; small vibration on lock and hit where the phone offers it.
 - Never a blur filter of the page over the moving picture: it makes phones slow and hot.
@@ -40,6 +40,35 @@ The game is played **on a phone**, in the browser, upright or sideways, with the
 
 Finding somebody in a whole city is too hard without help. So the small map always shows **areas in which armed people are thought to be**: soft round areas, never the exact
 point. One area for each armed man or group; it is gone when nobody in it is left. A tap on the small map takes the camera there. The rest is the player's eye.
+
+## 0d. A bigger city around the centre
+
+The centre (1.2 x 1.2 km) is the playing area, in full quality. **The city goes on around it:** many more houses, streets, trees, parked cars and some traffic, out to 1.6 km from the middle, where the
+camera may look, and as scenery to the horizon behind that. Outside the centre everything may be simpler and lighter, but it must look complete and lived in: no empty ground, no border, no change of
+colour or light at the edge. Armed people stay in the centre.
+
+## 0e. Loading: five times faster
+
+Measured on 31 December with the version of 21:50, first visit, over the real line, until Start works: **15.8 s in Safari** (iPhone simulator; 9 s of it waiting for files), 24 s on the slow test
+computer. 111 files, one after the other, about 0.3 s each before the first byte comes; then shaders, unpacking and preparing. A second visit within ten minutes: 5 to 7 s. GitHub lets a phone keep files for ten
+minutes only, so later visits are slow again.
+
+**Goal: from opening the address until Start works at most 3 s on the first visit and 1.5 s on every later one, in Safari; 5 s and 2.5 s on the slow test computer.** Nothing goes online that is slower than
+what is online, and the bigger city must not cost anything. It is measured before every release.
+
+1. **One download.** All that a phone needs before Start is in one pack, at most 7 MB on the line, asked for by the first script in the page, read as a stream and handed out while it still
+   arrives. The parts keep asking with `fetch(base + name)`; whoever runs the loading answers from the pack. What is not needed before Start (the ring of the city, thermal, other hours, hits, sounds)
+   comes in a second pack while the menu stands. No picture may be larger than the phone shows it.
+2. **Nothing is worked out on the phone that can be worked out at home.** Pictures come as finished blocks for the graphics chip (ASTC, with all smaller levels, in arrays): nothing is unpacked, no canvas,
+   no `getImageData`, no `generateMipmap`, no loop over texels, noise included. That takes an eighth of the graphics memory too. Models come as finished buffers, not as glb.
+   A computer whose chip cannot read ASTC keeps the pictures of today.
+3. **Side by side.** Shaders are built while the pack is on its way: materials exist before their data does. The day picture needs as few programs as possible; all others are built while the menu stands.
+4. **Kept on the phone.** A service worker keeps the packs and scripts; the page itself is asked for first, so nobody gets an old version while there is a line. Without a line the game still starts.
+5. **Something to see at once.** A still picture of the city, in the look of the drone camera, stands behind the menu from the first moment (at most 90 KB); the live one takes its place softly.
+6. **The page measures itself:** "Loaded in 3.1 s" in small print on the menu, details in the record and on `last.html`.
+
+What must not be lost: the phone never holds much more than it needs. No piece of work longer than 50 ms at a stretch, memory of the raw data is given back at once, the record names each step. After a fall the next
+start is gentle again: one thing at a time, two programs in the air.
 
 ## 1. Rules of the game
 

@@ -30,6 +30,9 @@ export interface Way {
   ring: number[]
   /** from here a car can always go on without leaving the map */
   endless: boolean
+  /** it lies inside the playable square; and a car on it can always go on without leaving the square */
+  inner: boolean
+  stays: boolean
 }
 
 export interface Bay {
@@ -54,8 +57,8 @@ const SIDEWAYS = 2.3
 /** The lanes for cars: positions along them, comfortable speeds, junctions, crossings, bays and bus stops. */
 export class Lanes {
   readonly ways: Way[]
-  readonly bays: Bay[]
-  readonly stops: BusStop[]
+  readonly bays: Bay[] = []
+  readonly stops: BusStop[] = []
   /** lanes on which cars come into the map */
   readonly entries: number[]
   // a point of the last `at`, and the direction of driving there
@@ -66,12 +69,15 @@ export class Lanes {
   private grid: Buckets
   private sampleLane: Int32Array
   private sampleS: Float64Array
+  private sampleX: Float64Array
+  private sampleZ: Float64Array
 
-  constructor(city: CityData, walks: Walks) {
+  /** Knows the lanes; what they have to do with each other comes with `join`. */
+  constructor(city: CityData) {
     this.ways = city.lanes.map((l, id) => {
       const p = Float64Array.from(l.p), n = p.length / 2, s = new Float64Array(n)
       for (let i = 1; i < n; i++) s[i] = s[i - 1] + flat(p[i * 2] - p[i * 2 - 2], p[i * 2 + 1] - p[i * 2 - 1])
-      return { id, kind: l.kind, p, s, length: s[n - 1], bend: Math.abs(turn(Math.atan2(p[2] - p[0], p[3] - p[1]), Math.atan2(p[n * 2 - 2] - p[n * 2 - 4], p[n * 2 - 1] - p[n * 2 - 3]))), speed: l.speed, next: [...l.next], prev: [], limit: new Float32Array(0), meets: [], forks: [], zebras: [], stops: [], bays: [], ring: [], endless: true }
+      return { id, kind: l.kind, p, s, length: s[n - 1], bend: Math.abs(turn(Math.atan2(p[2] - p[0], p[3] - p[1]), Math.atan2(p[n * 2 - 2] - p[n * 2 - 4], p[n * 2 - 1] - p[n * 2 - 3]))), speed: l.speed, next: [...l.next], prev: [], limit: new Float32Array(0), meets: [], forks: [], zebras: [], stops: [], bays: [], ring: [], endless: true, inner: true, stays: true }
     })
     for (const w of this.ways) for (const n of w.next) this.ways[n].prev.push(w.id)
     for (const w of this.ways) w.limit = this.comfort(w)
@@ -82,24 +88,35 @@ export class Lanes {
       for (const id of ring) this.ways[id].ring = ring
     }
     this.entries = this.ways.filter((w) => !w.prev.length && w.next.length && w.length > 12).map((w) => w.id)
+    // without a larger city around it the streets turn round at the edge, and all of them belong to the square
+    const edge = city.reach ? city.half : Infinity
+    for (const w of this.ways) for (let i = 0; i < w.p.length; i++) if (Math.abs(w.p[i]) > edge) { w.inner = w.stays = false; break }
     for (let changed = true; changed;) {
       changed = false
-      for (const w of this.ways) if (w.endless && !w.next.some((n) => this.ways[n].endless)) { w.endless = false; changed = true }
+      for (const w of this.ways) {
+        if (w.endless && !w.next.some((n) => this.ways[n].endless)) { w.endless = false; changed = true }
+        if (w.stays && !w.next.some((n) => this.ways[n].stays)) { w.stays = false; changed = true }
+      }
     }
 
     // points along all lanes in a grid, to find what is near what
     const lane: number[] = [], at: number[] = []
     for (const w of this.ways) for (let s = 0, n = Math.max(1, Math.ceil(w.length)); s <= n; s++) { lane.push(w.id); at.push((w.length * s) / n) }
     this.sampleLane = Int32Array.from(lane); this.sampleS = Float64Array.from(at)
-    this.half = city.half + 200
+    this.sampleX = new Float64Array(lane.length); this.sampleZ = new Float64Array(lane.length)
+    for (let i = 0; i < lane.length; i++) { this.at(lane[i], at[i]); this.sampleX[i] = this.x; this.sampleZ[i] = this.z }
+    this.half = (city.reach ?? city.half) + 200
     this.cols = Math.ceil((this.half * 2) / CELL)
-    this.grid = buckets(this.cols * this.cols, (add) => {
-      for (let i = 0; i < lane.length; i++) { this.at(lane[i], at[i]); add(this.cell(this.x, this.z), i) }
-    })
-    this.findMeets(city)
-    this.findZebras(walks)
+    this.grid = buckets(this.cols * this.cols, (add) => { for (let i = 0; i < lane.length; i++) add(this.cell(this.sampleX[i], this.sampleZ[i]), i) })
+  }
 
-    this.bays = city.parking.map(([x, z, heading]) => {
+  /** Junctions, crossings, bays and bus stops, in steps of a few milliseconds. */
+  *join(city: CityData, walks: Walks): Generator<void> {
+    yield* this.findMeets(city)
+    yield
+    this.findZebras(walks)
+    yield
+    for (const [x, z, heading] of city.parking) {
       const bay: Bay = { x, z, heading, lane: -1, s: 0, side: 0, along: true, car: -1 }
       const place = this.nearest(x, z, 11, (w) => w.kind === 'lane')
       if (place) {
@@ -109,12 +126,12 @@ export class Lanes {
         // a car does not turn round in the street to park
         if (off < 145 * RAD && Math.abs(place.side) > 1.9) { bay.lane = place.lane; bay.s = place.s; bay.side = place.side }
       }
-      return bay
-    })
+      this.bays.push(bay)
+      if (this.bays.length % 300 === 0) yield
+    }
     this.bays.forEach((b, i) => { if (b.lane >= 0) this.ways[b.lane].bays.push(i) })
     for (const w of this.ways) w.bays.sort((a, b) => this.bays[a].s - this.bays[b].s)
 
-    this.stops = []
     for (const [name, x, z, heading] of city.props) {
       if (name !== 'bus_stop') continue
       const place = this.nearest(x, z, 12, (w, s, side) => w.kind === 'lane' && side > 0.5 && s > 14 && s < w.length - 8)
@@ -150,10 +167,9 @@ export class Lanes {
       for (let c = -Math.ceil(reach / CELL); c <= Math.ceil(reach / CELL); c++) {
         const cell = this.cell(x + c * CELL, z + r * CELL)
         for (let i = this.grid.start[cell]; i < this.grid.start[cell + 1]; i++) {
-          const k = this.grid.items[i], lane = this.sampleLane[k]
-          this.at(lane, this.sampleS[k])
-          const ox = x - this.x, oz = z - this.z, distance = flat(ox, oz)
+          const k = this.grid.items[i], lane = this.sampleLane[k], ox = x - this.sampleX[k], oz = z - this.sampleZ[k], distance = flat(ox, oz)
           if (distance > reach || (best && distance >= best.distance)) continue
+          this.at(lane, this.sampleS[k])
           const side = -ox * this.dz + oz * this.dx
           if (ok && !ok(this.ways[lane], this.sampleS[k], side)) continue
           best = { lane, s: this.sampleS[k], side, distance }
@@ -190,22 +206,20 @@ export class Lanes {
     return out
   }
 
-  private findMeets(city: CityData): void {
+  private *findMeets(city: CityData): Generator<void> {
     const after = this.ways.map((w) => this.follows(w.id))
     for (const w of this.ways) {
+      if (w.id % 500 === 0) yield
       if (w.kind === 'lane') continue
       const found = new Map<number, Meet>()
       for (let s = 0, n = Math.max(1, Math.ceil(w.length)); s <= n; s++) {
         const mine = (w.length * s) / n
         this.at(w.id, mine)
-        const x = this.x, z = this.z
-        for (let r = -1; r <= 1; r++) for (let c = -1; c <= 1; c++) {
-          const cell = this.cell(x + c * CLEAR, z + r * CLEAR)
+        const x = this.x, z = this.z, low = this.cell(x - CLEAR, z - CLEAR), high = this.cell(x + CLEAR, z + CLEAR), wide = (high - low) % this.cols
+        for (let row = low; row <= high; row += this.cols) for (let cell = row; cell <= row + wide; cell++) {
           for (let i = this.grid.start[cell]; i < this.grid.start[cell + 1]; i++) {
             const k = this.grid.items[i], o = this.sampleLane[k]
-            if (o === w.id || this.ways[o].kind === 'lane' || after[w.id].has(o) || after[o].has(w.id)) continue
-            this.at(o, this.sampleS[k])
-            if (flat(this.x - x, this.z - z) >= CLEAR) continue
+            if (o === w.id || (this.sampleX[k] - x) ** 2 + (this.sampleZ[k] - z) ** 2 >= CLEAR * CLEAR || this.ways[o].kind === 'lane' || after[w.id].has(o) || after[o].has(w.id)) continue
             const m = found.get(o)
             if (!m) found.set(o, { lane: o, from: mine, to: mine, theirFrom: this.sampleS[k], theirTo: this.sampleS[k], first: false })
             else { m.from = Math.min(m.from, mine); m.to = Math.max(m.to, mine); m.theirFrom = Math.min(m.theirFrom, this.sampleS[k]); m.theirTo = Math.max(m.theirTo, this.sampleS[k]) }

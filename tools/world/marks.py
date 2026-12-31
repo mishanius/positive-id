@@ -1,4 +1,5 @@
 """Painted marks on the road and the colours of the kerbs. A mark is a rectangle: `length` along its heading, `width` across."""
+import collections
 import math
 
 import numpy as np
@@ -7,7 +8,7 @@ from shapely.geometry import LineString, Point
 from shapely.ops import substring
 
 from crossings import LENGTH
-from geo import CLOSE, heading, lines, points, round_corners, tangent, union
+from geo import BELT, CLOSE, heading, lines, points, round_corners, tangent, union
 from lanes import beside
 
 DASH, SOLID, STOP, BAR, ARROW, BAY, GIVE = range(7)
@@ -23,10 +24,9 @@ def along(line: LineString, kind: int, dash: float, gap: float, width: float) ->
     return out
 
 
-def paint(layout) -> list[tuple]:
+def zebras(crossings) -> list[tuple]:
     out = []
-    # ---- crossings
-    for c in layout.crossings:
+    for c in crossings:
         dx, dy = c.along
         for a, b in c.parts:
             across = math.dist(a, b)
@@ -36,22 +36,25 @@ def paint(layout) -> list[tuple]:
             for k in range(n):
                 s = first + k * 1.0
                 out.append((BAR, a[0] + u[0] * s, a[1] + u[1] * s, heading(dx, dy), LENGTH, 0.5))
+    return out
+
+
+def paint(layout) -> list[tuple]:
+    out = zebras(layout.crossings)
 
     # ---- lines between lanes: away from junctions and crossings
     quiet = union([c.line.buffer(LENGTH / 2 + 1.0, cap_style='flat') for c in layout.crossings])
-    keep_off = union([quiet] + [Point(layout.net.at[n]).buffer(2) for n in layout.net.junctions()])
-    lane_ends = {}
+    at_arm = collections.defaultdict(list)
     for l in layout.lanes:
         if l.arm is not None:
-            lane_ends.setdefault((l.arm.id, l.arm.a, l.arm.b), []).append(l)
-    done = set()
-    for a in layout.net.arms:
+            at_arm[l.arm.id].append(l)
+    for a in layout.wide.arms:
         r = a.road
-        if not a.forward or r.rank < 3 or a.line.length < 16:
+        if not a.forward or r.rank < 3 or a.line.length < 16 or not a.line.intersects(CLOSE):
             continue
         centre = round_corners(a.pts, 14.0)
         start, end = 9.0, a.line.length - 9.0
-        mine = [l for l in layout.lanes if l.arm is not None and (l.arm.id == a.id or (a.twin is not None and l.arm.id == a.twin.id))]
+        mine = at_arm[a.id] + (at_arm[a.twin.id] if a.twin is not None else [])
         if mine and not r.ring:
             s = [a.line.project(Point(q)) for l in mine for q in (l.pts[0], l.pts[-1])]
             start, end = max(min(s), 3.0), min(max(s), a.line.length - 3.0)
@@ -86,7 +89,7 @@ def paint(layout) -> list[tuple]:
 
     # ---- where lanes end: stop line or give-way, and arrows
     for l in layout.lanes:
-        if l.arm is None or l.arm.b is None or not l.next or l.arm.road.ring:
+        if l.arm is None or l.arm.b is None or not l.next or l.arm.road.ring or not CLOSE.contains(Point(l.pts[-1])):
             continue
         turns = [t for t in l.next]
         waits = any(t.gives for t in turns)
@@ -123,6 +126,35 @@ def paint(layout) -> list[tuple]:
                 seen.add(key)
                 out.append((BAY, x, y, heading(-b.dy, b.dx), 2.1, 0.1))
     return [m for m in out if abs(m[1]) < 680 and abs(m[2]) < 680]
+
+
+def paint_outside(layout, belt) -> list[tuple]:
+    """The main roads around the square: crossings, lines between the lanes, and stop lines."""
+    out = zebras(belt.crossings)
+    at_arm = collections.defaultdict(list)
+    for l in layout.lanes:
+        if l.arm is not None:
+            at_arm[l.arm.id].append(l)
+    for a in layout.wide.arms:
+        r = a.road
+        if not a.forward or r.rank < 5 or r.ring or a.line.length < 30 or a.id not in at_arm or not a.line.intersects(BELT):
+            continue
+        centre = round_corners(a.pts, 14.0)
+        s = [a.line.project(Point(q)) for l in at_arm[a.id] for q in (l.pts[0], l.pts[-1])]
+        start, end = max(min(s), 4.0), max(s)
+        n = r.ahead + r.back
+        w = min((r.width - 0.5) / n, 3.5)
+        offsets = [(i - n / 2) * w for i in range(1, n)] if r.oneway else [0.0]
+        for off in offsets:
+            line = LineString(beside(centre, off)) if off else LineString(centre)
+            out += along(substring(line, start, min(end, line.length)), DASH, 4.0, 8.0, 0.16)
+    for l in layout.lanes:
+        if l.arm is not None and l.arm.b is not None and l.rank >= 4 and not l.arm.road.ring and any(t.gives for t in l.next) and BELT.contains(Point(l.pts[-1])):
+            d = l.pts[-1] - l.pts[-2]
+            d = d / np.hypot(*d)
+            to_ring = any(t.target.kind == 'roundabout' for t in l.next)
+            out.append((GIVE if to_ring else STOP, *(l.pts[-1] - d * 0.3), heading(*d), 0.6 if to_ring else 0.45, l.width - 0.3))
+    return [m for m in out if BELT.contains(Point(m[1], m[2]))]
 
 
 def kerbs(layout, edges: list[LineString]) -> list[tuple[LineString, str]]:

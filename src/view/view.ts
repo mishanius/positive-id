@@ -86,7 +86,7 @@ export class GameView implements View {
     this.camera.matrixAutoUpdate = true
     this.shadow = new SunShadow(this.level.shadow, this.phone)
     this.shadow.know(city.buildings ?? [])
-    if (this.strict && this.phone) this.count()
+    if (this.strict) this.count()
     this.warmth = new Warmth(import.meta.env.BASE_URL, (city.half ?? 600) + 60, this.phone ? 1024 : 2048)
     // files count up to six sevenths, the rest is for the shaders
     this.parts = await this.load(city, onProgress, this.phone)
@@ -173,8 +173,10 @@ export class GameView implements View {
     this.casters.length = 0
     this.scene.traverseVisible((o) => {
       const m = o as THREE.Mesh
-      // the shadow of a kerb is seen only from near by
-      if (m.isMesh && m.castShadow && m.customDepthMaterial) { const near = this.near || (m.material as THREE.Material).name !== 'ground'; if (near) { m.layers.enable(CASTS); this.casters.push(m) } else m.layers.disable(CASTS) }
+      if (!m.isMesh) return
+      // the shadow of a kerb is seen only from near by. Who stops throwing one leaves the layer, or it would be drawn into the map with its
+      // normal shader, which reads that same map
+      if (m.castShadow && m.customDepthMaterial && (this.near || (m.material as THREE.Material).name !== 'ground')) { m.layers.enable(CASTS); this.casters.push(m) } else m.layers.disable(CASTS)
     })
     return this.casters
   }
@@ -201,7 +203,19 @@ export class GameView implements View {
   private drawn: Map<string, number> | null = null
   private count(): void {
     const drawn = (this.drawn = new Map<string, number>()), r = this.renderer, direct = r.renderBufferDirect.bind(r), now = r.info.render
-    r.renderBufferDirect = (...a) => { const before = now.triangles; direct(...a); drawn.set(a[3].name, (drawn.get(a[3].name) ?? 0) + now.triangles - before) }
+    r.renderBufferDirect = (...a) => {
+      const before = now.triangles
+      direct(...a); drawn.set(a[3].name, (drawn.get(a[3].name) ?? 0) + now.triangles - before)
+      if (this.suspicious) this.ask(`${a[3].name}${a[4].name ? ` (${a[4].name})` : ''} into ${r.getRenderTarget()?.width ?? 'the page'}`)
+    }
+  }
+  /** the chip has complained about the last picture: in the next one every single step is asked */
+  private suspicious = false
+  private readonly told = new Set<string>()
+  private ask(what: string): boolean {
+    const e = this.renderer.getContext().getError(), text = `the chip refuses with ${e}: ${what}`
+    if (e && !this.told.has(text) && this.told.size < 12) { this.told.add(text); console.error(text) }
+    return e !== 0
   }
 
   /** one small piece of what is left from loading, every few pictures */
@@ -250,6 +264,7 @@ export class GameView implements View {
     }
     if ((!thermal && this.shade) || busy) {
       if (busy) this.effects.draw(r, this.light.depthTexture!, this.camera, thermal)
+      if (!this.shade) j.uStrength.value = 0
       this.join.draw(r, this.light, this.joined, this.camera, distance, !thermal, busy)
       picture = this.joined
     }
@@ -260,7 +275,8 @@ export class GameView implements View {
     if (thermal) this.thermal.draw(r, picture, null, state.camera.mode === 'bhot', dt, this.frame, settle, this.effects.blind, state.time, shimmer, hold)
     else this.day.draw(r, picture, null, this.sky.white, this.sky.hour.gain, dt, state.time + this.frame * 0.013, settle, shimmer, this.sky.hour.key, hold)
     if (!this.still) this.pace.measure(r.getContext() as WebGL2RenderingContext)
-    if (this.drawn && r.info.render.triangles > 900_000) console.warn(`a picture of ${r.info.render.triangles} triangles in ${r.info.render.calls} calls: ${[...this.drawn].sort((a, b) => b[1] - a[1]).slice(0, 7).map(([k, n]) => `${k} ${Math.round(n / 1000)}k`).join(', ')}`)
+    if (this.drawn) this.suspicious = this.ask('some step of a picture')
+    if (this.drawn && this.phone && r.info.render.triangles > 900_000) console.warn(`a picture of ${r.info.render.triangles} triangles in ${r.info.render.calls} calls: ${[...this.drawn].sort((a, b) => b[1] - a[1]).slice(0, 7).map(([k, n]) => `${k} ${Math.round(n / 1000)}k`).join(', ')}`)
   }
 
   /** the numbers behind the picture, for tests */

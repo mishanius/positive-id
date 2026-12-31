@@ -6,6 +6,7 @@ import { detail } from '../src/view/city/detail.ts'
 import { findPlans, Footprints, makeDesign, type Design, type Site } from '../src/view/city/design.ts'
 import { MeshWriter } from '../src/view/city/mesh.ts'
 import { signedArea, triangulate, inset } from '../src/view/city/poly.ts'
+import { outer } from '../src/view/city/outer.ts'
 import { roofPlan } from '../src/view/city/roof.ts'
 import { caster, distant, simple, things, wide } from '../src/view/city/simple.ts'
 
@@ -40,6 +41,19 @@ test('every house near by can be built, in both levels, with sound triangles', (
   })
   console.log({ near, ...forms, detailed: close, mean: Math.round(close / near), most, far, 'ms per house': +(ms / near).toFixed(2), items })
   assert.ok(ms / near < 12)
+})
+
+test('the houses around the centre are sound and light', () => {
+  const w = new MeshWriter(), t = new MeshWriter(), plans = findPlans(data.buildings)
+  let n = 0, seen = 0, dark = 0, most = 0
+  const start = performance.now()
+  data.buildings.forEach((b, i) => {
+    if (b.near || Math.max(Math.abs(b.p[0]!), Math.abs(b.p[1]!)) > (data.reach ?? 1600)) return
+    w.reset(); t.reset(); outer(w, t, b, i, plans[i]!); if (n % 7 === 0) sound(w, b.p, b.h, i)
+    n++; seen += w.indices / 3; dark += t.indices / 3; most = Math.max(most, w.indices / 3)
+  })
+  console.log({ outer: n, triangles: seen, mean: Math.round(seen / n), most, shadow: dark, ms: Math.round(performance.now() - start) })
+  assert.ok(seen / n < 75)
 })
 
 /** no NaN, normals agree with the winding, nothing far outside the outline */

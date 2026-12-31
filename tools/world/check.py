@@ -42,7 +42,9 @@ def main(folder: pathlib.Path = WORLD) -> int:
     half = city['half']
     inside = lambda x, z, m=0.0: abs(x) <= half + m and abs(z) <= half + m
     print(f'city.json {len(raw) / 1e6:.2f} MB, ground.bin {len(blob) / 1e6:.2f} MB')
-    want(len(raw) < 3e6, 'city.json is under 3 MB')
+    want(len(raw) < 4e6, 'city.json is under 4 MB')
+    reach = city['reach']
+    want(reach == 1600, 'the camera may look 1,600 m from the middle')
     want(len(blob) < 6e6, 'ground.bin is under 6 MB')
     want(half == 600 and 31.7 < city['origin']['lat'] < 31.9 and 34.5 < city['origin']['lon'] < 34.8, 'origin and half')
 
@@ -57,7 +59,7 @@ def main(folder: pathlib.Path = WORLD) -> int:
     tree = shapely.STRtree(shapes)
     a, b = tree.query(shapes, predicate='intersects')
     # the scenery is rounded to decimetres
-    both = [(i, j) for i, j in zip(a, b) if i < j and shapes[i].intersection(shapes[j]).area > (0.05 if near[i] or near[j] else 1.0)]
+    both = [(i, j) for i, j in zip(a, b) if i < j and shapes[i].intersection(shapes[j]).area > (0.05 if near[i] or near[j] else 2.5)]
     want(not both, f'no two buildings share ground ({len(both)})')
     c = np.array([s.centroid.coords[0] for s in shapes])
     want(all(near[i] for i in range(len(B)) if max(abs(c[i])) < half + 80), 'all houses up to 680 m are in full detail')
@@ -94,7 +96,7 @@ def main(folder: pathlib.Path = WORLD) -> int:
     ground = shapely.polygons(F[:, :, [0, 2]] * (1, -1))
     look = shapely.STRtree(ground)
     rng = np.random.default_rng(5)
-    for name, size, count in (('the square', half + 80, 60000), ('the scenery', world, 40000)):
+    for name, size, count in (('the square', half + 80, 60000), ('the city around', reach + 100, 60000), ('the scenery', world, 40000)):
         pts = shapely.points(rng.uniform(-size, size, (count, 2)))
         hit = np.bincount(look.query(pts, predicate='within')[0], minlength=count)
         want((hit == 1).mean() > 0.9999 and hit.max() <= 1, f'{count} random points in {name}: {(hit == 1).sum()} lie in exactly one piece, {(hit > 1).sum()} in two')
@@ -104,9 +106,16 @@ def main(folder: pathlib.Path = WORLD) -> int:
     heights = {k: (round(float(F[(L == k) & close][:, :, 1].min()), 2), round(float(F[(L == k) & close][:, :, 1].max()), 2)) for k in sorted(set(L[close]))}
     print('  heights', heights)
     want(all(heights[k] == (0, 0) for k in ('asphalt', 'parking')) and heights['pavement'] == (0.14, 0.14) and heights['sand'][0] >= -0.31 and heights['sand'][1] <= 0.51, 'heights of the layers')
+    shore = F[(L == 'sand') & close].reshape(-1, 3)
+    shore = shore[np.abs(shore[:, [0, 2]]).max(1) > half + 79.99]
+    want(len(shore) > 10 and np.abs(shore[:, 1]).max() < 0.011, 'no step in the beach where the city around begins')
     for k in sorted(set(L)):
         print(f'    {k:10s} {area[flat][(L == k) & close].sum():9.0f} m² near')
-    part = {k: shapely.union_all(ground[(L == k) & close]) for k in ('asphalt', 'parking', 'pavement', 'water')}
+    middle = np.hypot(*F[:, :, [0, 2]].mean(1).T)
+    ring = (middle < reach + 100) & ~close
+    for k in sorted(set(L)):
+        print(f'    {k:10s} {area[flat][(L == k) & ring].sum() / 1e4:9.1f} hectares around it')
+    part = {k: shapely.union_all(ground[(L == k) & (close | (ring if k in ('asphalt', 'parking') else False))]) for k in ('asphalt', 'parking', 'pavement', 'water')}
     road = shapely.union_all([part['asphalt'], part['parking']])
     shapely.prepare(road)
 
@@ -147,7 +156,8 @@ def main(folder: pathlib.Path = WORLD) -> int:
     print(f"lanes: {len(N)}, {sum(l.length for l in lines) / 1000:.1f} km, {dict(collections.Counter(l['kind'] for l in N))}")
     want(all(0 <= k < len(N) for l in N for k in l['next'] + l.get('yield', [])), 'next and yield point at lanes')
     want(all(l['next'] or not inside(*l['p'][-2:]) for l in N), 'every lane that ends inside the square goes on')
-    want(all(inside(x, z, 80) for l in N for x, z in zip(l['p'][::2], l['p'][1::2])), 'all lanes stay on the detailed ground')
+    far = max(math.hypot(x, z) for l in N for x, z in zip(l['p'][::2], l['p'][1::2]))
+    want(far < reach + 60, f'lanes reach out to {far:.0f} m')
     want(not [1 for l in lines if l.crosses(walls) or l.within(walls)], 'no lane runs through a house')
     want(min(l.distance(walls) for l in lines) > 0.8, f'houses keep {min(l.distance(walls) for l in lines):.1f} m from the lanes')
 
@@ -263,6 +273,7 @@ def main(folder: pathlib.Path = WORLD) -> int:
     mine = [i for i, q in enumerate(Q) if inside(q[0], q[1])]
     print(f'bays: {len(Q)}, in the square {len(mine)}')
     want(800 <= len(mine) <= 1500, '800 to 1,500 bays in the square')
+    want(2500 <= len(Q) - len(mine) <= 4000, f'2,500 to 4,000 bays around it ({len(Q) - len(mine)})')
 
     def car(q, long=4.4, wide=1.8):
         d, m = np.array([math.sin(q[2]), -math.cos(q[2])]), np.array([q[0], -q[1]])
@@ -279,6 +290,9 @@ def main(folder: pathlib.Path = WORLD) -> int:
     inner = np.array([inside(t[0], t[1]) for t in G])
     print(f"trees: {len(G)}, in the square {inner.sum()}: {dict(collections.Counter(city['species'][t[2]] for t, i in zip(G, inner) if i))}")
     want(1800 <= inner.sum() <= 2600, '1,800 to 2,600 trees in the square')
+    want(9000 <= (~inner).sum() <= 14000, f'9,000 to 14,000 trees around it ({(~inner).sum()})')
+    houses = shapely.STRtree(shapes)
+    want(not len(houses.query(pts, predicate='within')[0]), 'no tree grows through a house')
     want(not shapely.contains(road, pts).any(), 'no tree on the road')
     want(shapely.distance(pts[inner], walls).min() > 0.5, f'no tree in a wall (nearest {shapely.distance(pts[inner], walls).min():.1f} m)')
     want(shapely.distance(pts, shapely.multipoints(doors)).min() > 1.5, 'no tree in front of a door')

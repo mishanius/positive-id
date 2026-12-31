@@ -41,7 +41,7 @@ export class Life {
   private time = 0
   private change = 3
   /** people in a car that waits to leave its bay or has just come into one */
-  private moving: { car: Car; at: number; out: boolean }[] = []
+  private moving: { car: Car; at: number; until: number; out: boolean }[] = []
   private beachSide = -Infinity
 
   constructor(crowd: Crowd, traffic: Traffic, walks: Walks, world: World, rng: Rng) {
@@ -125,6 +125,25 @@ export class Life {
     }
   }
 
+  /** People in the streets around the square. They only come and go, so that the city does not end at the edge of the mission. */
+  around(people: number): void {
+    const { rng, walks } = this
+    for (let i = 0; i < people && walks.outer.length; i++) {
+      const node = rng.pick(walks.outer), p = this.create(walks.x[node], walks.z[node], -1)
+      p.outer = true
+      if (rng.chance(0.12) && this.calm(p.x, p.z)) { this.pause(p, rng.range(3, 25)); continue }
+      this.choose(p)
+      this.along(p)
+    }
+  }
+
+  /** A place in the outer streets, a few minutes from here, that can be reached. */
+  private stroll(p: Person, from: number): number {
+    const { rng, walks } = this
+    for (let i = 0; i < 200; i++) { const n = rng.pick(walks.outer), d = flat(walks.x[n] - p.x, walks.z[n] - p.z); if (d > 40 && d < 300 && walks.piece[n] === walks.piece[from]) return n }
+    return -1
+  }
+
   /** A place where one can stand and talk: no street within two steps. */
   private calm(x: number, z: number): boolean {
     for (const [a, b] of [[0, 0], [1.2, 0], [-1.2, 0], [0, 1.2], [0, -1.2]]) if (this.world.ground.layer(x + a, z + b) === 'asphalt') return false
@@ -182,9 +201,9 @@ export class Life {
     const start = this.nodeOf(p)
     if (start < 0) { this.pause(p, 5); return }
     for (let tries = 0; tries < 4; tries++) {
-      const goal = rng.weighted([22, 34, free && !night ? 12 : 0, night ? 3 : 7, 17 + 25 * mood.gathered, 0])
+      const goal = p.outer ? STROLL : rng.weighted([22, 34, free && !night ? 12 : 0, night ? 3 : 7, 17 + 25 * mood.gathered, 0])
       let node = -1, x: number | undefined, z: number | undefined, index = -1
-      if (goal === STROLL) node = this.somewhere(p.home >= 0 && rng.chance(0.85) ? p.home : -1)
+      if (goal === STROLL) node = p.outer ? this.stroll(p, start) : this.somewhere(p.home >= 0 && rng.chance(0.85) ? p.home : -1)
       else if (goal === DOOR) { index = this.search(this.doors, p); if (index >= 0) { const d = this.doors[index]; node = d.node; x = d.x; z = d.z } }
       else if (goal === BENCH) {
         index = this.search(this.benches, p)
@@ -210,6 +229,7 @@ export class Life {
 
   /** The node from which a person can start: near, and nothing between. */
   nodeOf(p: Person): number {
+    if (p.outer) return this.walks.nearest(p.x, p.z, 60, undefined, true)
     for (const reach of [6, 20, 60]) {
       const n = this.walks.nearest(p.x, p.z, reach, (m) => !this.world.between(p.x, 0.9, p.z, this.walks.x[m], 0.9, this.walks.z[m], false))
       if (n >= 0) return n
@@ -366,28 +386,29 @@ export class Life {
   step(dt: number): void {
     this.time += dt
     const { traffic, rng, crowd } = this
-    for (const c of traffic.arrived.splice(0)) if (!c.armed) this.moving.push({ car: c, at: this.time + rng.range(1.5, 4), out: true })
+    for (const c of traffic.arrived.splice(0)) if (!c.armed) this.moving.push({ car: c, at: this.time + rng.range(1.5, 4), until: 0, out: true })
     for (let i = this.moving.length - 1; i >= 0; i--) {
       const m = this.moving[i]
       if (this.time < m.at) continue
       if (m.car.mode === 'wreck') this.moving.splice(i, 1)
       else if (m.out) { this.getOut(m.car); this.moving.splice(i, 1) }
       else if (traffic.leave(m.car)) this.moving.splice(i, 1)
+      else if (this.time > m.until) m.out = true // somebody has parked in front of him meanwhile: he gives up and walks
       else m.at = this.time + 0.5
     }
     for (const c of traffic.cars) if (c.kind === KIND.bus && c.waits && c.halt - this.time < 6 && c.halt - this.time > 6 - dt * 1.01) this.serveBus(c)
     if ((this.change -= dt) > 0) return
-    this.change = rng.range(3, 8)
+    this.change = rng.range(2, 6)
     if (!traffic.cars.length || !crowd.list.length) return
     let driving = 0
-    for (const c of traffic.cars) if (c.mode === 'drive') driving++
+    for (const c of traffic.cars) if (c.mode === 'drive' && !c.outer) driving++
     if (driving >= traffic.wanted) {
-      for (let k = 0; k < 12; k++) { const c = rng.pick(traffic.cars); if (c.mode === 'drive' && !c.armed && c.people.length && traffic.park(c)) break }
+      for (let k = 0; k < 60; k++) { const c = rng.pick(traffic.cars); if (c.mode === 'drive' && !c.armed && !c.outer && c.people.length && traffic.park(c)) break }
     } else {
       // somebody in the street decides to take the car
-      for (let k = 0; k < 12; k++) {
+      for (let k = 0; k < 24; k++) {
         const p = rng.pick(crowd.list)
-        if (p.armed || !p.alive || p.doing !== 'walk' || p.mate >= 0 || p.crossing || p.goal === CAR) continue
+        if (p.armed || p.outer || !p.alive || p.doing !== 'walk' || p.mate >= 0 || p.crossing || p.goal === CAR) continue
         const car = this.nearCar(p)
         if (!car) continue
         const door = this.doorOf(car), node = this.walks.nearest(door.x, door.z, 14), start = this.nodeOf(p), path = node >= 0 && start >= 0 ? this.walks.path(start, node, p.id) : null
@@ -405,7 +426,7 @@ export class Life {
       const d = flat(c.x - p.x, c.z - p.z)
       if (c.mode !== 'parked' || c.armed || d > near || d < 8) continue
       const b = this.traffic.lanes.bays[c.bay]
-      if (!b || b.lane < 0 || this.moving.some((m) => m.car === c)) continue
+      if (!b || b.lane < 0 || this.moving.some((m) => m.car === c) || !this.traffic.roomy(c.bay, c.length)) continue
       near = d; best = c
     }
     return best
@@ -423,7 +444,7 @@ export class Life {
     this.crowd.release(p)
     p.visible = false; p.doing = 'ride'; p.car = c.id; p.place = -1
     c.people.push(p.id)
-    this.moving.push({ car: c, at: this.time + this.rng.range(2, 5), out: false })
+    this.moving.push({ car: c, at: this.time + this.rng.range(2, 5), until: this.time + 45, out: false })
   }
 
   private getOut(c: Car): void {

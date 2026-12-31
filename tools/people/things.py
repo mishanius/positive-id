@@ -132,11 +132,15 @@ def guitar_case():
 
 
 def broom():
-    """1.35 m, on the shoulder: the hand is near the lower end, the coloured head stands up behind"""
-    head = move(plate([(-0.03, -0.018), (0.03, -0.018), (0.024, 0.02), (-0.024, 0.02)], 0.19, srgb(200, 42, 36), bevel=0.006), None, (0, 0, -1.06))
-    hair = part([(x * w, y, z) for z, w, h in ((-1.075, 0.185, 0.02), (-1.19, 0.215, 0.034)) for x, y in ((-1, -h), (1, -h), (1, h), (-1, h))],
-                ring_faces(2, 4) + [(4, 6, 5), (4, 7, 6)], srgb(226, 196, 60))
-    return assemble([of(sweep([(0, 0, 0.27), (0, 0, -1.05)], 0.0125, 8, srgb(214, 178, 120)), 0.6), of(head, 0.5), of(hair, 0.9)])
+    """1.45 m, on the shoulder: the hand is near the lower end, the fan of straw stands up behind"""
+    straw, dark = srgb(206, 168, 92), srgb(150, 112, 56)
+    rows = ((-0.90, 0.022, 0.022, dark), (-0.95, 0.05, 0.03, straw), (-1.06, 0.105, 0.036, straw), (-1.23, 0.185, 0.03, straw * 0.72))
+    n = 10
+    p = [(np.cos(a) * w, np.sin(a) * h * (1 + 0.25 * (i % 2)), z) for z, w, h, _ in rows for i, a in enumerate(2 * np.pi * np.arange(n) / n)] + [(0, 0, -1.22)]
+    fan = part(p, ring_faces(len(rows), n) + [(3 * n + i, 3 * n + (i + 1) % n, 4 * n) for i in range(n)], straw)
+    fan[2][:, :3] = np.concatenate([np.repeat([c for *_, c in rows], n, axis=0), [straw * 0.5]])
+    band = lambda z, w: move(plate([(-0.008, -0.036), (0.008, -0.036), (0.008, 0.036), (-0.008, 0.036)], w, srgb(150, 38, 34), bevel=0.004), None, (0, 0, z))
+    return assemble([of(sweep([(0, 0, 0.22), (0, 0, -0.93)], 0.013, 8, srgb(222, 190, 134)), 0.6), of(fan, 0.95), band(-0.985, 0.076), band(-1.03, 0.098)])
 
 
 def surfboard():
@@ -162,14 +166,16 @@ def tube():
 
 
 def beach_chair():
-    """folded flat, 0.92 x 0.54 m, carried by the frame at the hip: shining tubes and striped cloth"""
-    frame = [(0, -0.01, -0.44), (0, -0.01, 0.44), (0, -0.05, 0.47), (0, -0.5, 0.47), (0, -0.54, 0.43), (0, -0.54, -0.43), (0, -0.5, -0.47), (0, -0.05, -0.47), (0, -0.01, -0.44)]
-    parts = [of(move(sweep(frame, 0.0125, 6, ALUMINIUM), at=(x, 0, 0)), 0.35) for x in (-0.024, 0.026)]
-    colours = [srgb(30, 98, 170), srgb(238, 236, 228)]
-    edge = np.linspace(-0.42, 0.42, 8)
-    parts += [box((-0.012, -0.515, a), (0.014, -0.035, b), colours[i % 2]) for i, (a, b) in enumerate(zip(edge[:-1], edge[1:]))]
-    parts += [of(sweep([(-0.04, -0.12, z), (-0.055, -0.14, z), (-0.055, -0.4, z), (-0.04, -0.42, z)], 0.011, 5, ALUMINIUM), 0.35) for z in (-0.3, 0.26)]
-    return assemble(parts)
+    """folded flat, 0.78 x 0.5 m, carried by the frame at the hip: shining tubes, cloth striped along its length, white armrests"""
+    def frame(x, long, high, drop):
+        c = [(-long + 0.06, 0), (long - 0.06, 0), (long, -0.06), (long, -high + 0.06), (long - 0.06, -high), (-long + 0.06, -high), (-long, -high + 0.06), (-long, -0.06), (-long + 0.06, 0)]
+        return of(sweep([(x, y - drop, z) for z, y in c], 0.0125, 6, ALUMINIUM), 0.35)
+    blue, white, green = srgb(28, 104, 168), srgb(238, 236, 228), srgb(60, 158, 140)
+    edge = np.linspace(-0.035, -0.465, 8)
+    cloth = [box((-0.016, low, -0.35), (0.016, top, 0.35), (blue, white, green, white, blue, white, green)[i]) for i, (top, low) in enumerate(zip(edge[:-1], edge[1:]))]
+    legs = [of(sweep([(s * 0.03, -0.07, z0), (s * 0.05, -0.27, 0.0), (s * 0.03, -0.45, z1)], 0.01, 6, ALUMINIUM), 0.35) for s, z0, z1 in ((1, -0.3, 0.3), (1, 0.3, -0.3), (-1, -0.3, 0.3), (-1, 0.3, -0.3))]
+    arms = [of(box((s * 0.05 - 0.013, -0.15, -0.16), (s * 0.05 + 0.013, -0.115, 0.17), white), 0.4) for s in (1, -1)]
+    return assemble([frame(-0.026, 0.39, 0.5, 0.012), frame(0.026, 0.37, 0.48, 0.02)] + cloth + legs + arms)
 
 
 def shopping_bags():

@@ -145,15 +145,15 @@ class Net:
         return [n for n, d in self.degree.items() if d >= 3]
 
 
-def strip(road: Road, extra: float = 0.0):
+def strip(road: Road, extra: float = 0.0, fine: int = 6):
     pts = round_corners(np.array(road.line.coords), 9.0 if road.rank > 1 else 5.0)
-    return LineString(pts).buffer(road.width / 2 + extra, quad_segs=6)
+    return LineString(pts).buffer(road.width / 2 + extra, quad_segs=fine)
 
 
-def asphalt(net: Net, reach: float, streets: bool):
+def asphalt(net: Net, reach: float, streets: bool, fine: int = 6):
     """The carriageways with rounded corners where they meet: either of the streets or of the drives and car parks."""
     mine = lambda r: (r.rank >= 2) == streets
-    parts = [strip(r) for r in net.roads if mine(r)]
+    parts = [strip(r, 0.0, fine) for r in net.roads if mine(r)]
     around = collections.defaultdict(list)
     for a in net.arms:
         if a.forward and mine(a.road):
@@ -167,7 +167,7 @@ def asphalt(net: Net, reach: float, streets: bool):
         for a, at in legs_here:
             piece = shapely.ops.substring(a.line, max(at - 26, 0), min(at + 26, a.line.length))
             to = piece.interpolate(min(9.0, piece.length) if at == 0 else max(piece.length - 9.0, 0.0))
-            legs.append((math.atan2(to.y - y, to.x - x), piece.buffer(a.road.width / 2, quad_segs=6, cap_style='flat')))
+            legs.append((math.atan2(to.y - y, to.x - x), piece.buffer(a.road.width / 2, quad_segs=fine, cap_style='flat')))
         legs.sort(key=lambda q: q[0])
         full = 7.0 if max(a.road.rank for a, _ in legs_here) >= 5 else 5.5 if streets else 3.0
         middle = Point(x, y).buffer(min(a.road.width for a, _ in legs_here) / 2)
@@ -179,7 +179,7 @@ def asphalt(net: Net, reach: float, streets: bool):
                 continue
             r = full * (1.0 if gap > 72 else 0.6 if gap > 48 else 0.25 if gap > 26 else 0.09)
             both = union([one, two, middle])
-            parts.append(both.buffer(r, quad_segs=8).buffer(-r, quad_segs=8).intersection(disc))
+            parts.append(both.buffer(r, quad_segs=fine + 2).buffer(-r, quad_segs=fine + 2).intersection(disc))
     # crumbs between carriageways are not islands
     return union([Polygon(p.exterior, [h for h in p.interiors if Polygon(h).area > 3.0 and Polygon(h).buffer(-0.35).area > 0.4])
                   for p in polygons(union(parts))])

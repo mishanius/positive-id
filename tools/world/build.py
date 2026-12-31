@@ -7,6 +7,7 @@
     .venv/bin/python check.py            # asserts everything, reads only the finished files
     .venv/bin/python plan.py             # draws them as a plan: cache/plan.png
 """
+import hashlib
 import json
 import math
 import pathlib
@@ -15,16 +16,18 @@ import time
 
 import numpy as np
 import shapely
-from shapely.geometry import LineString
+from shapely.geometry import LineString, Point
 
 import buildings
 import ground
 import layout
 import marks
+import outer
+import pack
 import roads
 import things
 import walks
-from geo import CLOSE, HALF, HERE, NEAR, ORIGIN, heading, polygons, seed_of, union
+from geo import BELT, CLOSE, HALF, HERE, NEAR, ORIGIN, REACH, RING, ROUND, heading, polygons, seed_of, union
 
 OUT = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else HERE.parent.parent / 'public' / 'world'
 
@@ -44,8 +47,7 @@ def main() -> None:
     start = time.time()
     say = lambda text: print(f'{time.time() - start:5.1f} s  {text}', flush=True)
     houses = buildings.load()
-    net = roads.Net(roads.load(NEAR + 60))
-    plan = layout.Layout(net, houses)
+    plan = layout.Layout(roads.Net(roads.load(NEAR + 60)), roads.Net(roads.load(RING + 80)), houses)
     cars = plan.lanes
     say(f'{len(houses)} houses, {len(cars)} lanes, {len(plan.crossings)} crossings, {len(plan.bays)} + {len(plan.rows)} bays')
     people = walks.Walks(plan, union([plan.pavement, plan.plaza, plan.path]))
@@ -55,11 +57,20 @@ def main() -> None:
     say(f'{len(people.nodes)} walk nodes, {len(people.edges)} edges, {people.share:.1%} of all in one piece, {len(people.doors)} doors, {people.no_way} without a way')
     green = things.Things(plan, people)
     say(f'{len(green.trees)} trees (in the square: {dict(green.tally)}), {len(green.props)} props')
-    jigsaw = ground.Ground(plan.near(), plan.scenery(), layout.WORLD)
+    belt = outer.Belt(plan, houses)
+    around = walks.around(belt, people.nodes)
+    belt.keep_clear(people.nodes + around[0], around[1])
+    # what stands on the line between the two may not block a way of the ring
+    green.props = [q for q in green.props if not belt.in_the_way(Point(q[1], q[2]), 0.25)]
+    green.trees = [t for t in green.trees if not belt.in_the_way(Point(t[0], t[1]), 0.4)]
+    wood = outer.Planter(belt)
+    say(f'around it: {len(wood.trees)} trees {wood.count}, {len(belt.bays)} + {len(belt.rows)} bays')
+    jigsaw = ground.Ground([(CLOSE, plan.near(), ground.TOLERANCE[0], 100.0), (BELT, belt.layers(), ground.TOLERANCE[1], 200.0),
+                            (layout.WORLD.difference(ROUND), plan.scenery(), ground.TOLERANCE[2], 1000.0)])
     say(f'{len(jigsaw.faces)} pieces of ground')
 
     sand = ground.sand_height(union([jigsaw.shape('sand'), plan.beach.difference(CLOSE)]), plan.water)
-    height = lambda layer, xy: sand(xy) if layer == 'sand' else np.full(len(xy), ground.HEIGHT[layer])
+    height = lambda layer, xy, inside: np.full(len(xy), ground.FLAT[layer]) if not inside else sand(xy) if layer == 'sand' else np.full(len(xy), ground.HEIGHT[layer])
     meshes = jigsaw.mesh(height)
     blob, table = bytearray(), []
     for name, (v, t) in meshes.items():
@@ -70,6 +81,7 @@ def main() -> None:
 
     curbs = [{'p': flat(l.simplify(0.03).coords), 'c': c} for l, c in marks.kerbs(plan, jigsaw.kerb_edges())]
     painted = [[k, round(x, 2), round(-y, 2), round(h, 3), round(a, 2), round(b, 2)] for k, x, y, h, a, b in marks.paint(plan)]
+    painted += [[k, round(x, 1), round(-y, 1), round(h, 2), round(a, 1), round(b, 2)] for k, x, y, h, a, b in marks.paint_outside(plan, belt)]
     # bays that may hold a car: most of those along the streets, and the busy corners of the car parks
     busy = lambda b: seed_of(b.x // 24, b.y // 24, 12) * 0.9 > seed_of(b.x, b.y, 13) + 0.2
     way = union([l.line for l in cars])
@@ -85,12 +97,15 @@ def main() -> None:
                 areas.append({'kind': kind, 'p': flat(p.exterior.simplify(0.4).coords[:-1], 1)})
     city = {
         'origin': {'lat': ORIGIN[0], 'lon': ORIGIN[1]},
-        'half': HALF,
-        'buildings': [{'p': flat(list(h.p.exterior.coords)[:-1], 2 if h.near else 1), 'h': round(h.h, 2), 'floors': h.floors, 'kind': h.kind,
-                       'colour': h.colour, 'roof': h.roof, 'seed': h.seed, 'near': bool(h.near)} for h in houses],
-        'trees': [[round(x, 2), round(-y, 2), k, s, r] for x, y, k, s, r in green.trees], 'species': things.SPECIES,
-        'props': [[n, x, round(-y, 2), h] for n, x, y, h in green.props],
-        'parking': [[round(b.x, 2), round(-b.y, 2), round(heading(b.dx, b.dy), 3)] for b in bays],
+        'half': HALF, 'reach': REACH,
+        'buildings': [{'p': flat(list(h.p.exterior.coords)[:-1], 2 if h.near else 1), 'h': round(h.h, 2 if h.near else 1), 'floors': h.floors, 'kind': h.kind,
+                       'colour': h.colour, 'roof': h.roof, 'seed': round(h.seed, 4 if h.near else 2), 'near': bool(h.near)} for h in houses],
+        'trees': [[round(x, 2), round(-y, 2), k, s, r] for x, y, k, s, r in green.trees]
+        + [[round(x, 1), round(-y, 1), k, s, r] for x, y, k, s, r in wood.trees], 'species': things.SPECIES,
+        'props': [[n, x, round(-y, 2), h] for n, x, y, h in green.props]
+        + [['street_lamp', round(x, 1), round(-y, 1), round(heading(*d), 2)] for x, y, d in outer.lamps(belt)],
+        'parking': [[round(b.x, 2), round(-b.y, 2), round(heading(b.dx, b.dy), 3)] for b in bays]
+        + [[round(b.x, 1), round(-b.y, 1), round(heading(b.dx, b.dy), 2)] for b in belt.cars() if way.distance(b.rect) > 1.0],
         'lanes': [{'p': flat(l.pts), 'width': l.width, 'speed': round(l.speed, 1), 'next': [n.id for n in l.next], 'kind': l.kind,
                    **({'yield': [g.id for g in l.gives]} if l.gives else {})} for l in cars],
         'walks': {'nodes': [[round(x, 2), round(-y, 2)] for x, y in people.nodes], 'edges': [list(e) for e in people.edges]},
@@ -98,10 +113,12 @@ def main() -> None:
         'entrances': [[x, round(-y, 2), round(heading(dx, dy), 3), i] for x, y, dx, dy, i in people.doors],
         'curbs': curbs, 'marks': painted, 'ground': table,
     }
+    city = pack.arrange(city, ([[round(x, 2), round(-y, 2)] for x, y in around[0]], [list(e) for e in around[1]]))
+    city['stamp'] = hashlib.sha1(json.dumps(city, separators=(',', ':'), sort_keys=True).encode() + blob).hexdigest()[:12]
     text = json.dumps(city, separators=(',', ':')).encode()
     OUT.mkdir(parents=True, exist_ok=True)
-    write(OUT / 'ground.bin', bytes(blob))
-    write(OUT / 'city.json', text)
+    for name, data in {'ground.bin': bytes(blob), 'city.json': text, **pack.pack(city, bytes(blob))}.items():
+        write(OUT / name, data)
     say(f'city.json {len(text) / 1e6:.2f} MB, ground.bin {len(blob) / 1e6:.2f} MB')
 
 

@@ -44,6 +44,9 @@ export class Armed {
   eye: Vec3 = [0, 1300, 1500]
   /** middle of the mission */
   x = 0; z = 0
+  /** the man the camera has locked while a missile is on its way, -1: nobody; and where the drone will be when it arrives */
+  hunted = -1
+  readonly then: Vec3 = [0, 1300, 1500]
 
   private crowd: Crowd; private life: Life; private traffic: Traffic; private walks: Walks; private world: World; private rng: Rng
   private band: Band = { foot: 0, pickups: 0, cars: 0, skill: 0, area: 1e9 }
@@ -142,6 +145,9 @@ export class Armed {
     car.people.push(p.id)
   }
 
+  /** Nodes near a point, inside the square: armed men never leave it. */
+  private close(x: number, z: number, reach: number): number[] { return this.walks.near(x, z, reach).filter((n) => this.walks.inside(n)) }
+
   private anywhere(): number {
     const near = (n: number) => flat(this.walks.x[n] - this.x, this.walks.z[n] - this.z) < this.band.area
     for (let i = 0; i < 40; i++) {
@@ -149,14 +155,14 @@ export class Armed {
       const n = this.band.skill && this.rng.chance(0.85) ? this.life.somewhere() : this.rng.pick(this.walks.main)
       if (near(n)) return n
     }
-    return this.walks.nearest(this.x, this.z, 400)
+    return this.walks.nearest(this.x, this.z, 400, (n) => this.walks.inside(n))
   }
 
   // ------------------------------------------------------------------------------------------ intentions on foot
 
   private go(p: Person, node: number, goal: number, x?: number, z?: number): boolean {
     const start = this.life.nodeOf(p), path = start >= 0 && node >= 0 ? this.walks.path(start, node, p.id * 13) : null
-    if (!path) return false
+    if (!path || !path.every((n) => this.walks.inside(n))) return false
     p.goal = goal; p.goalIndex = node; p.doing = 'walk'
     this.crowd.route(p, path, x, z)
     return true
@@ -171,7 +177,7 @@ export class Armed {
       const node = this.anywhere(), d = flat(this.walks.x[node] - p.x, this.walks.z[node] - p.z)
       if (d < least || d > (tries < 16 ? most : 260)) continue
       const path = this.walks.path(start, node, p.id * 13 + tries)
-      if (!path || path.length < 2) continue
+      if (!path || path.length < 2 || !path.every((n) => this.walks.inside(n))) continue
       found++
       let open = 0
       for (const n of path) open += this.openness(n)
@@ -189,7 +195,7 @@ export class Armed {
     if (this.band.skill && (this.hidden.get(p.id) ?? 0) < 8) {
       const plan = rng.weighted([50, 18, 14, 18])
       if (plan === SHADE) {
-        const spots = walks.near(p.x, p.z, 70).filter((n) => walks.shade[n] && this.openness(n) < 10)
+        const spots = this.close(p.x, p.z, 70).filter((n) => walks.shade[n] && this.openness(n) < 10)
         if (spots.length && this.go(p, rng.pick(spots), SHADE)) return
       } else if (plan === DOORWAY) {
         const doors = this.life.doors.filter((d) => flat(d.x - p.x, d.z - p.z) < 80)
@@ -197,7 +203,7 @@ export class Armed {
       } else if (plan === MEET) {
         const other = this.men.find((o) => o !== p && o.alive && o.car < 0 && o.doing === 'walk' && o.goal === PATROL && flat(o.x - p.x, o.z - p.z) < 220)
         if (other) {
-          const spot = walks.nearest((p.x + other.x) / 2, (p.z + other.z) / 2, 120, (n) => this.openness(n) > 5 && walks.degree(n) > 1)
+          const spot = walks.nearest((p.x + other.x) / 2, (p.z + other.z) / 2, 120, (n) => walks.inside(n) && this.openness(n) > 5 && walks.degree(n) > 1)
           if (spot >= 0 && this.go(p, spot, MEET, walks.x[spot] - 0.6, walks.z[spot])) { this.go(other, spot, MEET, walks.x[spot] + 0.6, walks.z[spot]); return }
         }
       }
@@ -212,6 +218,7 @@ export class Armed {
     switch (p.doing) {
       case 'walk': {
         const leg = p.leg, run = p.goal === COVER
+        if (p.id === this.hunted && this.stops(p)) { this.lookRound(p, 'look'); p.until = now + 9; break }
         if (this.crowd.follow(p, run ? 3.1 : p.comfort, run)) { this.arrive(p); break }
         if (p.stuck > 12) { this.patrol(p); break }
         // at a corner he stops and looks round
@@ -236,6 +243,18 @@ export class Armed {
         else if (Math.floor(now * 10) % 10 === 0 && this.inSight(p.x, p.z) && rng.chance(0.5)) this.takeCover(p)
         break
     }
+  }
+
+  /** In the easy missions: he is locked, the missile is coming, and in a moment he would be behind a house. So he stops here and looks round the corner. */
+  private stops(p: Person): boolean {
+    if (this.band.skill) return false
+    // the drone flies on meanwhile, and a house can slide in front of him: it counts what is seen now and at the end
+    const s = Math.sin(p.heading), c = Math.cos(p.heading), { eye: a, then: b, world } = this
+    const seen = (far: number): boolean => {
+      const x = p.x + s * far, z = p.z + c * far
+      return !world.between(x, 1.2, z, a[0], a[1], a[2], false) && !world.between(x, 1.2, z, b[0], b[1], b[2], false)
+    }
+    return seen(0) && !(seen(1.5) && seen(3) && seen(4.5))
   }
 
   private lookRound(p: Person, how: 'look' | 'aim'): void {
@@ -269,7 +288,7 @@ export class Armed {
     this.hidden.set(p.id, seen ? 0 : old + 1)
     if (seen || old < 18 || p.goal === CAR) return
     if (p.doing === 'inside') { p.until = 0; return }
-    const spot = this.walks.nearest(p.x, p.z, 90, (n) => this.openness(n) >= 6)
+    const spot = this.walks.nearest(p.x, p.z, 90, (n) => this.walks.inside(n) && this.openness(n) >= 6)
     if (spot >= 0 && !(p.doing === 'walk' && p.goal === PATROL && p.goalIndex === spot)) this.go(p, spot, PATROL)
   }
 
@@ -279,7 +298,7 @@ export class Armed {
   private takeCover(p: Person): void {
     const { walks } = this
     let best = -1, near = Infinity
-    for (const n of walks.near(p.x, p.z, 95)) {
+    for (const n of this.close(p.x, p.z, 95)) {
       const d = flat(walks.x[n] - p.x, walks.z[n] - p.z)
       if (d < near && d > 4 && this.openness(n) >= 2 && !this.inSight(walks.x[n], walks.z[n])) { near = d; best = n }
     }
@@ -299,7 +318,10 @@ export class Armed {
     if (!men.length) { this.traffic.hurdles.splice(0, this.traffic.hurdles.length, ...this.traffic.hurdles.filter((h) => h !== car)); car.halt = Math.min(car.halt, now); car.keen = 1.1; return }
     if (r.out) {
       if (now > r.back) for (const p of men) if (p.car < 0 && p.goal !== CAR) this.callBack(p, car)
-      if (men.every((p) => p.car === car.id)) this.driveOn(r)
+      const back = men.filter((p) => p.car === car.id)
+      // who is back first is not hidden until the last one comes
+      if (back.length && !r.open) this.lean(r, back)
+      if (back.length === men.length) this.driveOn(r)
       else { car.halt = now + 1; if (now > r.back + 45) { r.men = men.filter((p) => p.car === car.id); this.driveOn(r) } }
       return
     }
@@ -327,7 +349,8 @@ export class Armed {
     if (r.until > 0) {
       if (now < r.until) return
       for (const p of men) { p.visible = false; p.place = -1 }
-      r.until = 0; r.next = now + rng.range(7, 11)
+      // the more they are, the shorter the breaks: nobody stays inside for more than 40 seconds
+      r.until = 0; r.next = now + rng.range(7, 11) * Math.min(1, 2 / men.length)
       return
     }
     if (now < r.next || !windows.length) return
@@ -343,7 +366,7 @@ export class Armed {
     const { rng, walks } = this, { car } = r, s = Math.sin(car.heading), k = Math.cos(car.heading), right = car.width / 2 + 0.45
     const x = car.x - k * right, z = car.z + s * right, start = walks.nearest(x, z, 16)
     if (start < 0) return false
-    const goals = walks.near(x, z, 60).filter((n) => flat(walks.x[n] - x, walks.z[n] - z) > 18 && this.openness(n) >= 6)
+    const goals = this.close(x, z, 60).filter((n) => flat(walks.x[n] - x, walks.z[n] - z) > 18 && this.openness(n) >= 6)
     if (!goals.length) return false
     const goal = rng.pick(goals)
     men.forEach((p, i) => {

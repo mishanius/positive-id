@@ -17,7 +17,7 @@ button { font: inherit; padding: 14px 18px; background: #57e0c0; color: #06110e;
 var t = document.getElementById('t'), out = []
 try {
   var r = JSON.parse(localStorage.getItem('pid.run') || 'null')
-  if (r) out.push('LAST STOP: ' + r.step, 'ended well: ' + (r.clean ? 'yes' : 'no') + ', falls: ' + r.falls, 'build ' + r.build + ', quality ' + r.quality, 'at ' + new Date(r.time).toLocaleTimeString(), 'errors: ' + (r.errors && r.errors.length ? r.errors.join(' | ').slice(0, 900) : 'none'))
+  if (r) out.push('LAST STOP: ' + r.step, 'ended well: ' + (r.clean ? 'yes' : 'no') + ', falls: ' + r.falls, 'build ' + r.build + ', quality ' + r.quality, 'at ' + new Date(r.time).toLocaleTimeString(), 'loading: ' + (r.load ? Object.keys(r.load).map(function (k) { var v = r.load[k]; return k + ' ' + (typeof v === 'number' ? v.toFixed(2) + ' s' : v ? 'yes' : 'no') }).join(', ') : 'not finished'), 'errors: ' + (r.errors && r.errors.length ? r.errors.join(' | ').slice(0, 900) : 'none'))
   else out.push('no note found on this phone')
 } catch (e) { out.push('cannot read: ' + e) }
 out.push('screen ' + screen.width + 'x' + screen.height + ' at ' + devicePixelRatio + ', cores ' + navigator.hardwareConcurrency, (navigator.userAgent.match(/OS [\d_]+|Version\/[\d.]+/g) || []).join(', '))

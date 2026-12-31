@@ -153,7 +153,7 @@ def classes(colour, owner, place, bone, look):
     return own, lower & ~own, skin, shoe
 
 
-def relief(source, out):
+def relief(source):
     """In the library green points up (measured: only then the slopes belong to one surface), in our picture v runs down."""
     half = np.zeros((SIZE // 2, SIZE // 2, 2), np.float32)
     for part in ('body', 'head', 'extra'):
@@ -161,8 +161,7 @@ def relief(source, out):
         if os.path.exists(path):
             x, y, w, h = (v // 2 for v in ATLAS[part])
             half[y:y + h, x:x + w] = np.asarray(Image.open(path).convert('RGB').resize((w, h), Image.Resampling.BOX), np.float32)[..., :2] / 127.5 - 1
-    both = np.concatenate([half[..., 0], -half[..., 1]], 1)
-    Image.fromarray(np.uint8(np.round(np.clip(both * 0.5 + 0.5, 0, 1) * 255))).save(out + '_relief.webp', quality=76, method=6)
+    return half * [1, -1]
 
 
 def spread(maps, used):
@@ -221,8 +220,12 @@ def paint(source, full, look, out):
     at = (slice(y, y + h), slice(x, x + w))
     rgb[at], own[at], lower[at], skin[at] = MEAN * look.get('gear', 1.0), 0, 'gear' in look, 0
     os.makedirs(os.path.dirname(out), exist_ok=True)
-    Image.fromarray(np.uint8(np.round(encoded(rgb) * 255))).save(out + '.webp', quality=80, method=6)
-    m = Image.fromarray(np.uint8(np.round(np.stack([own, lower, skin], -1) * 255))).resize((SIZE // 2, SIZE // 2), Image.Resampling.BOX)
-    m.save(out + '_mask.webp', lossless=True, method=6)
-    relief(source, out)
+    byte = lambda v: np.uint8(np.round(np.clip(v, 0, 1) * 255))
+    slope, masks = relief(source), np.stack([own, lower, skin], -1)
+    Image.fromarray(byte(encoded(rgb))).save(out + '.webp', quality=80, method=6)
+    Image.fromarray(byte(masks)).resize((SIZE // 2, SIZE // 2), Image.Resampling.BOX).save(out + '_mask.webp', lossless=True, method=6)
+    Image.fromarray(byte(np.concatenate([slope[..., 0], slope[..., 1]], 1) * 0.5 + 0.5)).save(out + '_relief.webp', quality=76, method=6)
+    # the finished pictures are kept: packed.py makes the blocks for phones of them
+    os.makedirs(f'{CACHE}/painted', exist_ok=True)
+    np.savez_compressed(f'{CACHE}/painted/{os.path.basename(out)}.npz', rgb=rgb.astype(np.float16), mask=byte(masks), slope=slope.astype(np.float16))
     return dict(own=float((own > 0.5)[used].mean()), lower=float((lower > 0.5)[used].mean()), skin=float((skin > 0.5)[used].mean()))

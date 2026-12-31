@@ -11,13 +11,14 @@ const MASTER = 1.5
 /**
  * Radio voices and effects. Everything comes out of one file.
  *   unlock()  call it inside a click or the end of a touch: browsers keep a page silent before that. Calling it again does no harm
+ *   load()    asks for the sounds, once the menu stands
  *   enabled   the switch for everything (the HUD's sound() action sets it)
  *   update()  every picture, in every phase; it listens to the state and the events and decides itself what to say
  */
 export class Sound {
   private on = true
   private context: AudioContext | null = null
-  private file: Promise<ArrayBuffer | null>
+  private file: Promise<ArrayBuffer | null> | null = null
   private buffer: AudioBuffer | null = null
   private out!: GainNode; private voice!: GainNode; private room!: GainNode
   private engine: GainNode | null = null
@@ -29,14 +30,23 @@ export class Sound {
   private quiet = 0
 
   constructor() {
-    // Safari before 18.4 cannot read Ogg
-    const kind = new Audio().canPlayType('audio/ogg; codecs=opus') ? 'ogg' : 'mp3'
-    this.file = fetch(`${import.meta.env.BASE_URL}sounds/sounds.${kind}?${VERSION}`).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null)
     // a soft click for every button of the menus; the capture phase sees them all, whatever they do with the event
     addEventListener('click', (e) => { this.unlock(); if ((e.target as Element | null)?.closest?.('.menu button, .menu label')) this.play('press') }, true)
     // after a call or in another tab the system stops the sound: the next touch brings it back
     addEventListener('touchend', () => this.unlock(), true)
     document.addEventListener('visibilitychange', () => { const c = this.context; if (c && document.hidden) void c.suspend().catch(() => {}); else if (c && this.on) void c.resume().catch(() => {}) })
+  }
+
+  /** Asks for the sounds. The menu does not need them: they come when it stands. */
+  load(): void {
+    // Safari before 18.4 cannot read Ogg
+    const kind = new Audio().canPlayType('audio/ogg; codecs=opus') ? 'ogg' : 'mp3'
+    this.file ??= fetch(`${import.meta.env.BASE_URL}sounds/sounds.${kind}?${VERSION}`).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null)
+    if (this.context) this.open(this.context)
+  }
+
+  private open(c: AudioContext): void {
+    void this.file?.then((f) => f && c.decodeAudioData(f)).then((b) => { this.buffer = b ?? null }, () => { /* no sound is better than no game */ })
   }
 
   get enabled(): boolean { return this.on }
@@ -60,7 +70,7 @@ export class Sound {
       this.out = c.createGain(); this.out.gain.value = MASTER
       this.voice = c.createGain(); this.room = c.createGain()
       this.voice.connect(this.out); this.room.connect(this.out); this.out.connect(limit).connect(c.destination)
-      void this.file.then((f) => f && c.decodeAudioData(f)).then((b) => { this.buffer = b ?? null }, () => { /* no sound is better than no game */ })
+      this.open(c)
     }
     if (this.context.state !== 'running' && !document.hidden) void this.context.resume().catch(() => {})
   }

@@ -16,15 +16,19 @@ export class Walks {
   readonly edges: Edge[]
   /** for node n: edge numbers in items[start[n]] … */
   readonly links: Buckets
-  /** nodes of the one big connected piece: only these are places to go to */
+  /** nodes of the one big connected piece, inside the playable square and around it: only these are places to go to */
   readonly main: number[] = []
+  readonly outer: number[] = []
   readonly inMain: Uint8Array
+  /** number of the connected piece of every node */
+  readonly piece: Int32Array
   /** tree crowns above the node */
   readonly shade: Uint8Array
 
   private grid: Buckets
   private cols: number
   private half: number
+  private square: number
   // the search
   private cost: Float64Array; private from: Int32Array; private round: Uint32Array; private closed: Uint32Array
   private search = 0
@@ -32,13 +36,14 @@ export class Walks {
   private ranks: number[] = []
 
   constructor(city: CityData, world: World) {
-    const { nodes } = city.walks
+    const { nodes, edges } = city.walks
     this.count = nodes.length
     this.x = Float64Array.from(nodes, (n) => n[0])
     this.z = Float64Array.from(nodes, (n) => n[1])
-    this.edges = city.walks.edges.map(([a, b, kind]) => ({ a, b, kind, length: flat(this.x[a] - this.x[b], this.z[a] - this.z[b]) }))
+    this.edges = edges.map(([a, b, kind]) => ({ a, b, kind, length: flat(this.x[a] - this.x[b], this.z[a] - this.z[b]) }))
     this.links = buckets(this.count, (add) => this.edges.forEach((e, i) => { add(e.a, i); if (e.b !== e.a) add(e.b, i) }))
-    this.half = city.half + 40
+    this.half = world.wide + 40
+    this.square = city.half - 3
     this.cols = Math.ceil((this.half * 2) / CELL)
     this.grid = buckets(this.cols * this.cols, (add) => { for (let i = 0; i < this.count; i++) add(this.cell(this.x[i], this.z[i]), i) })
     this.cost = new Float64Array(this.count)
@@ -61,12 +66,15 @@ export class Walks {
       sizes.push(size)
     }
     const big = sizes.indexOf(Math.max(...sizes))
+    this.piece = piece
     this.inMain = Uint8Array.from(piece, (p) => (p === big ? 1 : 0))
     this.shade = new Uint8Array(this.count)
     for (let i = 0; i < this.count; i++) {
+      const far = Math.max(Math.abs(this.x[i]), Math.abs(this.z[i]))
+      // around the square a street with a dozen nodes is enough for a walk, also when no way leads there
+      if (far > city.half + 8 && far < world.wide - 5 && (this.inMain[i] || sizes[piece[i]] > 12)) this.outer.push(i)
       if (!this.inMain[i]) continue
-      // people stay inside the playable square
-      if (Math.abs(this.x[i]) < city.half - 3 && Math.abs(this.z[i]) < city.half - 3) this.main.push(i)
+      if (far < city.half - 3) this.main.push(i)
       this.shade[i] = world.between(this.x[i], 1.2, this.z[i], this.x[i], 40, this.z[i], true) ? 1 : 0
     }
   }
@@ -84,17 +92,20 @@ export class Walks {
     return -1
   }
 
+  /** Is the node inside the playable square? */
+  inside(n: number): boolean { return Math.max(Math.abs(this.x[n]), Math.abs(this.z[n])) < this.square }
+
   degree(n: number): number { return this.links.start[n + 1] - this.links.start[n] }
 
-  /** Nodes of the big piece within `reach` metres. */
-  near(x: number, z: number, reach: number): number[] {
+  /** Nodes of the big piece within `reach` metres; or of every piece. */
+  near(x: number, z: number, reach: number, every = false): number[] {
     const out: number[] = [], at = (v: number) => clamp(Math.floor((v + this.half) / CELL), 0, this.cols - 1)
     for (let r = at(z - reach); r <= at(z + reach); r++) {
       for (let c = at(x - reach); c <= at(x + reach); c++) {
         const cell = r * this.cols + c
         for (let i = this.grid.start[cell]; i < this.grid.start[cell + 1]; i++) {
           const n = this.grid.items[i]
-          if (this.inMain[n] && flat(this.x[n] - x, this.z[n] - z) <= reach) out.push(n)
+          if ((every || this.inMain[n]) && flat(this.x[n] - x, this.z[n] - z) <= reach) out.push(n)
         }
       }
     }
@@ -102,9 +113,9 @@ export class Walks {
   }
 
   /** The nearest node of the big piece, or -1. `ok` may refuse nodes. */
-  nearest(x: number, z: number, reach: number, ok?: (node: number) => boolean): number {
+  nearest(x: number, z: number, reach: number, ok?: (node: number) => boolean, every = false): number {
     let best = -1, d = Infinity
-    for (const n of this.near(x, z, reach)) {
+    for (const n of this.near(x, z, reach, every)) {
       const e = flat(this.x[n] - x, this.z[n] - z)
       if (e < d && (!ok || ok(n))) { d = e; best = n }
     }

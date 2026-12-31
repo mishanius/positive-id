@@ -7,7 +7,7 @@ import shapely
 from shapely.geometry import LineString, Point
 from shapely.ops import nearest_points
 
-from geo import CLOSE, SQUARE, lines, polygons, union
+from geo import CLOSE, NEXT_TO, SQUARE, lines, polygons, union, ways
 
 PAVEMENT, ZEBRA, PATH, PROMENADE = 0, 1, 2, 3
 KERB = 1.5          # people keep this far from the kerb
@@ -42,6 +42,103 @@ def doors(layout, targets) -> list[tuple]:
     return out
 
 
+def over_the_road(crossings, islands) -> tuple[list, list]:
+    """The crossings from pavement to pavement, and the short pieces that join them to the ways on both sides."""
+    over, stubs = [], []
+    for c in crossings:
+        a, b = np.array(c.ends[0]), np.array(c.ends[1])
+        n = (b - a) / np.hypot(*(b - a))
+        over.append(LineString([a, b]))
+        stubs += [LineString([a + n * 0.1, a - n * 1.0]), LineString([b - n * 0.1, b + n * 1.0])]
+    # on an island the crossings that end there lead on to each other
+    ends = shapely.STRtree([Point(e) for c in crossings for e in c.ends])
+    tree = shapely.STRtree(over)
+    for isle in polygons(islands):
+        near = isle.buffer(0.3)
+        for i in ends.query(near, predicate='contains'):
+            p, k = Point(crossings[i // 2].ends[i % 2]), i // 2
+            rest = [nearest_points(p, over[j])[1] for j in tree.query(near, predicate='intersects') if j != k]
+            rest = [q for q in rest if near.covers(LineString([p, q])) and p.distance(q) > 0.05]
+            if rest:
+                stubs.append(LineString([p, min(rest, key=p.distance)]))
+    return over, stubs
+
+
+def around(belt, inner: list) -> tuple[list, list]:
+    """Ways on foot just outside the square, along the kerbs, over the crossings and on the mapped paths, joined with the inner ways.
+    Nodes and edges go on after the inner ones."""
+    frame = NEXT_TO.union(CLOSE.difference(CLOSE.buffer(-4, join_style='mitre')))
+    wide = frame.buffer(40)
+    near = lambda s: s.intersection(wide)
+    street = near(union([belt.street, belt.strips]))
+    walls = near(belt.walls).buffer(WALL, join_style='mitre')
+    solid = union([near(belt.walls).buffer(WALL - 0.25, join_style='mitre'), belt.lake.buffer(0.3)])
+    shapely.prepare(solid)
+    islands = near(belt.islands)
+    free = near(union([belt.pavement, belt.plaza, belt.path, belt.drives])).intersection(frame).difference(walls).difference(islands.buffer(0.3))
+    kerb = lines(shapely.line_merge(street.buffer(KERB, quad_segs=3).boundary.intersection(free)))
+    blocked = union([street.buffer(0.2), walls, belt.water.buffer(3), belt.lake.buffer(0.6)])
+    paths = [w.shape for w in ways('highways') if w['highway'] in ('footway', 'path', 'pedestrian', 'steps') and w.shape.intersects(frame)
+             and w['footway'] not in ('sidewalk', 'crossing', 'traffic_island') and not (w['tunnel'] or w['bridge'])]
+    foot = [part for s in paths for part in lines(s.intersection(frame).difference(blocked))]
+    base = [l.simplify(0.25) for l in kerb if l.length > 4] + [l.simplify(0.3) for l in foot if l.length > 4]
+    over, stubs = over_the_road([c for c in belt.crossings if frame.contains(c.line)], islands)
+    pieces = lines(shapely.union_all(base + over + stubs, grid_size=0.01))
+    pieces = Walks.tie_up(pieces, street, solid, 14.0)
+
+    first, at, nodes, edges = len(inner), {}, [], set()
+
+    def node(c) -> int:
+        key = (round(c[0], 1), round(c[1], 1))
+        if key not in at:
+            at[key] = first + len(nodes)
+            nodes.append((round(c[0], 2), round(c[1], 2)))
+        return at[key]
+    for l in pieces:
+        c = list(l.simplify(0.15).coords)
+        for a, b in zip(c, c[1:]):
+            i, j = node(a), node(b)
+            if i != j:
+                edges.add((min(i, j), max(i, j)))
+    place = lambda n: inner[n] if n < first else nodes[n - first]
+    edges -= Walks.stubs({n: place(n) for n in range(first, first + len(nodes))}, edges, set())
+    # at the line between the two the ways go on from node to node
+    rim = [n for n, (x, y) in enumerate(inner) if max(abs(x), abs(y)) > 672]
+    tree = shapely.STRtree(shapely.points([inner[n] for n in rim]))
+    shapely.prepare(street)
+    joints = 0
+    for n in sorted({n for e in edges for n in e}):
+        x, y = place(n)
+        if max(abs(x), abs(y)) < 678.5:
+            k = tree.query_nearest(Point(x, y), max_distance=4.0)
+            for m in k[:1]:
+                if not LineString([(x, y), inner[rim[m]]]).crosses(street):
+                    edges.add((rim[m], n))
+                    joints += 1
+    # only what hangs together with the inner ways
+    links = collections.defaultdict(list)
+    for a, b in edges:
+        links[a].append(b)
+        links[b].append(a)
+    seen, todo = set(), [n for n in links if n < first]
+    while todo:
+        n = todo.pop()
+        if n not in seen:
+            seen.add(n)
+            todo += links[n]
+    use = sorted(n for n in seen if n >= first)
+    new = {n: first + i for i, n in enumerate(use)} | {n: n for n in seen if n < first}
+    out = []
+    keep = [(a, b) for a, b in edges if a in seen]
+    segments = np.array([LineString([place(a), place(b)]) for a, b in keep], dtype=object)
+    wet = shapely.length(shapely.intersection(segments, street))
+    paved = shapely.contains(belt.pavement, shapely.line_interpolate_point(segments, 0.5, normalized=True))
+    for (a, b), w, p, s in zip(keep, wet, paved, segments):
+        out.append((*sorted((new[a], new[b])), ZEBRA if w > 0.5 and s.length > 1.6 else PAVEMENT if p else PATH))
+    print(f'      ways around the square: {len(use)} nodes, {len(out)} edges, {joints} joints with the inner ones, {len(nodes) - len(use)} nodes left out')
+    return [nodes[n - first] for n in use], sorted(out)
+
+
 class Walks:
     def __init__(self, layout, raised):
         """`raised`: pavements, plazas and paths as they came out of the jigsaw."""
@@ -61,25 +158,8 @@ class Walks:
         foot = [part for s in shapes for part in lines(s.intersection(frame).difference(blocked))]
         base = [l.simplify(0.12) for l in kerb if l.length > 3] + [l.simplify(0.15) for l in foot if l.length > 2.5]
 
-        # ---- over the road, from pavement to pavement
-        over, stubs = [], []
-        for c in layout.crossings:
-            a, b = np.array(c.ends[0]), np.array(c.ends[1])
-            n = (b - a) / np.hypot(*(b - a))
-            over.append(LineString([a, b]))
-            stubs += [LineString([a + n * 0.1, a - n * 1.0]), LineString([b - n * 0.1, b + n * 1.0])]
+        over, stubs = over_the_road(layout.crossings, layout.islands)
         self.over = union(over)
-        # ---- on an island the crossings that end there lead on to each other
-        inner = []
-        for isle in polygons(layout.islands):
-            near = isle.buffer(0.3)
-            stops = [(Point(e), k) for k, c in enumerate(layout.crossings) for e in c.ends if near.contains(Point(e))]
-            for p, k in stops:
-                rest = [nearest_points(p, over[j])[1] for j in range(len(over)) if j != k and over[j].intersects(near)]
-                rest = [q for q in rest if near.covers(LineString([p, q])) and p.distance(q) > 0.05]
-                if rest:
-                    inner.append(LineString([p, min(rest, key=p.distance)]))
-        stubs += inner
 
         # ---- loose ends and doors reach for the nearest line
         pieces = lines(shapely.union_all(base + over + stubs, grid_size=0.01))

@@ -13,9 +13,9 @@ const SIDE = 640, LEVELS = 10
 /** the table wraps round: no picture is more than 32 pages wide */
 const TABLE = 32
 /** one small picture of everything around the square (half side in metres, pixels), painted while loading: what shows before a page is ready */
-const OVER = 1408, OVER_PX = 1024, TILE = OVER_PX / 2
+const OVER = 1792, OVER_PX = 1024, TILE = OVER_PX / 2
 
-interface Slot { key: number; level: number; used: number }
+interface Slot { key: number; used: number }
 
 export class Pages {
   readonly material: ReturnType<typeof surfaceMaterial>
@@ -48,8 +48,8 @@ export class Pages {
     this.over = new THREE.WebGLRenderTarget<THREE.Texture>(OVER_PX, OVER_PX, { depthBuffer: false, generateMipmaps: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter })
     this.over.texture.colorSpace = THREE.SRGBColorSpace; this.over.scissorTest = true
     this.across = phone ? 8 : 16
-    const down = phone ? 12 : 14
-    this.slots = Array.from({ length: this.across * down }, () => ({ key: -1, level: 0, used: -1 }))
+    const down = phone ? 10 : 14
+    this.slots = Array.from({ length: this.across * down }, () => ({ key: -1, used: -1 }))
     this.target = new THREE.WebGLRenderTarget<THREE.Texture>(this.across * PAGE, down * PAGE, { count: phone ? 1 : 2, depthBuffer: false, generateMipmaps: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter })
     this.target.textures[0]!.colorSpace = THREE.SRGBColorSpace
     this.target.scissorTest = true
@@ -201,7 +201,7 @@ export class Pages {
     for (let i = 1; i < this.slots.length; i++) if (this.slots[i]!.used < this.slots[best]!.used) best = i
     const slot = this.slots[best]!
     if (slot.key >= 0) this.at.delete(slot.key)
-    slot.key = Pages.key(level, x, z); slot.level = level; slot.used = this.tick
+    slot.key = Pages.key(level, x, z); slot.used = this.tick
     this.at.set(slot.key, best)
     const s = SIDE / 2 ** level, half = (s * PAGE) / CORE / 2, e = this.eye, px = (best % this.across) * PAGE, py = Math.floor(best / this.across) * PAGE
     e.left = -half; e.right = half; e.top = half; e.bottom = -half; e.position.set((x + 0.5) * s, 100, (z + 0.5) * s)

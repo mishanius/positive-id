@@ -295,10 +295,10 @@ function pipe(w: MeshWriter, q: Pipe, y: number): void {
 
 // ---------------------------------------------------------------------------------------------- red tiled roofs
 
-interface Rect { x: number; z: number; a: number; b: number }
+export interface Rect { x: number; z: number; a: number; b: number }
 
 /** The largest rectangles along the walls that together cover the house; they may overlap: the roofs then meet in valleys by themselves. */
-function rectangles(p: number[], angle: number): Rect[] | null {
+export function rectangles(p: number[], angle: number): Rect[] | null {
   const c = Math.cos(angle), s = Math.sin(angle), us: number[] = [], vs: number[] = []
   const snap = (list: number[], v: number): void => { if (!list.some((q) => Math.abs(q - v) < 0.6)) list.push(v) }
   for (let i = 0; i < p.length; i += 2) { snap(us, p[i]! * c + p[i + 1]! * s); snap(vs, -p[i]! * s + p[i + 1]! * c) }
@@ -355,9 +355,9 @@ function tiledPlan(d: Design): RoofPlan {
   return { heads: [], items, pipes: [], pergolas, axis }
 }
 
-const SLOPE = 0.52
+export const SLOPE = 0.52
 /** from pale orange to dark brown, as they come out of thirty years of sun; in the shader each roof gets its own patches */
-const CLAY: RGB[] = [[0.80, 0.66, 0.53], [0.72, 0.52, 0.39], [0.66, 0.41, 0.28], [0.52, 0.32, 0.24], [0.40, 0.28, 0.23], [0.63, 0.54, 0.46], [0.74, 0.47, 0.37], [0.47, 0.38, 0.32], [0.70, 0.58, 0.44], [0.58, 0.36, 0.26]]
+export const CLAY: RGB[] = [[0.80, 0.66, 0.53], [0.72, 0.52, 0.39], [0.66, 0.41, 0.28], [0.52, 0.32, 0.24], [0.40, 0.28, 0.23], [0.63, 0.54, 0.46], [0.74, 0.47, 0.37], [0.47, 0.38, 0.32], [0.70, 0.58, 0.44], [0.58, 0.36, 0.26]]
 
 function tiledRoof(w: MeshWriter, d: Design, close: boolean): void {
   const { rects, axis } = tiledRects(d), eave = 0.45, y0 = d.deck, s = d.style, plan = roofPlan(d)
@@ -469,7 +469,7 @@ export function yard(w: MeshWriter, d: Design, level: 'near' | 'far' | 'shadow')
 
 type P3 = readonly [u: number, v: number, d: number]
 /** a face of the roof with u along the eaves and v up the slope */
-function slope(f: Frame, ...q: P3[]): void {
+export function slope(f: Frame, ...q: P3[]): void {
   const w = f.w, pt = q.map((c) => [f.x(c[0], c[2]), f.y + c[1], f.z(c[0], c[2])] as const), [a, b] = pt as [P3, P3], c = pt[2]!
   let ux = b[0] - a[0], uz = b[2] - a[2]
   const l = Math.hypot(ux, uz); ux /= l; uz /= l

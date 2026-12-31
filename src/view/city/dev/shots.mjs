@@ -3,7 +3,8 @@ import { chromium } from 'playwright-core'
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'
 const [w, h, scale, query, ...shots] = process.argv.slice(2)
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json' }
-const srv = http.createServer((q, s) => { const p = path.join(process.env.DIST, decodeURIComponent(q.url.split('?')[0]).replace(/\/$/, '/index.html')); fs.readFile(p, (e, d) => { s.writeHead(e ? 404 : 200, { 'content-type': types[path.extname(p)] || 'application/octet-stream' }); s.end(e ? '' : d) }) }).listen(0)
+const srv = http.createServer((q, s) => { const p = path.join(process.env.DIST, decodeURIComponent(q.url.split('?')[0]).replace(/\/$/, '/index.html')); fs.readFile(p, (e, d) => { s.writeHead(e ? 404 : 200, { 'content-type': types[path.extname(p)] || 'application/octet-stream' }); s.end(e ? '' : d) }) }).listen(0, '127.0.0.1')
+await new Promise((r) => srv.once('listening', r))
 const b = await chromium.launch({ executablePath: process.env.CHROME, args: ['--use-angle=gl-egl', '--ignore-gpu-blocklist', '--enable-gpu'] })
 const p = await (await b.newContext({ viewport: { width: +w, height: +h }, deviceScaleFactor: +scale })).newPage()
 p.on('console', (m) => console.log('console:', m.text().slice(0, 1500))); p.on('pageerror', (e) => console.log('error:', e.message.slice(0, 1500)))

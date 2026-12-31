@@ -1,5 +1,12 @@
 """Makes public/vehicles from freely licensed models (sources and licences: CREDITS-models.md).
 
+    cars.bin        all models, levels 1 to 3, wheels in place, and two boxes for the widest view: finished buffers (buffers.py)
+    cars_near.bin   level 0, for computers: a phone never shows a car large enough for it
+    pictures.bin    all pictures at 512 as ASTC blocks, one layer for each model (tools/pack/blocks.py), for phones
+    <name>.webp     the same at 1024 for computers
+    vehicles.json   sizes, wheels and places for the simulation
+
+    uv venv --python 3.11 tools/models/.venv && uv pip install --python tools/models/.venv/bin/python bpy==4.5.18 numpy pillow scipy        once
     tools/models/.venv/bin/python -I tools/models/cars.py [name ...]        without names: all
 
 For every car: take one vehicle out of its source file, turn it to +z, give it its true size, put simple seats inside, keep only what can be seen
@@ -11,27 +18,32 @@ import bpy
 import numpy as np
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
-from PIL import Image
+from PIL import Image, ImageDraw
+from scipy.ndimage import uniform_filter
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
+sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'pack')]
+from blocks import resize, write_blocks
+from buffers import write_meshes
+
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.join(HERE, '..', '..'); OUT = os.path.join(ROOT, 'public', 'vehicles'); CACHE = os.path.join(HERE, 'cache')
 SIZE = 1024
-PACK, TOWN, TRUCK, SCOOTER = '20f9af9b8a404d5cb022ac6fe87f21f5', '8ff2a13f30914932a70c7950cfa58465', '3be03b6a43aa41898c9ca806b8787052', '77a6c9b31b644a089decc7c7cbe61eb8'
-BODY, GLASS, LAMP, WHEEL, PLATE, PIPE, SIGN = range(7)
+# the four source files, by their place in the collection allenai/objaverse
+PACK, TOWN, TRUCK, SCOOTER = '000-102/20f9af9b8a404d5cb022ac6fe87f21f5', '000-136/8ff2a13f30914932a70c7950cfa58465', '000-149/3be03b6a43aa41898c9ca806b8787052', '000-084/77a6c9b31b644a089decc7c7cbe61eb8'
+BODY, GLASS, LAMP, WHEEL, PLATE, PIPE = range(6)
 
 # name: source, which objects, true length; `size` stretches to width and height too (without mirrors); the first name of a kind is what the simulation knows
 CARS = {
     'hatchback': dict(kind='hatchback', src=PACK, part='Hatchback', length=4.05),
     'compact':   dict(kind='hatchback', src=PACK, part='Compact', length=3.65),
-    'sedan':     dict(kind='sedan', src=PACK, part='Sedan', length=4.62),
+    'sedan':     dict(kind='sedan', src=PACK, part='Sedan', length=4.62, sign=True),        # with its sign it is the taxi too
     'wagon':     dict(kind='sedan', src=PACK, part='Wagon', length=4.66),
     'suv':       dict(kind='suv', src=PACK, part='SUV', length=4.62, grey=True),
     'offroad':   dict(kind='suv', src=PACK, part='Offroad', length=4.42),
     'van':       dict(kind='van', src=TOWN, part='postvan', length=5.4, skip='decal'),
     'minivan':   dict(kind='van', src=PACK, part='minivan', length=4.75),
     'pickup':    dict(kind='pickup', src=PACK, part='Pickup', length=5.3),
-    'taxi':      dict(kind='taxi', src=PACK, part='Sedan', length=4.7, sign=True),
     'bus':       dict(kind='bus', src=TOWN, part='citybus', length=11.6, skip='decal', fixed=True, rear_engine=True),
     'truck':     dict(kind='truck', src=TRUCK, part='', length=6.9),
     'scooter':   dict(kind='scooter', src=SCOOTER, part='Object_[23]', length=1.9),
@@ -47,11 +59,10 @@ def strict(path, data):
 
 
 def fetch(i):
-    p = f'{CACHE}/objaverse/glb/{i}.glb'
+    p = f'{CACHE}/objaverse/glb/{i.split("/")[1]}.glb'
     if not os.path.exists(p):
-        table = json.load(open(f'{CACHE}/objaverse/vehicles_all.json')); path = next(r['path'] for r in table if r['id'] == i)
         os.makedirs(os.path.dirname(p), exist_ok=True)
-        open(p, 'wb').write(urllib.request.urlopen('https://huggingface.co/datasets/allenai/objaverse/resolve/main/' + path, timeout=120).read())
+        open(p + '.tmp', 'wb').write(urllib.request.urlopen(f'https://huggingface.co/datasets/allenai/objaverse/resolve/main/glbs/{i}.glb', timeout=120).read()); os.replace(p + '.tmp', p)
     return p
 
 
@@ -300,6 +311,16 @@ def bake(o, pictures, kind, image):
     a = np.zeros(SIZE * SIZE * 4, np.float32); image.pixels.foreach_get(a); return a.reshape(SIZE, SIZE, 4)[::-1, :, :3].copy()
 
 
+def fill(picture, uv):
+    """The gaps between the pieces take the colour of what lies beside them, then of the whole car: smaller levels mix them in, and black gaps would draw dark seams on a white car."""
+    page = Image.new('1', (SIZE, SIZE)); d = ImageDraw.Draw(page); q = uv * (SIZE, -SIZE) + (0, SIZE)
+    for t in q: d.polygon([tuple(v) for v in t], fill=1)
+    cover = np.asarray(page).astype(np.float64); out = picture * cover[..., None]; mean = out.sum((0, 1)) / cover.sum(); full = np.where(cover[..., None] > 0, picture, mean); have = cover > 0
+    for r in (1, 2, 4, 8):
+        w = uniform_filter(have.astype(float), 2 * r + 1)[..., None]; c = np.stack([uniform_filter(np.where(have, full[..., i], 0), 2 * r + 1) for i in range(3)], 2); new = ~have & (w[..., 0] > 1e-3); full[new] = (c / np.maximum(w, 1e-3))[new]; have |= new
+    return full
+
+
 def picture(name, a):
     a = np.atleast_3d(a); a = np.repeat(a, 3, 2) if a.shape[2] == 1 else a; i = bpy.data.images.new(name, a.shape[1], a.shape[0], float_buffer=True, is_data=True)
     i.pixels.foreach_set(np.dstack([a, np.ones(a.shape[:2])])[::-1].reshape(-1).astype(np.float32)); i.pack(); return i
@@ -360,17 +381,27 @@ def colours(s, mask, c, hood, box_at=None):
     return out
 
 
-def write(name, meshes):
-    """raw file for pack.mjs"""
-    head, data, at = {'meshes': []}, [], 0
-    for m, (p, n, uv, col) in meshes.items():
-        uv = uv * (1, -1) + (0, 1)                                # glTF counts from the top
-        rows = np.concatenate([p.reshape(-1, 3), n.reshape(-1, 3), uv.reshape(-1, 2), col.reshape(-1, 4)], 1).astype(np.float32); key = np.round(rows * np.array([4e3] * 3 + [40] * 3 + [8e3] * 2 + [50] * 4)).astype(np.int64)
-        _, first, inv = np.unique(key, axis=0, return_index=True, return_inverse=True); v = rows[first]; a = {}
-        for k, (i, j) in dict(POSITION=(0, 3), NORMAL=(3, 6), TEXCOORD_0=(6, 8), COLOR_0=(8, 12)).items(): b = v[:, i:j].tobytes(); a[k] = [at, j - i]; data.append(b); at += len(b)
-        b = inv.reshape(-1).astype(np.uint32).tobytes(); head['meshes'].append(dict(name=m, vertices=len(v), triangles=len(p), attributes=a, index=at)); data.append(b); at += len(b)
-    raw = f'{CACHE}/raw'; os.makedirs(raw, exist_ok=True); json.dump(head, open(f'{raw}/{name}.json', 'w')); open(f'{raw}/{name}.bin', 'wb').write(b''.join(data))
-    print(subprocess.run(['node', f'{HERE}/pack.mjs', f'{raw}/{name}.json', f'{OUT}/{name}.glb'], capture_output=True, text=True, check=True, cwd=ROOT).stdout.strip())
+def corners(p, n, uv, col, part, smooth):
+    """one part of a level as corners and triangles; with `smooth` neighbours that differ only by a little get one normal and become one corner"""
+    p, n, uv, col = p.reshape(-1, 3), n.reshape(-1, 3).copy(), uv.reshape(-1, 2) * (1, -1) + (0, 1), col.reshape(-1, 4)      # glTF counts from the top
+    if smooth:
+        _, group = np.unique(np.round(np.column_stack([p * 500, uv * 1024, col * 4])).astype(np.int64), axis=0, return_inverse=True); group = group.reshape(-1); total = np.zeros((group.max() + 1, 3)); np.add.at(total, group, n)
+        mean = (total / np.maximum(np.linalg.norm(total, axis=1, keepdims=True), 1e-9))[group]; worst = np.ones(len(total)); np.minimum.at(worst, group, (mean * n).sum(1)); n = np.where((worst > .8)[group][:, None], mean, n)
+    return p, n, uv.clip(0, 1), col, np.arange(len(p)).reshape(-1, 3), np.full(len(p), part)
+
+
+def together(parts):
+    """several parts as one mesh"""
+    base = np.cumsum([0] + [len(x[0]) for x in parts[:-1]]); return tuple(np.concatenate([x[k] + (b if k == 4 else 0) for x, b in zip(parts, base)]) for k in range(6))
+
+
+def boxes():
+    """two boxes, body and cabin, one metre large, for cars of a few pixels; part 100 and 101 tell the shader so"""
+    out = []
+    for part, (w, y0, y1, z0, z1, top), side in ((100, (.47, .12, .6, -.485, .485, .95), (1, 0)), (101, (.42, .6, .98, -.36, .2, .84), (0, 1))):
+        p, _ = box((-1, 0, -1), (1, 1, 1)); up = p[..., 1:2]; k = 1 + (top - 1) * up; q = np.concatenate([p[..., :1] * w * k, y0 + (y1 - y0) * up, np.where(p[..., 2:] < 0, z0, z1) * k], 2); n = np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]); n /= np.linalg.norm(n, axis=1, keepdims=True); keep = n[:, 1] > -.5; roof = n[:, 1] > .8
+        col = np.zeros((len(q), 3, 4)); col[..., 3] = 1; col[..., 0] = np.where(roof, 1, side[0])[:, None]; col[..., 1] = np.where(roof, 0, side[1])[:, None]; out.append(corners(q[keep], np.repeat(n[keep][:, None], 3, 1), np.zeros((keep.sum(), 3, 2)), col[keep], part, False))
+    return together(out)
 
 
 def make(name, c):
@@ -390,17 +421,18 @@ def make(name, c):
         for x0, x1 in ((.62, .1), (-.02, -.54)):                  # lying on the foot of the windscreen
             line = [down(x0 + (x1 - x0) * t, foot - (.05 + .13 * t) * (1 if c['kind'] not in ('van', 'truck') else .5)) for t in np.linspace(0, 1, 5)]
             for a, b in zip(line, line[1:]):
-                if a is not None and b is not None and abs(a[1] - b[1]) < .12: p, n = tube(a + (0, .014, .004), b + (0, .014, .004), .011, 4); soup_add(soup, p, n, 'wiper', PIPE + 2)
+                if a is not None and b is not None and abs(a[1] - b[1]) < .12: p, n = tube(a + (0, .014, .004), b + (0, .014, .004), .011, 4); soup_add(soup, p, n, 'wiper', PIPE + 1)
         rear = soup.p[(soup.cls == GLASS) & (soup.n[..., 2].mean(1) < -.2)].reshape(-1, 3); top = soup.p[np.abs(soup.p[..., 0]).max(1) < .3][..., 1].max()
         if c['kind'] in ('hatchback', 'sedan', 'suv', 'taxi') and len(rear): back = rear[rear[:, 1] >= np.percentile(rear[:, 1], 95)][:, 2].mean(); roof = [round(float(back) + .22, 2), round(float(head) - .12, 2), .46, round(float(top) - .16, 2)]
         if roof and roof[1] - roof[0] < .5: roof = None
         if c['kind'] in ('hatchback', 'sedan', 'suv') and roof:
             q = down(0, roof[0] - .1)
-            if q is not None: z = q[2]; y = q[1]; f = np.array([[(-.022, y - .01, z + .09), (.022, y - .01, z + .09), (0, y + .062, z - .07)], [(.022, y - .01, z + .09), (.018, y - .01, z - .085), (0, y + .062, z - .07)], [(-.018, y - .01, z - .085), (-.022, y - .01, z + .09), (0, y + .062, z - .07)], [(.018, y - .01, z - .085), (-.018, y - .01, z - .085), (0, y + .062, z - .07)]]); g = np.cross(f[:, 1] - f[:, 0], f[:, 2] - f[:, 0]); g /= np.linalg.norm(g, axis=1, keepdims=True); soup_add(soup, f, np.repeat(g[:, None], 3, 1), 'fin', PIPE + 2)
-    if c.get('sign'):
-        top = soup.p[np.abs(soup.p[..., 0]).max(1) < .3][..., 1].max(); z = -.2; p, n = box((-.2, top - .03, z - .06), (.2, top + .02, z + .06)); soup_add(soup, p, n, 'fin', PIPE + 2)
+            if q is not None: z = q[2]; y = q[1]; f = np.array([[(-.022, y - .01, z + .09), (.022, y - .01, z + .09), (0, y + .062, z - .07)], [(.022, y - .01, z + .09), (.018, y - .01, z - .085), (0, y + .062, z - .07)], [(-.018, y - .01, z - .085), (-.022, y - .01, z + .09), (0, y + .062, z - .07)], [(.018, y - .01, z - .085), (-.018, y - .01, z - .085), (0, y + .062, z - .07)]]); g = np.cross(f[:, 1] - f[:, 0], f[:, 2] - f[:, 0]); g /= np.linalg.norm(g, axis=1, keepdims=True); soup_add(soup, f, np.repeat(g[:, None], 3, 1), 'fin', PIPE + 1)
+    sign = []
+    if c.get('sign'):                                             # the taxi is this car with these triangles on top of it
+        top = soup.p[np.abs(soup.p[..., 0]).max(1) < .3][..., 1].max(); z = -.2; sign.append((*box((-.2, top - .03, z - .06), (.2, top + .02, z + .06)), 'wiper'))
         for y0, y1, w0, w1, d0, d1 in ((.02, .13, .27, .25, .085, .06), (.13, .15, .25, .2, .06, .03)):     # narrower upwards, rounded on top
-            p, n = box((-1, 0, -1), (1, 1, 1)); v = p[..., 1:2]; p = np.concatenate([p[..., :1] * (w0 + (w1 - w0) * v), top + y0 + (y1 - y0) * v, z + p[..., 2:] * (d0 + (d1 - d0) * v)], 2); soup_add(soup, p, n, 'sign', SIGN)
+            p, n = box((-1, 0, -1), (1, 1, 1)); v = p[..., 1:2]; sign.append((np.concatenate([p[..., :1] * (w0 + (w1 - w0) * v), top + y0 + (y1 - y0) * v, z + p[..., 2:] * (d0 + (d1 - d0) * v)], 2), n, 'plate'))
     # one wheel of every axle goes into the picture, standing in its place so that it gets its shade
     axles = {}
     for g in groups: axles.setdefault(round(g['at'][2], 1), g) if g['side'] > 0 else None
@@ -427,7 +459,7 @@ def make(name, c):
     o.data.uv_layers.new(name='atlas'); o.data.uv_layers.active = o.data.uv_layers['atlas']; o.select_set(True); bpy.context.view_layer.objects.active = o
     bpy.ops.object.mode_set(mode='EDIT'); bpy.ops.mesh.select_all(action='SELECT'); bpy.ops.uv.smart_project(angle_limit=math.radians(62), island_margin=.0025, correct_aspect=False, scale_to_bounds=False); bpy.ops.uv.average_islands_scale(); bpy.ops.uv.pack_islands(rotate=True, margin=.0025, shape_method='CONCAVE'); bpy.ops.object.mode_set(mode='OBJECT')
     fine = soup_of(o, every.names)
-    plain = {'plate': (.78, .55, .03), 'pipe': (.12, .11, .1), 'sign': (.85, .62, .03), 'seat': (.22, .21, .19), 'rest': (.17, .165, .15), 'dash': (.045, .045, .048), 'floor': (.03, .03, .03), 'wiper': (.012, .012, .012), 'fin': (.03, .03, .032)}
+    plain = {'plate': (.78, .55, .03), 'pipe': (.12, .11, .1), 'seat': (.22, .21, .19), 'rest': (.17, .165, .15), 'dash': (.045, .045, .048), 'floor': (.03, .03, .03), 'wiper': (.012, .012, .012), 'fin': (.03, .03, .032)}
     ready = prepare(mats, [m for m in every.names if m not in plain], c); ready.update({k: (np.ones((4, 4, 3), np.float32) * np.array(v, np.float32), np.zeros((4, 4), np.float32)) for k, v in plain.items()})
     target = bpy.data.images.new('t', SIZE, SIZE, float_buffer=True, is_data=True); pics = {m: picture(m, ready[m][0]) for m in ready}; masks = {m: picture(m + ' mask', ready[m][1]) for m in ready}
     colour = bake(o, [pics[m] for m in every.names], 'EMIT', target); mask = bake(o, [masks[m] for m in every.names], 'EMIT', target)[..., 0]
@@ -435,7 +467,7 @@ def make(name, c):
     rest = mesh_of('rest', every, ~keep); rest.data.materials.append(bpy.data.materials.new('r')); rest.data.polygons.foreach_set('material_index', np.zeros(len(rest.data.polygons), np.int32)); bpy.ops.mesh.primitive_plane_add(size=60); ground = bpy.context.object
     shade = bake(o, None, 'AO', target).mean(2, keepdims=True)
     if any(is_glass) and name != 'scooter': look_through(colour, fine, inside(soup, c), plain)
-    final = colour * np.where(window > .5, 1, .22 + .78 * shade); Image.fromarray((np.clip(srgb(final), 0, 1) * 255 + .5).astype(np.uint8)).save(f'{OUT}/{name}.webp.tmp', 'WEBP', quality=80, method=6); os.replace(f'{OUT}/{name}.webp.tmp', f'{OUT}/{name}.webp')
+    final = fill(colour * np.where(window > .5, 1, .22 + .78 * shade), fine.uv); flat = (np.clip(srgb(final), 0, 1) * 255 + .5).astype(np.uint8); np.save(f'{CACHE}/car_{name}.npy', flat); Image.fromarray(flat).save(f'{OUT}/{name}.webp.tmp', 'WEBP', quality=80, method=6); os.replace(f'{OUT}/{name}.webp.tmp', f'{OUT}/{name}.webp')
     # ---- levels
     names = every.names; is_wheel = fine.cls == WHEEL; hood = None
     if name not in ('scooter', 'bus') and c['kind'] != 'truck': g = glass[glass[:, 2] > glass[:, 2].max() - .5]; hood = (g[:, 2].max() - .05, soup.p[..., 2].max(), .8, .5)
@@ -443,10 +475,12 @@ def make(name, c):
     if c['kind'] == 'truck': hood = (glass[:, 2].max() - .3, soup.p[..., 2].max() + .4, 1.0, .3)
     box_at = float(glass[:, 2].min()) - .25 if c['kind'] == 'truck' else None
     meshes, wheel_tris = {}, [int(is_wheel.sum() / len(models)), 90, 28, 0]; count = len(groups); extra = [min(w, 360) for w in wheel_tris]
-    for level, limit in enumerate(LEVELS):
+    s3 = shell(sub(fine, ~is_wheel), final, mask, c, hood, box_at, 9 if name != 'bus' else 6)
+    for level, limit in enumerate(LEVELS[:3]):
         b = mesh_of(f'b{level}', fine, ~is_wheel, fine.uv); reduce(b, max(60, limit - count * extra[level])); s = soup_of(b, names)
         if level: s = nearest(s, sub(fine, ~is_wheel))
         meshes[f'lod{level}'] = (s.p, s.n, s.uv, colours(s, mask, c, hood, box_at)); bpy.data.objects.remove(b)
+    meshes['lod3'] = (s3[0].p, s3[0].n, s3[0].uv, s3[1])
     listed = []
     for i, g in enumerate(models):
         near = is_wheel & (np.abs(fine.p.mean(1) - g['at'])[:, 2] < g['radius'] * 1.2); label = 'wheel' if i == 0 else f'wheel_{i}'; w = sub(fine, near); w.p = w.p - g['at']
@@ -456,10 +490,20 @@ def make(name, c):
                 p, n = disc(g['radius'], g['width'], g['side']); s = Soup(); s.p, s.n = p, n; s.cls = np.full(len(p), WHEEL); s.uv = coordinates(p, w)
             meshes[label + ('' if level == 0 else str(level))] = (s.p, s.n, s.uv, np.tile(np.array([0, 0, 0, 1.]), s.p.shape[:2] + (1,)))
         g['mesh'] = label
-    for g in groups: m = models[0] if same or len(models) == 1 else min(models, key=lambda m: abs(m['at'][2] - g['at'][2])); front = g['at'][2] > 0; listed.append(dict(mesh=m['mesh'], x=round(float(g['at'][0]), 3), y=round(float(g['at'][1]), 3), z=round(float(g['at'][2]), 3), radius=round(g['radius'], 3), steer=bool(front)))
-    write(name, meshes)
+    for g in groups: m = models[0] if same or len(models) == 1 else min(models, key=lambda m: abs(m['at'][2] - g['at'][2])); front = g['at'][2] > 0; g['mesh'] = m['mesh']; listed.append(dict(mesh=m['mesh'], x=round(float(g['at'][0]), 3), y=round(float(g['at'][1]), 3), z=round(float(g['at'][2]), 3), radius=round(g['radius'], 3), steer=bool(front)))
+    # every level is one mesh: the body, then its wheels, those on the right side turned round
+    ready = {}
+    for level in range(4):
+        body = meshes[f'lod{level}']; parts = [corners(*body, 0, 0 < level < 3)]
+        for i, g in enumerate(groups if level < 3 else []):
+            p, n, uv, col = meshes[g['mesh'] + (str(level) if level else '')]; half = -1 if g['at'][0] < -.05 else 1; parts.append(corners(p * (half, 1, half), n * (half, 1, half), uv, col, i + 1, level == 1))
+        ready[str(level)] = together(parts)
+        if sign:                                                  # one colour each, taken from the number plate and the rubber
+            facts = {k: fine.uv[(fine.mat == names.index(k))].reshape(-1, 3, 2)[0].mean(0) for k in ('plate', 'wiper')}; ready[f'{level}_sign'] = together([corners(p, n, np.broadcast_to(facts[k], p.shape[:2] + (2,)), np.tile([0, 0, 0, 1.], p.shape[:2] + (1,)), 0, False) for p, n, k in sign])
+    np.savez(f'{CACHE}/car_{name}.npz', **{f'{k}/{i}': a for k, m in ready.items() for i, a in enumerate(m)})
+    print(f'{name}: triangles', {k: len(m[4]) for k, m in ready.items()}, 'corners', {k: len(m[0]) for k, m in ready.items()})
     wide = np.percentile(np.abs(soup.p[(soup.cls == BODY) & (soup.p[..., 1].mean(1) < .75)][..., 0]), 99.5) * 2 if name != 'scooter' else dims[0]
-    return dict(kind=c['kind'], file=f'vehicles/{name}.glb', picture=f'vehicles/{name}.webp', length=round(dims[2], 3), width=round(float(wide), 3), height=round(float(soup.p[..., 1].max()), 3), wheels=listed, places=places(c, soup, glass), **({'roof': roof} if roof else {}), triangles=[len(meshes[f'lod{i}'][0]) + count * [extra[0], extra[1], 28, 0][i] for i in range(4)])
+    return dict(kind=c['kind'], file='vehicles/cars.bin', picture=f'vehicles/{name}.webp', length=round(dims[2], 3), width=round(float(wide), 3), height=round(float(soup.p[..., 1].max()), 3), wheels=listed, places=places(c, soup, glass), **({'roof': roof} if roof else {}), **({'sign': round(float(sign[-1][0][..., 1].max()), 3)} if sign else {}))
 
 
 def soup_add(s, p, n, name, cls):
@@ -479,6 +523,25 @@ def coordinates(p, high):
     return out
 
 
+def shell(fine, picture, mask, c, hood, box_at, stations=9):
+    """The far level: a closed skin of about 80 triangles over cross-sections. Every face is one colour, the average of what it covers on the fine model."""
+    rng = np.random.default_rng(2); area = np.linalg.norm(np.cross(fine.p[:, 1] - fine.p[:, 0], fine.p[:, 2] - fine.p[:, 0]), axis=1); k = rng.choice(len(fine.p), 60000, p=area / area.sum()); w = rng.dirichlet((1, 1, 1), len(k)); q = (fine.p[k] * w[..., None]).sum(1); z0, z1 = np.percentile(q[:, 2], [.2, 99.8]); mid = float(np.median(q[:, 0])); q[:, 0] -= mid
+    rings = []
+    for z in np.linspace(z0 + .03, z1 - .03, stations):
+        s = q[np.abs(q[:, 2] - z) < .16]; core = s[np.abs(s[:, 0]) < .4]; top = np.percentile(core[:, 1], 97) if len(core) else .6; half = np.percentile(np.abs(s[:, 0]), 93); side = s[np.abs(s[:, 0]) > .82 * half]; belt = np.percentile(side[:, 1], 92); up = s[s[:, 1] > top - .14]; roof = min(np.percentile(np.abs(up[:, 0]), 90) if len(up) else half * .7, half * .96); low = max(np.percentile(side[:, 1], 4), .16)
+        rings.append([(half, low, z), (half, belt, z), (roof, top, z), (-roof, top, z), (-half, belt, z), (-half, low, z)])
+    g = np.array(rings); g[..., 0] += mid; f = [[g[i, j], g[i, j + 1], g[i + 1, j + 1]] for i in range(stations - 1) for j in range(5)] + [[g[i, j], g[i + 1, j + 1], g[i + 1, j]] for i in range(stations - 1) for j in range(5)]
+    for e in (0, -1): f += [[g[e, 0], g[e, j], g[e, j + 1]] for j in range(1, 5)]
+    p = np.array(f); n = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]); n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9); out = (n * (p.mean(1) - (mid, .5, 0)) * (1, 1, .15)).sum(1) < 0; p[out] = p[out][:, ::-1]; n[out] *= -1
+    tree = BVHTree.FromPolygons(fine.p.reshape(-1, 3).tolist(), np.arange(len(fine.p) * 3).reshape(-1, 3).tolist()); small = picture[::4, ::4]; soft = np.stack([uniform_filter(picture[..., i], 9) for i in range(3)], 2)[::4, ::4]; rough = np.abs(small - soft).mean(2)
+    uv, col = np.zeros((len(p), 3, 2)), np.zeros((len(p), 3, 4), np.float32); facts = colours(fine, mask, c, hood, box_at)[:, 0]
+    for i in range(len(p)):
+        a = rng.dirichlet((1, 1, 1), 24) @ p[i]; hit = [tree.ray_cast(Vector(v + n[i] * .25), Vector(-n[i]), .6) for v in a]; hit = [h for h in hit if h[0] is not None] or [tree.find_nearest(Vector(v)) for v in a]; tone, fact = [], []
+        for h in hit: j = h[2]; A, B, C = fine.p[j]; x = np.linalg.lstsq(np.array([B - A, C - A]).T, np.array(h[0]) - A, rcond=None)[0]; u = np.array([1 - x.sum(), *x]).clip(0, 1) @ fine.uv[j]; tone.append(picture[int(np.clip((1 - u[1]) * SIZE, 0, SIZE - 1)), int(np.clip(u[0] * SIZE, 0, SIZE - 1))]); fact.append(facts[j])
+        want = np.mean(tone, 0); y, x = np.unravel_index((np.abs(soft - want).sum(2) + 2 * rough).argmin(), rough.shape); uv[i] = ((x * 4 + .5) / SIZE, 1 - (y * 4 + .5) / SIZE); m = np.mean(fact, 0); col[i] = (m[0], m[1], m[2], 1)
+    s = Soup(); s.p, s.n, s.uv = p, np.repeat(n[:, None], 3, 1), uv; return s, col
+
+
 def places(c, soup, glass):
     """seats, the bed, and windows to lean out of: the origin of a window is the middle of its sill, heading outwards"""
     if c['kind'] == 'scooter': return [dict(kind='seat', x=0, y=.35, z=-.2, heading=0)]
@@ -493,19 +556,31 @@ def places(c, soup, glass):
     return out
 
 
+def finish():
+    """all cars into the files that the game loads"""
+    kinds, models, far, near, layers = {}, [], {}, {}, []
+    for layer, (n, c) in enumerate(CARS.items()):
+        d = json.load(open(f'{CACHE}/car_{n}.json')); k = d.pop('kind'); sign = d.pop('sign', None); raw = np.load(f'{CACHE}/car_{n}.npz'); mesh = lambda name: tuple(raw[f'{name}/{i}'] for i in range(6))
+        flat = np.load(f'{CACHE}/car_{n}.npy'); layers.append(np.dstack([resize(flat, 512, 512, True), np.full((512, 512), 255, np.uint8)]))
+        for level in range(4):
+            to = near if level == 0 else far; to[f'{n}/{level}'] = mesh(str(level))
+            if sign: to[f'taxi/{level}'] = mesh(f'{level}_sign')
+        full = lambda kind, name, e: dict(name=name, kind=kind, layer=layer, picture=e['picture'], size=[e['width'], e['height'], e['length'], int(kind in ('bus', 'truck', 'van'))], wheels=[[w['x'], w['y'], w['z'], -w['radius'] if w['steer'] else w['radius']] for w in e['wheels']], roof=e.get('roof', [0, 0, 0, -1]))
+        models.append(full(k, n, d)); kinds.setdefault(k, d) if k not in kinds else kinds[k].setdefault('variants', []).append(d)
+        if sign: taxi = {**{q: v for q, v in d.items() if q != 'variants'}, 'height': sign, 'places': [p for p in d['places'] if p['kind'] == 'seat']}; kinds['taxi'] = taxi; models.append(full('taxi', 'taxi', taxi))
+    far['boxes'] = boxes(); order = 'hatchback sedan suv van pickup taxi bus truck scooter'.split()
+    write_meshes(f'{OUT}/cars.bin', far, 8, {'models': models}); write_meshes(f'{OUT}/cars_near.bin', near, 8)
+    print('pictures.bin', write_blocks(f'{OUT}/pictures.bin', layers, (8, 8), True) // 1000, 'kB'); strict(f'{OUT}/vehicles.json', {'kinds': {k: kinds[k] for k in order}})
+    print('vehicles.json', list(kinds), round(sum(os.path.getsize(f'{OUT}/{f}') for f in os.listdir(OUT)) / 1e6, 2), 'MB')
+
+
 if __name__ == '__main__':
     os.makedirs(OUT, exist_ok=True); args = sys.argv[1:]
+    if args == ['finish']: finish(); sys.exit()
     if len(args) != 1:                                            # each in its own process: Blender does not give memory back
         jobs, names = [], args or list(CARS)
         while names or jobs:
             while names and len(jobs) < 4: jobs.append((names[0], subprocess.Popen([sys.executable, '-I', __file__, names[0]], stdout=open(f'{CACHE}/car_{names.pop(0)}.log', 'w'), stderr=subprocess.STDOUT)))
             n, p = jobs.pop(0); code = p.wait(); log = open(f'{CACHE}/car_{n}.log').read(); print(n, 'ok' if code == 0 else 'FAILED\n' + log[-1500:], *[l for l in log.splitlines() if l.startswith(n)], sep='\n  ', flush=True)
-        kinds = {}
-        for n, c in CARS.items():
-            f = f'{CACHE}/car_{n}.json'
-            if not os.path.exists(f): continue
-            d = json.load(open(f)); k = d.pop('kind')
-            if k in kinds: kinds[k].setdefault('variants', []).append(d)
-            else: kinds[k] = d
-        strict(f'{OUT}/vehicles.json', {'kinds': kinds}); print('vehicles.json', list(kinds), round(sum(os.path.getsize(f'{OUT}/{f}') for f in os.listdir(OUT)) / 1e6, 2), 'MB')
+        finish()
     else: strict(f'{CACHE}/car_{args[0]}.json', make(args[0], CARS[args[0]]))

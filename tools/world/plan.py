@@ -21,9 +21,9 @@ CURB = {'grey': (150, 150, 150), 'redwhite': (230, 20, 20), 'bluewhite': (30, 60
 WALK = {0: (0, 90, 200), 1: (220, 0, 160), 2: (0, 120, 60), 3: (0, 190, 190)}
 
 
-def load():
-    city = json.loads((WORLD / 'city.json').read_text())
-    return city, (WORLD / 'ground.bin').read_bytes()
+def load(folder=WORLD):
+    city = json.loads((folder / 'city.json').read_text())
+    return city, (folder / 'ground.bin').read_bytes()
 
 
 def mesh(blob: bytes, entry: dict):
@@ -64,7 +64,8 @@ def draw(city, blob, cx=0.0, cz=0.0, half=None, size=4000, show=('buildings', 'k
         crown = {'date_palm': 3, 'washington_palm': 2, 'ficus': 3.2, 'broadleaf': 3, 'cypress': 1, 'olive': 2.2, 'bush': 0.9, 'hedge': 0.9}
         for x, z, s, scale, _ in city['trees']:
             r = crown[city['species'][s]] * scale * k
-            d.ellipse([X(x) - r, Z(z) - r, X(x) + r, Z(z) + r], fill=(30, 100 + 12 * s, 40), outline=(20, 60, 20))
+            if 0 < X(x) < size and 0 < Z(z) < size:
+                d.ellipse([X(x) - r, Z(z) - r, X(x) + r, Z(z) + r], fill=(30, 100 + 12 * s, 40), outline=(20, 60, 20) if k > 1 else None)
     if 'buildings' in show:
         for b in city['buildings']:
             p = flat(b['p'])

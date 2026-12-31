@@ -52,6 +52,12 @@ export class Game {
     this.menu()
   }
 
+  /** The city around the centre has come. A mission that runs goes on as it is; one that is still being read begins again in all of it. */
+  grow(town: Town): void {
+    this.town = town
+    if (this.hud.phase === 'brief') this.start(this.hud.mission.number)
+  }
+
   screen(width: number, height: number): void { this.width = width; this.height = height; this.sim.screen(width, height) }
 
   // ------------------------------------------------------------------------------------------ from screen to screen

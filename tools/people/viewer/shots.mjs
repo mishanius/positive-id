@@ -10,7 +10,8 @@ const types = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'applic
 const server = http.createServer((q, s) => {
   const file = path.join(DIST, decodeURIComponent(q.url.split('?')[0]).replace(/\/$/, '/index.html'))
   fs.readFile(file, (e, d) => { s.writeHead(e ? 404 : 200, { 'content-type': types[path.extname(file)] ?? 'application/octet-stream' }); s.end(e ? '' : d) })
-}).listen(0)
+}).listen(0, '127.0.0.1')
+await new Promise((r) => server.once('listening', r))
 const browser = await chromium.launch({ executablePath: CHROME, args: ['--use-angle=gl-egl', '--ignore-gpu-blocklist', '--enable-gpu'] })
 const page = await browser.newPage({ viewport: { width: +width, height: +height } })
 page.on('console', (m) => console.log('console:', m.text().slice(0, 1500)))

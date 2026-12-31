@@ -10,7 +10,8 @@ test('on a phone files are opened one after the other, in order, and never two p
   page.fetch = async (name: string) => { await new Promise((r) => setTimeout(r, /b_|shapes/.test(name) ? 1 : 25)); return new Response('{"a":1}', { status: /missing/.test(name) ? 404 : 200 }) }
   page.createImageBitmap = async () => { most = Math.max(most, ++unpacking); await new Promise((r) => setTimeout(r, 5)); unpacking--; return {} }
   guard.step = (name) => { steps.push(name) }
-  const rest = watch(true)
+  page.location = { href: 'https://city.test/game/' }
+  const care = watch({ base: './', packs: [], phone: true, gently: true })
   const picture = async (name: string) => { const r = await fetch(`x/${name}`); if (!r.ok) return null; return createImageBitmap(await r.blob()) }
   const done = await Promise.race([
     Promise.all([
@@ -21,7 +22,7 @@ test('on a phone files are opened one after the other, in order, and never two p
     ]),
     new Promise((r) => setTimeout(() => r('stuck'), 2500)),
   ])
-  rest()
+  care.end()
   page.fetch = was
   assert.notEqual(done, 'stuck'); assert.equal(most, 1)
   assert.deepEqual(steps.filter((s) => /^(open|decode)/.test(s)), [

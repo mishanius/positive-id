@@ -15,7 +15,7 @@ from rig import BODY, ID, PARENT, about, basis, unit
 
 X, Y, Z = np.eye(3)
 RIFLE_FORE = 0.285  # from the grip to where the left hand holds
-WALK, STROLL, RUN = (23, 1.32), (26, 0.965), (15, 2.82)  # pictures of one cycle and speed over ground, for both genders
+WALK, STROLL, RUN = (1.15, 1.32), (1.3, 0.965), (0.75, 2.82)  # seconds of one cycle and speed over ground, for both genders
 
 SOURCES = {
     'm': dict(walk='m_walk_neutral_02', walk2='m_walk_neutral_01', run='m_run_neutral_01', idle='m_idle_neutral_02', idle2='m_idle_waiting_02',
@@ -189,8 +189,8 @@ def at_shoulder(s, d):
 
 
 def aim(rest, source):
-    n = 60
-    s = loop(rest, source, n)
+    s = loop(rest, source, 3)
+    n = len(s)
     calm(s, TRUNK, 0.3)
     s.turn('Pelvis', about(Y, deg(-44)))
     s.root += [0, -0.045, 0.03]
@@ -204,8 +204,8 @@ def aim(rest, source):
 
 def in_bed(rest, source):
     """on the bed of a pickup, legs apart, the weapon forward at the hip"""
-    n = 80
-    s = loop(rest, source, n)
+    s = loop(rest, source, 4)
+    n = len(s)
     calm(s, TRUNK, 0.3)
     s.root += np.stack([0.02 * wave(n), -0.05 + 0.008 * wave(n, 3, 0.1), 0.012 * wave(n, 2, 0.3)], 1)
     plant(s, 'L', 0.2, 0.07, 14)
@@ -219,8 +219,8 @@ def in_bed(rest, source):
 
 def at_window(rest, source):
     """Out of the window of a car: the origin is the middle of the sill, +z is outside. Kneeling on the seat, chest over the sill."""
-    n = 80
-    s = loop(rest, source, n)
+    s = loop(rest, source, 4)
+    n = len(s)
     calm(s, TRUNK + ARMS, 0.3)
     k = scale(s)
     s.root = np.stack([0.012 * wave(n), np.full(n, -0.12 * k) + 0.006 * wave(n, 3, 0.2), np.full(n, -0.30 * k) + 0.008 * wave(n, 2)], 1)
@@ -272,9 +272,9 @@ def lowest(s, bones):
 
 def fall(rest, source):
     """1.2 seconds: struck from the front, the knees give way, onto the back. What was in the hand lies beside it."""
-    n = 25
+    n = round(1.2 * mo.FPS) + 1
     t = np.arange(n) / (n - 1) * 1.2
-    still = loop(rest, source, 120)
+    still = loop(rest, source, 5)
     s = Seq(rest, np.repeat(still.r[:1], n, 0), np.repeat(still.root[:1], n, 0), np.repeat(still.spine[:1], n, 0))
     k = scale(s)
     first = s.places()[0]
@@ -333,14 +333,14 @@ def build(rest, gender):
     walk = gait(rest, src['walk'], *WALK)
     run = gait(rest, src['run'], *RUN)
     out = {
-        'idle': carry_frames(loop(rest, src['idle'], 100)),
-        'idle2': carry_frames(loop(rest, src['idle2'], 120)),
+        'idle': carry_frames(loop(rest, src['idle'], 5)),
+        'idle2': carry_frames(loop(rest, src['idle2'], 6)),
         'walk': carry_frames(walk.copy()),
         'walk2': carry_frames(gait(rest, src['walk2'], *STROLL)),
         'run': carry_frames(run.copy()),
-        'talk': carry_frames(loop(rest, src['talk'], 140)),
-        'phone': carry_frames(loop(rest, src['phone'], 100)),
-        'sit': carry_frames(loop(rest, src['sit'], 100)),
+        'talk': carry_frames(loop(rest, src['talk'], 7)),
+        'phone': carry_frames(loop(rest, src['phone'], 5)),
+        'sit': carry_frames(loop(rest, src['sit'], 5)),
     }
 
     s = walk.copy()
@@ -353,9 +353,9 @@ def build(rest, gender):
     bend(s, lean=5)
     out['runRifle'] = low_ready(s, pitch=-5, high=1.27)
 
-    s = loop(rest, src['idle'], 120)
+    s = loop(rest, src['idle'], 6)
     calm(s, ('L Clavicle', 'R Clavicle'), 0.3)
-    scan = 34 * wave(120) + 14 * wave(120, 2, 0.2)
+    scan = 34 * wave(len(s)) + 14 * wave(len(s), 2, 0.2)
     bend(s, lean=2, yaw=0.22 * scan)
     face(s, scan, 9)
     out['idleRifle'] = low_ready(s, pitch=-14, high=1.275)

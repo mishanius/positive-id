@@ -2,6 +2,14 @@
 
 19:43 first playable version. 20:36 all missions, all tests of the plan.
 
+**22:20 The city around the square is alive (`tests/around.test.ts`):** the cross goes out to `reach`, the last 80 m get heavier and nobody ends outside; the drone follows. 55 more
+cars drive in the outer streets, 60 more people walk there up to 900 m from the middle, 1,100 more cars are parked. The map has no walkways outside, so `src/sim/pavements.ts` derives them
+from the ground: 21 km, every node on a pavement, none through a wall. Everybody keeps to his part of the city; armed men and their cars never leave the square. What is more than
+900 m from the cross moves in every fourth step. Together 0.12 ms more a picture here, about 0.4 ms on a phone. Without `reach` in the map everything is as before.
+**Fairness:** in missions 1 and 2 a man who is locked while the missile flies stops at the corner when he would otherwise be behind a house at the end: 6 instead of 9 of 100
+locked shots miss on this map. The others cannot be saved by stopping, because the house slides in front of him while the drone flies on; there the rule stays.
+**Parking:** cars only use bays with room in front: of 101 manoeuvres two touch a neighbour, by less than 10 cm; before it was every fourth, up to a metre.
+
 **21:37 Hints on the small map are in (`src/game/reports.ts`, `tests/reports.test.ts`):** `HudState.hints` is filled in every mission: one area for each man or group (40 m), radius
 80 m in missions 1 and 2, 100 m in 3 to 5, 120 m in Endless, 130 m for a driving car. In 389 reports of the test the man was outside his area 0.4% of the time, never longer
 than six seconds, and never nearer to its middle than 24% of the radius. `goto(x, z)` from the map: 0.6 s, lets go of a lock, widens to 8 degrees when it was closer than 6; not

@@ -1,4 +1,4 @@
-/** Draws the clouds at half size: walks through each grid along the line of sight and carves fine billows into it. The join lays them over the picture. */
+/** Draws the clouds a little smaller than the picture: walks through each grid along the line of sight and carves fine billows into it. The join lays them over the picture. */
 import * as THREE from 'three'
 import { Pass, target, type Target } from '../pass.ts'
 import { shared } from '../surface.ts'
@@ -26,9 +26,9 @@ void main() {
     if (g.r < .02) continue;
     float rho = g.r * g.r * uPeak, thin = clamp(g.r * 1.7, 0., 1.);
     // billows: big ones drift with the cloud, small ones ride on them and turn faster while it is young; soft at the ground
-    vec3 f = (p - uDrift) * uFine, bend = vec3(texture(tNoise, f * .031).a, texture(tNoise, f * .031 + .37).a, texture(tNoise, f * .031 + .71).a) - .5, w = f + bend * 5.5;
-    vec4 big = texture(tNoise, w * .072), small = texture(tNoise, (w - uDrift * uFine * .3) * .27), tiny = texture(tNoise, (f - uDrift * uFine * .5 + bend * 2.) * .93);
-    float n = big.r * .5 + small.r * .32 + tiny.r * .18, edge = (1. - n) * fine; rho *= .03 + .97 * smoothstep(edge - .05, edge + .2, thin * (.5 + .55 * big.g));
+    vec3 f = (p - uDrift) * uFine, bend = vec3(texture(tNoise, f * .031).a, texture(tNoise, f * .031 + .37).a, texture(tNoise, f * .031 + .71).a) - .5, w = f + bend * 5.5, ride = (w - uDrift * uFine * .3) * .27;
+    vec4 big = texture(tNoise, w * .072), small = texture(tNoise, ride), tiny = texture(tNoise, (f - uDrift * uFine * .5 + bend * 2.) * .93);
+    float n = big.r * .5 + small.r * .32 + tiny.r * .18, edge = (1. - n) * fine; rho *= .03 + .97 * smoothstep(edge - .03, edge + .13, thin * (.5 + .55 * big.g));
     if (rho < .0008) continue;
     float soft = clamp((ground - t) * .9, 0., 1.), kill = exp(-rho * uThick * dt * soft), here = through * (1. - kill);
     float hot = max(g.a * 2. - 1., 0.), burnt = min(g.a * 2., 1.);
@@ -37,7 +37,7 @@ void main() {
       // dust of the street is pale, burnt things are nearly black, and the first seconds are dark in the middle
       vec3 dust = mix(mix(vec3(.54, .45, .345), vec3(.39, .33, .265), n), mix(vec3(.6, .56, .5), vec3(.42, .39, .35), n), uPlaster), soot = mix(vec3(.075, .066, .057), vec3(.028, .026, .025), max(uSmoke, hot)); vec3 skin = mix(dust, soot, clamp(smoothstep(.12, .85, burnt + .35 * (.5 - n)), 0., .96));
       // each billow has a bright side and a dark one: is it getting thicker or thinner towards the sun?
-      float powder = 1. - .3 * exp(-rho * 1.4), s = g.g * clamp(1. - 3.4 * (texture(tNoise, w * .072 + sfSunDir * .055).r - big.r), .22, 1.7) * (.6 + .5 * n);
+      float powder = 1. - .3 * exp(-rho * 1.4), s = g.g * clamp(1. - 3. * (texture(tNoise, w * .072 + sfSunDir * .055).r - big.r) - 2.2 * (texture(tNoise, ride + sfSunDir * .045).r - small.r), .15, 1.9) * (.6 + .5 * n);
       light += here * (skin * (sfSunColor * s * phase * powder * 1.15 + uSky * (.35 + .75 * g.b) + uBounce * (1. - g.b * .6)) + glow(clamp(hot * (1.25 - .7 * n + .3 * small.g), 0., 1.)) * mix(24., 7., uFire));
     }
     through *= kill; if (through < .012) { through = 0.; break; }
@@ -64,7 +64,8 @@ export class Volumes {
     }, { transparent: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.SrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.SrcAlphaFactor })
   }
 
-  size(width: number, height: number): void { this.half.setSize(Math.ceil(width / 2), Math.ceil(height / 2)) }
+  /** two thirds of the picture: half would blur the billows */
+  size(width: number, height: number): void { this.half.setSize(Math.ceil(width * 0.66), Math.ceil(height * 0.66)) }
 
   /** light in rgb, and in alpha what still comes through from behind */
   draw(renderer: THREE.WebGLRenderer, clouds: Cloud[], depth: THREE.Texture, camera: THREE.PerspectiveCamera, wind: THREE.Vector3, thermal: boolean): THREE.Texture {

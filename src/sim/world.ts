@@ -17,6 +17,8 @@ export const CROWNS: Record<string, readonly [middle: number, wide: number, high
 const DENSE = 0.75
 
 const CELL = 25
+/** nobody walks further out than this: from up there a man at a kilometre and more from the action is not looked at */
+const STROLL = 900
 /** a finer grid of walls, for people who walk along them */
 const FINE = 4, REACH = 1.2
 
@@ -26,7 +28,10 @@ const KINDS = ['none', 'ground', 'building', 'tree'] as const
 /** Geometry of the city: rays, walls, trees and the ground. No graphics. */
 export class World implements WorldQuery {
   readonly city: CityData
+  /** half side of the playable square; how far out people walk; how far out the camera looks */
   readonly half: number
+  readonly wide: number
+  readonly reach: number
   readonly ground: Ground
 
   // what the last ray hit
@@ -63,6 +68,8 @@ export class World implements WorldQuery {
   constructor(city: CityData, ground: Ground) {
     this.city = city
     this.half = city.half
+    this.reach = city.reach ?? city.half + 40
+    this.wide = Math.min(this.reach, Math.max(city.half + 40, STROLL))
     this.ground = ground
     const bs = city.buildings
     let count = 0
@@ -124,7 +131,7 @@ export class World implements WorldQuery {
       }
     }
 
-    const half = city.half + 24
+    const half = this.wide + 24
     this.fineCols = Math.ceil((half * 2) / FINE)
     this.fine = buckets(this.fineCols * this.fineCols, (add) => {
       const at = (v: number) => clamp(Math.floor((v + half) / FINE), 0, this.fineCols - 1)
@@ -263,13 +270,13 @@ export class World implements WorldQuery {
 
   /** Is there a wall within a few steps? Most people are far from any, and need no further tests. */
   nearWall(x: number, z: number): boolean {
-    const half = this.half + 24, c = Math.floor((x + half) / FINE), r = Math.floor((z + half) / FINE), cell = r * this.fineCols + c
+    const half = this.wide + 24, c = Math.floor((x + half) / FINE), r = Math.floor((z + half) / FINE), cell = r * this.fineCols + c
     return c >= 0 && r >= 0 && c < this.fineCols && r < this.fineCols && this.fine.start[cell] < this.fine.start[cell + 1]
   }
 
   /** Moves a point that is closer than `r` to a wall, or behind it, back into the open; the result is in px, pz. True when it was moved. */
   keepOut(x: number, z: number, r: number): boolean {
-    const half = this.half + 24
+    const half = this.wide + 24
     const c = Math.floor((x + half) / FINE), row = Math.floor((z + half) / FINE)
     if (c < 0 || row < 0 || c >= this.fineCols || row >= this.fineCols) { this.px = x; this.pz = z; return false }
     const cell = row * this.fineCols + c, { start, items } = this.fine

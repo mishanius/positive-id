@@ -3,9 +3,16 @@
  *   row     cars, trees, things, roof, mixed
  *   i       which one of the row stands under the cross (0 ..), or leave it out for the middle of the row
  *   scale   pixels a metre      down, from   angles of the camera      heat, brake, wreck, night lamps for the cars
+ * Page: ?phone   fewer triangles, and finished blocks where the chip reads them (&plain: without)      &early   the materials are made before the data is here      &touch   the light of a phone too
+ * window.result tells how long the page stood still for each part, and how much graphics memory it holds.
  */
 import * as THREE from 'three'
 import { VEHICLES, type CityData, type FrameState, type SensorMode, type TimeOfDay, type TrafficState, type Vec3 } from '../../../src/contracts.ts'
+import { blocksWork } from '../../../src/load/blocks.ts'
+import { loadMeshes } from '../../../src/view/objects/files.ts'
+import { Props } from '../../../src/view/objects/props.ts'
+import { Trees } from '../../../src/view/objects/trees.ts'
+import { Vehicles } from '../../../src/view/objects/vehicles.ts'
 import { surfaceMaterial } from '../../../src/view/surface.ts'
 import { GameView } from '../../../src/view/view.ts'
 
@@ -22,21 +29,39 @@ function traffic(): TrafficState {
   return t
 }
 
+/** how long nothing else could run while `work` was done: all of it, and the longest piece (ms) */
+async function still<T>(name: string, into: Record<string, [number, number]>, work: () => Promise<T>): Promise<T> {
+  const bell = new MessageChannel(); let last = performance.now(), all = 0, longest = 0, on = true
+  bell.port1.onmessage = () => { const now = performance.now(), gap = now - last; if (gap > 0.5) { all += gap; longest = Math.max(longest, gap) } last = now; if (on) bell.port2.postMessage(0) }
+  bell.port2.postMessage(0)
+  const made = await work()
+  await new Promise((next) => setTimeout(next, 30)); on = false; into[name] = [+all.toFixed(1), +longest.toFixed(1)]
+  return made
+}
+/** the same for calls that hand data to the graphics chip */
+function uploads(gl: WebGL2RenderingContext, into: { all: number; longest: number; calls: number }): void {
+  for (const name of ['bufferData', 'bufferSubData', 'texSubImage2D', 'texImage2D', 'texSubImage3D', 'texImage3D', 'compressedTexSubImage3D', 'compressedTexSubImage2D', 'texStorage3D', 'texStorage2D', 'generateMipmap'] as const) {
+    const real = (gl[name] as (...a: unknown[]) => void).bind(gl)
+    ;(gl as unknown as Record<string, unknown>)[name] = (...a: unknown[]) => { const t = performance.now(); real(...a); const d = performance.now() - t; into.all += d; into.longest = Math.max(into.longest, d); into.calls++ }
+  }
+}
+
 async function main(): Promise<void> {
+  const work: Record<string, [number, number]> = {}, given = { all: 0, longest: 0, calls: 0 }
   const errors: string[] = [], view = new GameView(async () => {
-    const files = import.meta.glob(['../../../src/view/objects/vehicles.ts', '../../../src/view/objects/trees.ts', '../../../src/view/objects/props.ts'])
-    const names = await fetch(`${base}props/props.json`).then((r) => (r.ok ? r.json() : {})).catch(() => ({})) as Record<string, { roof?: boolean }>
+    const gl = view.renderer.getContext() as WebGL2RenderingContext, phone = page.has('phone'), options = { phone, blocks: phone && !page.has('plain') && blocksWork(gl) }, names = (await loadMeshes<Record<string, { roof: boolean }>>(`${base}props/things.bin`, 16)).about
+    uploads(gl, given)
+    if (page.has('early')) for (const p of [Trees, Vehicles, Props]) p.early(options)
     const street = Object.keys(names).filter((k) => !names[k]!.roof), roof = Object.keys(names).filter((k) => names[k]!.roof)
     ROWS.things!.n = street.length; ROWS.roof!.n = roof.length
     const trees: CityData['trees'] = Array.from({ length: ROWS.trees!.n }, (_, i) => [i * ROWS.trees!.step, ROWS.trees!.z, i % 8, 1, i])
     const city = { trees, species: SPECIES, props: street.map((k, i) => [k, i * ROWS.things!.step, ROWS.things!.z, 0.5]) } as unknown as CityData
-    const open = async (file: string, name: string) => { const load = files[`../../../src/view/objects/${file}.ts`]; return load ? ((await load()) as Record<string, { load(b: string, c: CityData, o: object): Promise<never> }>)[name]!.load(base, city, { phone: page.has('phone') }) : null }
-    const cars = (await open('vehicles', 'Vehicles')) as import('../../../src/view/objects/vehicles.ts').Vehicles | null, wood = (await open('trees', 'Trees')) as import('../../../src/view/objects/trees.ts').Trees | null
-    const things = (await open('props', 'Props')) as { object: THREE.Object3D; update(c: THREE.PerspectiveCamera, s: (d: number) => number, t: number): void; placeOnRoofs(i: { name: string; x: number; y: number; z: number; heading: number }[]): void } | null
-    things?.placeOnRoofs(roof.map((name, i) => ({ name, x: i * ROWS.roof!.step, y: 0, z: ROWS.roof!.z, heading: 0.5 })))
+    const cars = await still('cars', work, () => Vehicles.load(base, city, options)), wood = await still('trees', work, () => Trees.load(base, city, options)), things = await still('things', work, () => Props.load(base, city, options))
+    if (options.blocks) await still('trees from near by', work, () => wood.finish(base))
+    things.placeOnRoofs(roof.map((name, i) => ({ name, x: i * ROWS.roof!.step, y: 0, z: ROWS.roof!.z, heading: 0.5 })))
     const grey = surfaceMaterial({ name: 'floor', surface: 's.albedo = vec3(.15, .145, .13) * (.86 + .2 * sfFbm(vWorld.xz * .8) + .14 * sfNoise(vWorld.xz * 23.) * smoothstep(.06, .02, sfPixel)); s.roughness = .92; s.sunWarm = 14.;' })
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(6000, 6000).rotateX(-Math.PI / 2), grey.material); floor.customDepthMaterial = grey.depth
-    return { objects: [floor, ...[cars, wood, things].flatMap((p) => (p ? [p.object] : []))], update: (s: FrameState, c: THREE.PerspectiveCamera, k: (d: number) => number) => { cars?.update(s.traffic, c, k, s.time); wood?.update(c, k, s.time); things?.update(c, k, s.time) } }
+    return { objects: [floor, cars.object, wood.object, things.object], update: (s: FrameState, c: THREE.PerspectiveCamera, k: (d: number) => number) => { cars.update(s.traffic, c, k, s.time); wood.update(c, k, s.time); things.update(c, k, s.time) } }
   })
   view.still = true
   view.resize(innerWidth, innerHeight, 1); view.setQuality('high')
@@ -62,20 +87,26 @@ async function main(): Promise<void> {
     return { ...view.stats(), errors: errors.splice(0) }
   }
   // graphics memory of what the three classes hold: pictures with their smaller levels, and all numbers of the meshes
-  const seen = new Set<object>(), memory = { pictures: 0, meshes: 0, moving: 0 }
+  for (const row of Object.keys(ROWS)) shoot(`row=${row}&scale=20`)
+  const seen = new Set<object>(), memory = { pictures: 0, meshes: 0, moving: 0 }, mine = ['tCar', 'tLeaf', 'tFar', 'tFarA', 'tFarB', 'tAtlas']
   view.scene.traverse((o) => {
     const m = o as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>
     if (!m.isMesh || !(m.geometry as THREE.InstancedBufferGeometry).isInstancedBufferGeometry || !m.material.uniforms || !m.geometry.index) return
-    for (const u of Object.values(m.material.uniforms)) { const t = u.value as THREE.Texture; if (t?.isTexture && !seen.has(t) && ['tCar', 'tLeaf', 'tFarA', 'tFarB', 'tAtlas'].some((k) => m.material.uniforms[k]?.value === t)) { seen.add(t); memory.pictures += (sizes.get(t) ?? 0) * 4 * 1.334 } }
-for (const [name, a] of [...Object.entries(m.geometry.attributes), ['index', m.geometry.index!] as const]) {
-      const b = (a as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute ? (a as THREE.InterleavedBufferAttribute).data : a
+    for (const k of mine) {
+      const t = m.material.uniforms[k]?.value as THREE.CompressedArrayTexture | null
+      if (!t || seen.has(t)) continue
+      seen.add(t)
+      const { width, height, depth } = t.image, block = { [THREE.RGBA_ASTC_5x5_Format]: 25, [THREE.RGBA_ASTC_6x6_Format]: 36, [THREE.RGBA_ASTC_8x8_Format]: 64 }[t.format as number]
+      memory.pictures += t.isCompressedArrayTexture ? (width * height * depth * 16 * 1.334) / block! : (sizes.get(t) ?? 0) * 4 * 1.334
+    }
+    for (const a of [...Object.values(m.geometry.attributes), m.geometry.index]) {
+      const b = (a as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute ? (a as THREE.InterleavedBufferAttribute).data : (a as THREE.BufferAttribute)
       if (seen.has(b)) continue
       seen.add(b)
-      // the copies in memory are gone by now, so the size comes from the counts
-      if ((b as THREE.InterleavedBuffer).isInterleavedBuffer) memory.moving += b.count * 32; else if ((b as THREE.InstancedBufferAttribute).isInstancedBufferAttribute) memory.moving += b.count * 16
-      else memory.meshes += b.count * (a as THREE.BufferAttribute).itemSize * (name === 'position' ? 4 : name === 'uv' || name === 'index' ? 2 : 1)
+      const bytes = b.count * ((b as THREE.InterleavedBuffer).stride ?? (b as THREE.BufferAttribute).itemSize) * b.array.BYTES_PER_ELEMENT
+      if ((b as THREE.InstancedInterleavedBuffer).isInstancedInterleavedBuffer || (b as THREE.InstancedBufferAttribute).isInstancedBufferAttribute) memory.moving += bytes; else memory.meshes += bytes
     }
   })
-  Object.assign(window, { shoot, result: { rows: ROWS, megabytes: Object.fromEntries(Object.entries(memory).map(([k, v]) => [k, +(v / 1e6).toFixed(1)])), errors: errors.splice(0) } })
+  Object.assign(window, { shoot, result: { rows: ROWS, megabytes: Object.fromEntries(Object.entries(memory).map(([k, v]) => [k, +(v / 1e6).toFixed(2)])), stoodStill: work, given, programs: view.renderer.info.programs?.length, errors: errors.splice(0) } })
 }
 main().catch((e: Error) => Object.assign(window, { result: { failed: e.stack } }))

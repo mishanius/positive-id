@@ -6,7 +6,7 @@ export type RGB = readonly [number, number, number]
 /** Surfaces of buildings; the shader (wall.glsl.ts) switches on these numbers. */
 export const MAT = {
   plaster: 0, stone: 1, concrete: 2, metal: 3, glass: 4, shutter: 5, door: 6, louver: 7, deck: 8, tiles: 9, ac: 10, sign: 11,
-  awning: 12, floor: 13, plant: 14, cloth: 15, sheet: 16, pool: 17, facade: 18, far: 19, rail: 20, wood: 21, void: 22, coping: 23, farDeck: 24, panel: 25,
+  awning: 12, floor: 13, plant: 14, cloth: 15, sheet: 16, pool: 17, facade: 18, far: 19, rail: 20, wood: 21, void: 22, coping: 23, farDeck: 24, panel: 25, outer: 26,
 } as const
 
 /**
@@ -105,21 +105,29 @@ export class MeshWriter {
   }
 
   /**
-   * The finished mesh in 28 bytes a corner: positions as 16-bit numbers in a box around it, which `matrix` puts back in its place (`even`: with the
-   * same step in all directions), uv in steps of 4 mm up to 128 m. The shader undoes both. `bare`: positions alone, for shadows.
+   * The finished mesh in 24 bytes a corner: positions as 16-bit numbers in a box around it, which `matrix` puts back in its place (`even`: with the
+   * same step in all directions), the direction of the face folded into the fourth number, uv in steps of 4 mm up to 128 m. The shader undoes
+   * all that (UNPACK). `bare`: positions alone, for shadows.
    */
   packed(even: boolean, bare = false): { geometry: THREE.BufferGeometry; matrix: THREE.Matrix4 } {
     const n = this.count, p = this.position, low = [Infinity, Infinity, Infinity], high = [-Infinity, -Infinity, -Infinity]
     for (let i = 0; i < n * 3; i++) { const v = p[i]!, k = i % 3; if (v < low[k]!) low[k] = v; if (v > high[k]!) high[k] = v }
     const c = low.map((v, k) => (n ? (v + high[k]!) / 2 : 0)), e = low.map((v, k) => (n ? Math.max(0.5, (high[k]! - v) / 2) : 1)), s = even ? e.map(() => Math.max(...e)) : e
     const q = new Int16Array(n * 4)
-    for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) q[i * 4 + k] = Math.round(((p[i * 3 + k]! - c[k]!) / s[k]!) * 32767)
+    for (let i = 0; i < n; i++) {
+      for (let k = 0; k < 3; k++) q[i * 4 + k] = Math.round(((p[i * 3 + k]! - c[k]!) / s[k]!) * 32767)
+      // the ball of directions pressed onto an octahedron and that unfolded into a square, 8 bits a side
+      const x = this.normal[i * 4]!, y = this.normal[i * 4 + 1]!, z = this.normal[i * 4 + 2]!, l = Math.abs(x) + Math.abs(y) + Math.abs(z) || 1
+      let a = x / l, b = z / l
+      if (y < 0) { const t = a; a = (1 - Math.abs(b)) * (t < 0 ? -1 : 1); b = (1 - Math.abs(t)) * (b < 0 ? -1 : 1) }
+      q[i * 4 + 3] = Math.round((a * 0.5 + 0.5) * 255) * 256 + Math.round((b * 0.5 + 0.5) * 255) - 32768
+    }
     const g = new THREE.BufferGeometry()
-    g.setAttribute('position', new THREE.BufferAttribute(q, 4, true))
+    g.setAttribute('aSpot', new THREE.BufferAttribute(q, 4, true))
     if (!bare) {
       const uv = new Int16Array(n * 2)
       for (let i = 0; i < n * 2; i++) uv[i] = Math.round(Math.max(-1, Math.min(1, this.uv[i]! / 128)) * 32767)
-      g.setAttribute('normal', new THREE.BufferAttribute(this.normal.slice(0, n * 4), 4, true)); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2, true))
+      g.setAttribute('uv', new THREE.BufferAttribute(uv, 2, true))
       g.setAttribute('color', new THREE.BufferAttribute(this.color.slice(0, n * 4), 4, true)); g.setAttribute('aMat', new THREE.BufferAttribute(this.mat.slice(0, n * 4), 4)); g.setAttribute('aExt', new THREE.BufferAttribute(this.ext.slice(0, n * 4), 4, true))
     }
     const index = this.index.subarray(0, this.indices)
@@ -138,6 +146,14 @@ export class MeshWriter {
     return g
   }
 }
+
+/** GLSL for the vertex shader: sets P and N in world space and vUv in metres from what `packed` has written. */
+export const UNPACK = /* glsl */ `
+  mat3 cBox3 = mat3(modelMatrix); P = (modelMatrix * vec4(aSpot.xyz, 1.)).xyz; vUv = uv * 128.;
+  int cFold = int(round(aSpot.w * 32767.)) + 32768; vec2 cO = vec2(float(cFold >> 8), float(cFold & 255)) / 127.5 - 1.;
+  N = vec3(cO.x, 1. - abs(cO.x) - abs(cO.y), cO.y);
+  if (N.y < 0.) N.xz = (1. - abs(N.zx)) * vec2(N.x < 0. ? -1. : 1., N.z < 0. ? -1. : 1.);
+  N = normalize(N);`
 
 /** Once the chip has a mesh for good the page need not keep it. */
 export function forget(g: THREE.BufferGeometry): THREE.BufferGeometry {

@@ -159,7 +159,6 @@ class Things:
                 if self.tree(q.x, q.y, 'hedge', 0.95 + 0.1 * seed_of(q.x, q.y, 3), 0.75, 0.35, 1.5):
                     self.trees[-1] = (*self.trees[-1][:4], round(heading(*d), 2))
         self.thin_out()
-        self.scenery()
 
     def thin_out(self) -> None:
         """Too many: gardens and park lose some, evenly."""
@@ -306,32 +305,6 @@ class Things:
                     if kind:
                         scale = 0.9 + 0.55 * seed_of(x, y, 33)
                         self.tree(x, y, kind, scale, spacing=apart * scale if kind != 'bush' else None)
-
-    def scenery(self) -> None:
-        """Groups in the parks and gardens around the square, thinner with the distance."""
-        land = areas('land')
-        green = union([a.shape for a in land if a['leisure'] in ('park', 'garden') or a['landuse'] in ('orchard', 'forest', 'grass')])
-        far = [h for h in self.l.houses if not h.near]
-        solid = union([h.p.buffer(3) for h in far] + [r.line.buffer(r.width / 2 + 1.5) for r in self.l.far_roads] + [self.l.water])
-        yards = union([h.p.buffer(18) for h in far if h.p.area > 200])
-        shapely.prepare(solid)
-        home = union([green, yards])
-        shapely.prepare(home)
-        n = 0
-        for i in range(-40, 40):
-            for j in range(-40, 40):
-                cx, cy = (i + seed_of(i, j, 95)) * 38, (j + seed_of(i, j, 96)) * 38
-                r = max(abs(cx), abs(cy))
-                if r < NEAR + 6 or seed_of(i, j, 97) > 0.5 - 0.34 * (r - NEAR) / 840 or not home.contains(Point(cx, cy)):
-                    continue
-                kind = ['ficus', 'broadleaf', 'broadleaf', 'washington_palm', 'olive'][int(seed_of(i, j, 98) * 5)]
-                for k in range(2 + int(seed_of(i, j, 99) * 4)):
-                    a, q = 2.4 * k + cx, 3.5 + 4.2 * k ** 0.5
-                    x, y = cx + q * math.cos(a), cy + q * math.sin(a)
-                    if not solid.contains(Point(x, y)) and max(abs(x), abs(y)) > NEAR and self.places.free(x, y, 6):
-                        self.places.put(x, y, 6)
-                        self.trees.append((x, y, SPECIES.index(kind), round(1.0 + 0.4 * seed_of(x, y, 94), 2), round(seed_of(x, y, 11) * 6.28, 2)))
-                        n += 1
 
     # ------------------------------------------------------------------------------------------------ props
 

@@ -13,10 +13,12 @@ from scipy.sparse.csgraph import connected_components
 from shapely.geometry import LineString, Point
 from shapely.ops import substring
 
-from geo import HALF, points, round_corners, tangent
+from geo import HALF, REACH, points, round_corners, tangent
 from roads import Arm, Net
 
-EDGE = HALF + 67.0       # where the lanes turn back: still on the detailed ground
+EDGE = HALF + 67.0       # where side streets turn back: still on the detailed ground
+MAIN = 4                 # streets from this rank on go on through the city around, as far as the camera may look
+OUT = Point(0, 0).buffer(REACH + 30, quad_segs=24)
 SPEED = {9: 22.0, 8: 18.0, 7: 13.9, 6: 11.0, 5: 12.5, 4: 9.7, 3: 8.6, 2: 5.5, 1: 4.2}
 STEP = math.radians(8)
 ROOM = 2.2               # two cars need this much between the middle of their ways
@@ -148,7 +150,7 @@ def turn_speed(pts: np.ndarray, top: float) -> float:
 
 def inside(arm: Arm) -> Arm | None:
     """The part of the arm within the edge; ends that were cut get the node None."""
-    window = shapely.box(-EDGE, -EDGE, EDGE, EDGE)
+    window = OUT if arm.road.rank >= MAIN else shapely.box(-EDGE, -EDGE, EDGE, EDGE)
     parts = [arm.line] if window.contains(arm.line) else [g for g in shapely.get_parts(arm.line.intersection(window)) if g.length > 12]
     if not parts:
         return None
@@ -170,11 +172,13 @@ def shorten(arm: Arm, start: float, end: float) -> None:
 def build(net: Net, allowed, walls, crossings=()) -> list[Lane]:
     """`allowed(road)`: may traffic use it at all. Lanes stop in front of the crossings at their junctions."""
     arms: list[Arm] = [c for a in net.arms if allowed(a.road) and (c := inside(a)) is not None]
-    # beyond the square a street ends at its first junction; a roundabout out there is left out
-    outer = {n for a in arms for n in (a.a, a.b) if n is not None and max(map(abs, net.at[n])) > HALF + 20}
+    # beyond its limit a street ends at its first junction; a roundabout out there is left out
+    def beyond(node, road) -> bool:
+        x, y = net.at[node]
+        return math.hypot(x, y) > REACH - 25 if road.rank >= MAIN else max(abs(x), abs(y)) > HALF + 20
     for a in arms:
-        a.a = None if a.a in outer else a.a
-        a.b = None if a.b in outer else a.b
+        a.a = None if a.a is None or beyond(a.a, a.road) else a.a
+        a.b = None if a.b is None or beyond(a.b, a.road) else a.b
     arms = [a for a in arms if a.a is not None or a.b is not None]
     out_of = collections.defaultdict(list)
     for a in arms:

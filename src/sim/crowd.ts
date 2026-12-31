@@ -1,7 +1,7 @@
 import { CARRIED, CLIPS, type Clip, type WalkKind } from '../contracts.ts'
 import { clamp, ease, flat, type Rng, turn } from './math.ts'
 import type { Sizes } from './sizes.ts'
-import type { Traffic } from './traffic.ts'
+import { FAR, type Traffic } from './traffic.ts'
 import type { Walks } from './walks.ts'
 import type { World } from './world.ts'
 
@@ -51,6 +51,8 @@ export interface Person {
   goal: number; goalIndex: number
   /** the busy place he belongs to, -1: none */
   home: number
+  /** he lives in the streets around the square; and he is so far from where the player looks that every fourth step is enough */
+  outer: boolean; slow: boolean
   /** walks beside this person */
   mate: number
   /** the car he is in or on, and his place there (-1: just inside) */
@@ -96,12 +98,12 @@ export class Crowd {
 
   constructor(world: World, walks: Walks, sizes: Sizes, rng: Rng, capacity: number) {
     this.world = world; this.walks = walks; this.sizes = sizes; this.rng = rng
-    this.half = world.half + 40
+    this.half = world.wide + 40
     this.cols = Math.ceil((this.half * 2) / CELL)
     this.head = new Int32Array(this.cols * this.cols).fill(-1)
     this.link = new Int32Array(capacity)
     const cells: number[][] = []
-    const put = (x: number, z: number, r: number) => { (cells[this.cell(x, z)] ??= []).push(x, z, r) }
+    const put = (x: number, z: number, r: number) => { if (Math.max(Math.abs(x), Math.abs(z)) < this.half) (cells[this.cell(x, z)] ??= []).push(x, z, r) }
     for (let i = 0; i < world.trunks.length; i += 3) put(world.trunks[i], world.trunks[i + 1], world.trunks[i + 2])
     for (const [name, x, z, heading] of world.city.props) for (const [side, ahead, r] of BULKY[name] ?? []) {
       const s = Math.sin(heading), c = Math.cos(heading)
@@ -126,7 +128,7 @@ export class Crowd {
       armed, alive: true, visible: true, clip: CLIP.idle, phase: rng.range(0, 5),
       tx: x, tz: z, want: 0, face: NaN, way: 0, pace: 0, sx: 0, sz: 0, floor: 0, wall: true, comfort: armed ? rng.range(1.18, 1.4) : clamp(1.32 + (rng.next() + rng.next() + rng.next() - 1.5) * 0.36, 1, 1.6), side: rng.range(0.25, 0.75),
       path: [], leg: 0, end: false, endX: 0, endZ: 0, ax: x, az: z, bx: x, bz: z, kind: 0, zebra: -1, crossing: false, waited: 0, road: false,
-      doing: 'stand', until: 0, goal: 0, goalIndex: -1, home: -1, mate: -1, car: -1, place: -1, stuck: 0, rested: 0,
+      doing: 'stand', until: 0, goal: 0, goalIndex: -1, home: -1, outer: false, slow: false, mate: -1, car: -1, place: -1, stuck: 0, rested: 0,
     }
     this.list.push(p)
     return p
@@ -134,11 +136,13 @@ export class Crowd {
 
   // ------------------------------------------------------------------------------------------ who is near
 
-  sort(): void {
+  /** Puts everybody into the grid; x, z is where the player looks. */
+  sort(x: number, z: number): void {
     this.head.fill(-1)
     this.onRoad.length = 0
     for (const p of this.list) {
       if (!p.visible || !p.alive || p.car >= 0) continue
+      p.slow = !p.armed && Math.abs(p.x - x) + Math.abs(p.z - z) > FAR
       const c = this.cell(p.x, p.z)
       this.link[p.id] = this.head[c]; this.head[c] = p.id
       if (p.road && p.zebra < 0) this.onRoad.push(p)
@@ -242,7 +246,9 @@ export class Crowd {
   /** Chooses the direction that leads closest to the goal without running into anybody, ten times a second. */
   steer(p: Person): void {
     p.sx = p.sz = 0
-    p.floor = this.world.ground.height(p.x, p.z); p.wall = this.world.nearWall(p.x, p.z)
+    const { ground } = this.world
+    p.floor = p.doing === 'walk' ? ground.floor(p.x, p.z, p.kind === 1) : ground.height(p.x, p.z)
+    p.wall = this.world.nearWall(p.x, p.z)
     this.found = 0
     const x = p.x, z = p.z, reach = p.want > 0 ? LOOK : 1
     const c0 = clamp(Math.floor((x - reach + this.half) / CELL), 0, this.cols - 1), c1 = clamp(Math.floor((x + reach + this.half) / CELL), 0, this.cols - 1)

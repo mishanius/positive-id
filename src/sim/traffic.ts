@@ -24,6 +24,8 @@ export interface Car {
   people: number[]
   /** a car with armed men */
   armed: boolean
+  /** it belongs to the streets around the square; and it is so far from where the player looks that every fourth step is enough */
+  outer: boolean; slow: boolean
   /** stands until this time */
   halt: number
   /** seconds it has been standing although it wants to go on */
@@ -43,6 +45,8 @@ export interface Car {
 interface Curve { p: Float64Array; s: Float64Array; length: number; into: boolean; endS: number }
 
 const CELL = 10
+/** what is further from the cross than this moves in every fourth step only, four times as far: nobody can see the difference */
+export const FAR = 900
 /** acceleration and braking that passengers like, m/s² */
 const PULL = 1.9, BRAKE = 2.3
 /** the share of each kind on the road, and among parked cars */
@@ -79,6 +83,8 @@ export class Traffic {
   private sizes: Sizes
   private taken: Car[][]
   private count = 0
+  /** lanes on which a car can appear: in the square, and around it */
+  private inside: number[]; private outside: number[]
   private crossings = new Map<number, { lane: number; s: number }[]>()
   private gaps = new Map<number, { at: number; gap: number }>()
   private half: number; private cols: number; private head: Int32Array; private link = new Int32Array(0)
@@ -92,7 +98,9 @@ export class Traffic {
     this.on = lanes.ways.map(() => [])
     this.taken = lanes.ways.map(() => [])
     for (const w of lanes.ways) for (const z of w.zebras) { let c = this.crossings.get(z.edge); if (!c) this.crossings.set(z.edge, (c = [])); c.push({ lane: w.id, s: z.s }) }
-    this.half = world.half + 60
+    const long = lanes.ways.filter((w) => w.kind === 'lane' && w.length >= 14 && w.endless)
+    this.inside = long.filter((w) => w.inner).map((w) => w.id); this.outside = long.filter((w) => !w.inner).map((w) => w.id)
+    this.half = world.reach + 60
     this.cols = Math.ceil((this.half * 2) / CELL)
     this.head = new Int32Array(this.cols * this.cols)
   }
@@ -111,18 +119,22 @@ export class Traffic {
       id: this.cars.length, kind, colour: this.colour(kind), length: size.length, width: size.width, height: size.height, front: size.front, rear: size.rear, radius: size.radius,
       x: 0, y: 0, z: 0, heading: 0, speed: 0, accel: 0, steer: 0, roll: rng.range(0, 6), heat: 0, braking: false, mode: 'parked',
       lane: -1, s: 0, before: -1, route: [], side: 0, tail: 0, sideTo: 0, keen: clamp(1 + (rng.next() + rng.next() - 1) * 0.16, 0.86, 1.14), polite: rng.chance(0.78),
-      people: [], armed: false, halt: 0, still: 0, letting: -1, since: 0, tired: -1, booked: [], wants: [], bay: -1, stop: -1, waits: false, curve: null, u: 0, counted: 0,
+      people: [], armed: false, outer: false, slow: false, halt: 0, still: 0, letting: -1, since: 0, tired: -1, booked: [], wants: [], bay: -1, stop: -1, waits: false, curve: null, u: 0, counted: 0,
     }
     this.cars.push(c)
     return c
   }
 
-  /** Fills the streets: `driving` cars on the lanes, `parked` in the bays. */
-  fill(driving: number, parked: number): void {
+  /** Fills the streets: `driving` cars on the lanes, `parked` in the bays; in the square or around it. */
+  fill(driving: number, parked: number, outer = false): void {
     const { rng, lanes } = this, kinds = VEHICLES.map((k) => DRIVEN[k]), still = VEHICLES.map((k) => PARKED[k])
-    this.wanted = driving
-    for (let i = 0; i < driving; i++) if (!this.drop(this.create(rng.weighted(kinds)))) this.cars.pop()
-    const free = lanes.bays.map((_, i) => i)
+    if (!outer) this.wanted = driving
+    for (let i = 0; i < driving; i++) {
+      const c = this.create(rng.weighted(kinds))
+      c.outer = outer
+      if (!this.drop(c)) this.cars.pop()
+    }
+    const free = lanes.bays.map((_, i) => i).filter((i) => Math.max(Math.abs(lanes.bays[i].x), Math.abs(lanes.bays[i].z)) > this.world.half + 40 === outer)
     for (let i = free.length - 1; i > 0; i--) { const k = rng.int(i + 1); [free[i], free[k]] = [free[k], free[i]] }
     for (const b of free.slice(0, parked)) this.stand(this.create(rng.weighted(still)), b, rng.chance(0.08) ? rng.range(0.2, 0.9) : 0)
   }
@@ -139,14 +151,14 @@ export class Traffic {
   /** Puts a car on a free piece of a lane, already driving. */
   drop(c: Car, ok?: (lane: number) => boolean): boolean {
     const { rng } = this, { ways } = this.lanes
-    const big = c.kind === KIND.bus || c.kind === KIND.truck
-    for (let tries = 0; tries < 60; tries++) {
-      const w = ways[rng.int(ways.length)]
-      if (w.kind !== 'lane' || w.length < 14 || rng.next() > (w.length * w.speed) / 1400 || (big && w.speed < 9) || !w.endless || (ok && !ok(w.id))) continue
+    const big = c.kind === KIND.bus || c.kind === KIND.truck, roads = c.outer ? this.outside : this.inside
+    for (let tries = 0; tries < 60 && roads.length; tries++) {
+      const w = ways[rng.pick(roads)]
+      if (rng.next() > (w.length * w.speed) / 1400 || (big && w.speed < 9) || (c.armed && !w.stays) || (ok && !ok(w.id))) continue
       const s = rng.range(c.length / 2 + 1, w.length - c.length / 2 - 1)
       if (this.on[w.id].some((o) => Math.abs(o.s - s) < (o.length + c.length) / 2 + 7) || w.zebras.some((z) => Math.abs(z.s - s) < c.length / 2 + 3)) continue
       this.lanes.at(w.id, s)
-      if (Math.max(Math.abs(this.lanes.x), Math.abs(this.lanes.z)) > this.world.half) continue
+      if (Math.max(Math.abs(this.lanes.x), Math.abs(this.lanes.z)) > (c.outer ? this.world.reach : this.world.half)) continue
       this.start(c, w.id, s)
       c.speed = this.lanes.limit(w.id, s) * 0.8; c.heat = 1
       return true
@@ -180,8 +192,10 @@ export class Traffic {
   sort(): void {
     if (this.link.length < this.cars.length) this.link = new Int32Array(this.cars.length + 16)
     this.head.fill(-1)
+    const [x, z] = this.watched
     for (const c of this.cars) {
       const i = this.cell(c.x, c.z)
+      c.slow = !c.armed && Math.abs(c.x - x) + Math.abs(c.z - z) > FAR
       this.link[c.id] = this.head[i]; this.head[i] = c.id
     }
   }
@@ -261,7 +275,7 @@ export class Traffic {
     }
     for (const n of last.next) {
       const w = ways[n]
-      if (!w.endless && last.endless) continue
+      if ((!w.endless && last.endless) || (c.armed && !w.stays && last.stays)) continue
       if (round > 0.8 && w.kind === 'roundabout' && last.next.length > 1) continue
       let after = w
       for (let i = 0; i < 6 && (after.kind !== 'lane' || after.length < 12) && after.next.length; i++) after = ways[after.next[0]]
@@ -269,7 +283,9 @@ export class Traffic {
       let queue = 0
       for (const o of this.on[after.id]) queue += o.speed < 2 ? 3 : 1
       const turns = last.kind === 'roundabout' ? (w.kind === 'roundabout' ? 1 : 0.5 + round * 3) : w.bend < 0.5 ? 2.4 : w.bend < 2.2 ? 1.1 : 0.04
-      const weight = (turns * after.speed ** (big ? 4 : 0.9)) / (1 + (queue * 60) / Math.max(after.length, 20)) ** 1.5
+      // everybody keeps to his part of the city, so neither of them empties
+      const home = after.inner === c.outer ? 0.06 : 1
+      const weight = (home * turns * after.speed ** (big ? 4 : 0.9)) / (1 + (queue * 60) / Math.max(after.length, 20)) ** 1.5
       sum += weight
       if (this.rng.next() * sum < weight) best = n
     }
@@ -623,27 +639,32 @@ export class Traffic {
     }
   }
 
-  /** One step for everybody. `turnOf` spreads the decisions over three steps. */
-  step(dt: number, turnOf: number): void {
+  /** One step for everybody; `n` counts them. Decisions are spread over three steps. */
+  step(dt: number, n: number): void {
     if (Math.floor(this.time) !== Math.floor(this.time + dt)) this.relieve()
     this.time += dt
     for (const c of this.cars) {
-      if (c.mode === 'parked') { if (c.heat > 0 && c.id % 3 === turnOf) c.heat = Math.max(0, c.heat - (dt * 3) / 1100); continue }
-      if (c.mode === 'wreck') continue
-      if (c.mode === 'move') { this.manoeuvre(c, dt); continue }
-      if (c.id % 3 === turnOf) {
-        this.decide(c)
-        const a = this.limit === Infinity ? 0 : this.limit
-        // feet move pedals smoothly, except when somebody jumps in front of the car
-        c.accel += clamp(a - c.accel, a < -4 ? -3 : -0.45, 0.3)
-      }
-      this.drive(c, dt)
-      if (c.bay >= 0) this.tryBay(c)
-      if (c.stop >= 0 && c.speed < 0.1 && !c.waits && this.lanes.stops[c.stop].lane === c.lane && Math.abs(c.s + c.length / 2 - this.lanes.stops[c.stop].s - 3) < 2) {
-        c.waits = true; c.halt = this.time + this.rng.range(8, 15)
-      }
-      if (c.waits && c.halt < this.time) { c.waits = false; c.stop = -1 }
+      if (c.mode === 'parked') { if (c.heat > 0 && c.id % 3 === n % 3) c.heat = Math.max(0, c.heat - (dt * 3) / 1100) }
+      else if (c.mode === 'wreck') continue
+      else if (!c.slow) this.go(c, dt, c.id % 3 === n % 3)
+      else if ((c.id + n) % 4 === 0) this.go(c, dt * 4, true)
     }
+  }
+
+  private go(c: Car, dt: number, thinks: boolean): void {
+    if (c.mode === 'move') { this.manoeuvre(c, dt); return }
+    if (thinks) {
+      this.decide(c)
+      const a = this.limit === Infinity ? 0 : this.limit
+      // feet move pedals smoothly, except when somebody jumps in front of the car
+      c.accel += clamp(a - c.accel, a < -4 ? -3 : -0.45, 0.3)
+    }
+    this.drive(c, dt)
+    if (c.bay >= 0) this.tryBay(c)
+    if (c.stop >= 0 && c.speed < 0.1 && !c.waits && this.lanes.stops[c.stop].lane === c.lane && Math.abs(c.s + c.length / 2 - this.lanes.stops[c.stop].s - 3) < 2) {
+      c.waits = true; c.halt = this.time + this.rng.range(8, 15)
+    }
+    if (c.waits && c.halt < this.time) { c.waits = false; c.stop = -1 }
   }
 
   // ------------------------------------------------------------------------------------------ parking
@@ -660,6 +681,19 @@ export class Traffic {
     return (-this.lanes.dz * Math.sin(b.heading) + this.lanes.dx * Math.cos(b.heading)) * b.side > 0
   }
 
+  /** Can a car get into this bay, or out of it, without touching anybody? The one in front is in the way: its corner lies on the curve. */
+  roomy(bay: number, length: number): boolean {
+    const b = this.lanes.bays[bay], s = Math.sin(b.heading), k = Math.cos(b.heading)
+    if (!b.along) return true
+    let free = true
+    this.near(b.x, b.z, (o) => {
+      if (o.mode === 'drive' || o.bay === bay) return
+      const dx = o.x - b.x, dz = o.z - b.z, ahead = dx * s + dz * k
+      if (ahead > 0.5 && ahead < (length + o.length) / 2 + 3.4 && Math.abs(-dx * k + dz * s) < 1.7) free = false
+    })
+    return free
+  }
+
   /** Looks for a free bay a little ahead; true when this driver is going to park now. */
   park(c: Car): boolean {
     if (c.bay >= 0 || c.stop >= 0 || c.booked.length || c.length > 5.6) return false
@@ -668,7 +702,7 @@ export class Traffic {
     if (behind && c.s - behind.s < 16 + behind.speed * 2) return false
     for (const i of w.bays) {
       const b = this.lanes.bays[i]
-      if (b.car >= 0 || Math.abs(b.side) > 8) continue
+      if (b.car >= 0 || Math.abs(b.side) > 8 || !this.roomy(i, c.length)) continue
       const at = this.before(i)
       if (at - c.s < near || at + 3 > w.length || at - c.s > 60) continue
       c.bay = i; b.car = c.id
@@ -689,7 +723,7 @@ export class Traffic {
   /** Leaves its bay when the lane is free; false: not now. */
   leave(c: Car): boolean {
     const b = this.lanes.bays[c.bay]
-    if (c.mode !== 'parked' || !b || b.lane < 0) return false
+    if (c.mode !== 'parked' || !b || b.lane < 0 || !this.roomy(c.bay, c.length)) return false
     const w = this.lanes.ways[b.lane], nose = !b.along && this.noseIn(b), to = b.along ? b.s + 7.6 : nose ? b.s + 5.2 : b.s + 5.4
     if (to + c.length / 2 + 1 > w.length || this.crowd.onRoad.some((p) => flat(p.x - c.x, p.z - c.z) < 9)) return false
     for (const o of this.on[b.lane]) if (o.s > b.s - 14 - o.speed * 5 && o.s < to + 10) return false

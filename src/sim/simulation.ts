@@ -21,14 +21,26 @@ export class Town {
   readonly world: World
   readonly walks: Walks
   readonly lanes: Lanes
-  constructor(city: CityData, ground?: ArrayBuffer) {
-    this.world = new World(city, new Ground(city, ground))
-    this.walks = new Walks(city, this.world)
-    this.lanes = new Lanes(city, this.walks)
+  private constructor(world: World, walks: Walks, lanes: Lanes) { this.world = world; this.walks = walks; this.lanes = lanes }
+
+  /** in steps, none of them longer than the page may stand still */
+  static *make(city: CityData, ground = new Ground()): Generator<void, Town> {
+    const world = new World(city, ground)
+    yield
+    const walks = new Walks(city, world)
+    yield
+    const lanes = new Lanes(city)
+    yield
+    yield* lanes.join(city, walks)
+    return new Town(world, walks, lanes)
   }
 }
 
-export interface Setup extends Mood, Band { seed: number; driving: number; parked: number }
+export interface Setup extends Mood, Band {
+  seed: number; driving: number; parked: number
+  /** life in the streets around the square, where the map has any */
+  around?: { people: number; driving: number; parked: number }
+}
 
 /** Everything that happens in one mission. No graphics, no clock of its own: the same seed and the same hands give the same run. */
 export class Simulation {
@@ -66,8 +78,11 @@ export class Simulation {
     this.armed = new Armed(this.crowd, this.life, this.traffic, walks, world, rng())
     this.drone = new Drone(world)
     const own = rng()
+    const around = world.reach > world.half + 40 ? setup.around : undefined
     this.traffic.fill(setup.driving, setup.parked)
+    if (around) this.traffic.fill(around.driving, around.parked, true)
     this.life.populate(setup)
+    if (around) this.life.around(around.people)
     for (const c of [...this.traffic.cars]) if (c.mode === 'drive') this.board(c, own)
     const [x, z] = this.middle(own)
     this.armed.populate(setup, x, z)
@@ -90,7 +105,7 @@ export class Simulation {
   }
 
   private board(c: Car, rng: Rng): void {
-    const n = c.kind === KIND.bus ? 4 + rng.int(6) : c.kind === KIND.scooter ? 1 : 1 + (rng.chance(0.35) ? 1 : 0) + (rng.chance(0.12) ? 1 : 0)
+    const n = c.outer ? 1 : c.kind === KIND.bus ? 4 + rng.int(6) : c.kind === KIND.scooter ? 1 : 1 + (rng.chance(0.35) ? 1 : 0) + (rng.chance(0.12) ? 1 : 0)
     for (let i = 0; i < n; i++) {
       const p = this.crowd.add(c.x, c.z, false)
       p.car = c.id; p.doing = 'ride'; p.visible = false
@@ -107,17 +122,20 @@ export class Simulation {
     const dt = STEP, { crowd, traffic } = this, round = this.steps % TURNS_A_ROUND
     if (round === 0) this.sort()
     this.armed.eye = this.drone.position
+    this.armed.hunted = this.missile.active && this.drone.mark?.kind === 'person' ? this.drone.mark.id : -1
+    if (this.armed.hunted >= 0) this.drone.later(this.missile.tgo, this.armed.then)
     for (const p of crowd.list) {
       if (p.car >= 0 || !p.alive) { this.carry(p, dt); continue }
+      if (p.slow && (p.id + this.steps) % 4) continue
       if (p.id % TURNS_A_ROUND === round) {
         if (p.armed) this.armed.think(p); else this.life.think(p)
-        if (p.visible) { p.road = p.zebra < 0 && this.town.world.ground.layer(p.x, p.z) === 'asphalt'; crowd.steer(p) }
+        if (p.visible) { p.road = p.zebra < 0 && !p.outer && this.town.world.ground.layer(p.x, p.z) === 'asphalt'; crowd.steer(p) }
       }
-      if (p.visible && p.car < 0) crowd.move(p, dt)
+      if (p.visible && p.car < 0) crowd.move(p, p.slow ? dt * 4 : dt)
     }
     const { watched } = traffic, { drone } = this
     watched[0] = drone.target[0]; watched[1] = drone.target[2]; watched[2] = Math.min(260, drone.height * 1.6 + 25)
-    traffic.step(dt, this.steps % 3)
+    traffic.step(dt, this.steps)
     this.life.step(dt)
     this.armed.step(dt)
     this.time += dt; this.steps++
@@ -128,7 +146,7 @@ export class Simulation {
     this.recognise(dt)
   }
 
-  private sort(): void { this.crowd.sort(); this.traffic.sort() }
+  private sort(): void { this.crowd.sort(this.drone.target[0], this.drone.target[2]); this.traffic.sort() }
 
   /** Those who do not walk themselves: in cars, or dead. */
   private carry(p: Person, dt: number): void {

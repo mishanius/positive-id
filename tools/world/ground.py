@@ -19,7 +19,8 @@ LAYERS = ['asphalt', 'parking', 'pavement', 'plaza', 'path', 'grass', 'soil', 's
 # everything beside the road lies at one height: a step of two centimetres would only cost corners and let light through
 HEIGHT = {'asphalt': 0.0, 'parking': 0.0, 'pavement': 0.14, 'plaza': 0.14, 'path': 0.14, 'grass': 0.14, 'soil': 0.14, 'sand': 0.14,
           'court': 0.14, 'playground': 0.14, 'water': -0.35, 'lake': -0.35}
-NEAR_TOLERANCE, FAR_TOLERANCE = 0.28, 3.2     # roots of the small triangles that may be cut off (about 5 cm, and 1 to 2 m)
+TOLERANCE = (0.28, 0.9, 3.4)     # roots of the small triangles that may be cut off: about 5 cm in the square, 30 cm around it, 2 m far away
+FLAT = {k: 0.0 if v >= 0 else v for k, v in HEIGHT.items()}      # around the square everything lies at one height: no kerb can be seen from there
 ROAD = ('asphalt', 'parking')
 BLOCK = 100.0
 CELL = 10.0         # sand is not flat: it needs points inside
@@ -39,33 +40,40 @@ def grid_lines(shape, step: float) -> list[LineString]:
 class Ground:
     """faces, their layer, and who touches whom."""
 
-    def __init__(self, near: list, far: list, world: Polygon):
-        """near, far: (layer, shape) from the most to the least important; the last one has to cover everything."""
-        edges = [CLOSE.boundary, world.boundary]
-        shapes = []
-        for group, frame in ((near, CLOSE), (far, world.difference(CLOSE))):
-            for layer, shape in group:
+    def __init__(self, zones: list):
+        """zones: (frame, layers, tolerance, block) from the middle outwards. The layers of a zone go from the most to the least
+        important, and the last one has to cover the whole frame."""
+        self.zones = zones
+        edges, sand = [], []
+        for k, (frame, layers, _, block) in enumerate(zones):
+            edges += [LineString(r.coords) for p in polygons(frame) for r in (p.exterior, *p.interiors)]
+            for layer, shape in layers:
                 shape = shapely.set_precision(shape.intersection(frame), GRID)
                 if not shape.is_empty:
-                    shapes.append((layer, shape))
                     edges += [LineString(r.coords) for p in polygons(shape) for r in (p.exterior, *p.interiors)]
-        sand = shapely.union_all([s for l, s in shapes if l == 'sand' and s.intersects(CLOSE)]).intersection(CLOSE)
-        edges += grid_lines(CLOSE, BLOCK) + grid_lines(sand, CELL) + grid_lines(world, 1000.0)
+                    if layer == 'sand' and k == 0:
+                        sand.append(shape)
+            edges += grid_lines(frame, block)
+        edges += grid_lines(shapely.union_all(sand), CELL)
         noded = shapely.union_all(edges, grid_size=GRID)
         self.faces = np.array(shapely.get_parts(shapely.polygonize([noded])), dtype=object)
         spots = shapely.point_on_surface(self.faces)
         self.layer = np.full(len(self.faces), -1)
-        close = shapely.contains(CLOSE, spots)
+        self.zone = np.full(len(self.faces), -1)
         tree = shapely.STRtree(spots)
+        for k, (frame, layers, _, _) in enumerate(zones):
+            for part in polygons(frame):
+                self.zone[tree.query(part, predicate='contains')] = k
         free = np.ones(len(self.faces), bool)
-        for group, inner in ((near, True), (far, False)):
-            for layer, shape in group:
+        for k, (frame, layers, _, _) in enumerate(zones):
+            for layer, shape in layers:
                 for part in polygons(shape):
                     shapely.prepare(part)
                     hit = tree.query(part, predicate='intersects')
-                    hit = hit[free[hit] & (close[hit] == inner)]
+                    hit = hit[free[hit] & (self.zone[hit] == k)]
                     self.layer[hit] = LAYERS.index(layer)
                     free[hit] = False
+        close = self.zone == 0
         self.spots, self.close = spots, close
         if (self.layer < 0).any():
             lost = self.faces[self.layer < 0]
@@ -79,31 +87,33 @@ class Ground:
         spot = shapely.get_coordinates(self.spots)
         groups = collections.defaultdict(list)
         for i, (x, y) in enumerate(spot):
-            size = CELL if self.close[i] and LAYERS[self.layer[i]] == 'sand' else BLOCK if self.close[i] else 1000.0
-            groups[bool(self.close[i]), int(self.layer[i]), size, math.floor(x / size), math.floor(y / size)].append(i)
-        parts, layer, close = [], [], []
-        for near, tolerance in ((True, NEAR_TOLERANCE), (False, FAR_TOLERANCE)):
-            keys = sorted(k for k in groups if k[0] == near)
+            k = int(self.zone[i])
+            size = CELL if k == 0 and LAYERS[self.layer[i]] == 'sand' else self.zones[k][3]
+            groups[k, int(self.layer[i]), size, math.floor(x / size), math.floor(y / size)].append(i)
+        parts, layer, zone = [], [], []
+        for z, (_, _, tolerance, _) in enumerate(self.zones):
+            keys = sorted(k for k in groups if k[0] == z)
             shapes = [shapely.coverage_union_all(self.faces[groups[k]]) for k in keys]
             shapes = shapely.coverage_simplify(np.array(shapes, dtype=object), tolerance, simplify_boundary=False)
             for k, shape in zip(keys, shapes):
                 for p in polygons(shape):
                     parts.append(p)
                     layer.append(k[1])
-                    close.append(near)
-        self.faces, self.layer, self.close = np.array(parts, dtype=object), np.array(layer), np.array(close)
+                    zone.append(z)
+        self.faces, self.layer, self.zone = np.array(parts, dtype=object), np.array(layer), np.array(zone)
+        self.close = self.zone == 0
         self.spots = shapely.point_on_surface(self.faces)
 
     def crumbs(self) -> None:
         """Slivers take the layer of the neighbour they share the longest edge with."""
-        small = np.where((shapely.area(self.faces) < 0.12) & self.close)[0]
+        small = np.where(shapely.area(self.faces) < np.array([0.12, 1.2, 4.0])[self.zone])[0]
         if not len(small):
             return
         tree = shapely.STRtree(self.faces)
         for i in small:
             best = (0.0, None)
             for j in tree.query(self.faces[i], predicate='intersects'):
-                if j != i:
+                if j != i and self.zone[j] == self.zone[i]:
                     shared = self.faces[i].intersection(self.faces[j]).length
                     if shared > best[0]:
                         best = (shared, j)
@@ -142,22 +152,22 @@ class Ground:
     def mesh(self, height) -> dict[str, tuple[np.ndarray, np.ndarray]]:
         """layer → (x, up, z) and triangles, block after block. `height(layer, xy)` gives metres above the street.
         The step down to the road has no wall here: the kerb stones stand there."""
-        block = np.floor((shapely.get_coordinates(self.spots) + NEAR + BLOCK) / BLOCK).astype(int)
-        block[~self.close] = -1
+        size = np.array([z[3] for z in self.zones])[self.zone]
+        block = np.floor(shapely.get_coordinates(self.spots) / size[:, None]).astype(int)
         out = {}
         skirts = collections.defaultdict(list)
         for (a, b), i in self.left.items():
             j = self.left.get((b, a))
-            if j is None or self.layer[i] == self.layer[j] or (LAYERS[self.layer[j]] in ROAD and self.close[i]):
+            if j is None or (self.layer[i] == self.layer[j] and self.zone[i] == self.zone[j]) or (LAYERS[self.layer[j]] in ROAD and self.close[i]):
                 continue
-            up = height(LAYERS[self.layer[i]], np.array([a, b]))
-            down = height(LAYERS[self.layer[j]], np.array([a, b]))
+            up = height(LAYERS[self.layer[i]], np.array([a, b]), self.close[i])
+            down = height(LAYERS[self.layer[j]], np.array([a, b]), self.close[j])
             if (up - down).max() > 0.012:
                 skirts[self.layer[i]].append((a, b, up, np.minimum(down, up) - 0.02))
         for k, name in enumerate(LAYERS):
             pts, tris, count = [], [], 0
             mine = np.where(self.layer == k)[0]
-            for i in sorted(mine, key=lambda i: (not self.close[i], *block[i])):
+            for i in sorted(mine, key=lambda i: (self.zone[i], *block[i])):
                 p = self.faces[i]
                 rings = [np.asarray(r.coords)[:-1] for r in (p.exterior, *p.interiors)]
                 xy = np.vstack(rings)
@@ -166,7 +176,7 @@ class Ground:
                 size = (b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (c[:, 0] - a[:, 0])
                 t[size < 0] = t[size < 0][:, ::-1]
                 t = t[np.abs(size) > 1e-7]
-                pts.append(np.column_stack([xy[:, 0], height(name, xy), -xy[:, 1]]))
+                pts.append(np.column_stack([xy[:, 0], height(name, xy, self.close[i]), -xy[:, 1]]))
                 tris.append(t + count)
                 count += len(xy)
             for a, b, up, down in skirts.get(k, []):
@@ -190,7 +200,7 @@ class Ground:
 
 
 def sand_height(sand, water):
-    """From the edge of the paved ground up to a low crest and down to under the water."""
+    """From the edge of the paved ground up to a low crest and down to under the water; at the edge of the square down to the flat sand around it."""
     dry = sand.boundary.difference(water.buffer(0.6)) if not water.is_empty else sand.boundary
     shapely.prepare(dry)
 
@@ -201,5 +211,6 @@ def sand_height(sand, water):
         s = np.clip(inland / 14.0, 0, 1)
         up = 0.14 + 0.36 * s * s * (3 - 2 * s) * (0.75 + 0.25 * np.sin(xy[:, 0] / 9.0) * np.cos(xy[:, 1] / 11.0))
         w = np.clip(wet / 30.0, 0, 1)
-        return np.round(-0.30 + (up + 0.30) * w * (2 - w), 3)
+        e = np.clip((NEAR - np.abs(xy).max(1)) / 60.0, 0, 1)
+        return np.round((-0.30 + (up + 0.30) * w * (2 - w)) * e * e * (3 - 2 * e), 3)
     return f
