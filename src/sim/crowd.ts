@@ -116,9 +116,11 @@ export class Crowd {
     return clamp(Math.floor((z + this.half) / CELL), 0, this.cols - 1) * this.cols + clamp(Math.floor((x + this.half) / CELL), 0, this.cols - 1)
   }
 
-  add(x: number, z: number, armed: boolean): Person {
-    const { rng } = this, id = this.list.length
-    const kinds = this.sizes.avatars.map((a, i) => (a === armed || !armed ? i : -1)).filter((i) => i >= 0)
+  /** `geared`: rather a man with a chest rig than one who looks like everybody else. */
+  add(x: number, z: number, armed: boolean, geared = false): Person {
+    const { rng } = this, id = this.list.length, able = (want: (a: Sizes['avatars'][number]) => boolean) => this.sizes.avatars.map((a, i) => (want(a) ? i : -1)).filter((i) => i >= 0)
+    let kinds = able((a) => (armed ? a.armed && a.geared === geared : !a.geared))
+    if (!kinds.length) kinds = able((a) => a.armed || !armed)
     const p: Person = {
       id, x, y: this.world.ground.height(x, z), z, heading: rng.range(-3.1, 3.1), speed: 0, seed: rng.next(), avatar: rng.pick(kinds.length ? kinds : [0]), prop: 0,
       armed, alive: true, visible: true, clip: CLIP.idle, phase: rng.range(0, 5),

@@ -407,11 +407,11 @@ export class Traffic {
     if (near === Infinity) { c.sideTo = c.kind === KIND.bus && c.stop >= 0 ? 0.5 : 0; return }
     const gap = near - c.length / 2 - 4.5
     this.limit = Math.min(this.limit, c.speed > 4.5 ? -2 : PULL)
-    const clear = Math.abs(c.tail - shift) < 0.5 && Math.abs(c.side - shift) < 0.5
+    const clear = Math.abs(c.side - shift) < 0.5 // the back follows the front
     if (shift < -0.9 && gap > -2 && !clear && c.still < 16 && this.oncoming(c, near + 8)) { this.halt(c, gap - 2); return }
     if (gap < 9) c.sideTo = shift
-    if (!clear && gap < 1.5) this.follow(c, Math.max(gap + 3, 0.6), 0, 1.2)
-    if (Math.abs(c.side - shift) > 0.4 && gap < 2 && c.speed < 1) this.limit = Math.max(this.limit, 0.7) // rolls while it steers out
+    // close behind it: at a walking pace, so that it can still steer out
+    if (!clear && gap < 1.5 && c.speed > 0.9) this.follow(c, Math.max(gap + 3, 0.6), 0, 1.2)
   }
 
   private oncoming(c: Car, reach: number): boolean {

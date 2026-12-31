@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import type { Range } from './pieces.ts'
 
 export type RGB = readonly [number, number, number]
 
@@ -34,7 +35,7 @@ export class MeshWriter {
   /** 0..1, how dirty the house is as a whole */
   grime = 1
 
-  reset(): void { this.count = 0; this.indices = 0; this.dirt = 0; this.ao = 1; this.warm = 0; this.e2 = 0; this.e3 = 0; this.grime = 1 }
+  reset(): void { this.count = 0; this.indices = 0; this.fromIndex = 0; this.fromVertex = 0; this.dirt = 0; this.ao = 1; this.warm = 0; this.e2 = 0; this.e3 = 0; this.grime = 1 }
 
   paint(material: number, colour: RGB, kind = 0, seed = 0): this {
     this.m = material; this.k = kind; this.s0 = seed & 255; this.s1 = (seed >> 8) & 255
@@ -85,11 +86,25 @@ export class MeshWriter {
     const old = this.index; this.index = new Uint32Array(this.icap); this.index.set(old)
   }
 
+  private fromIndex = 0
+  private fromVertex = 0
+  /** what has been written since the last call, as one piece of the whole */
+  piece(): Range {
+    const start = this.fromIndex, p = this.position
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, z0 = Infinity, z1 = -Infinity
+    for (let i = this.fromVertex * 3; i < this.count * 3; i += 3) {
+      const x = p[i]!, y = p[i + 1]!, z = p[i + 2]!
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z
+    }
+    const empty = this.fromVertex === this.count
+    this.fromIndex = this.indices; this.fromVertex = this.count
+    return empty ? { start, count: 0, x: 0, y: 0, z: 0, r: 0 } : { start, count: this.indices - start, x: (x0 + x1) / 2, y: (y0 + y1) / 2, z: (z0 + z1) / 2, r: Math.hypot(x1 - x0, y1 - y0, z1 - z0) / 2 }
+  }
+
   /** positions alone, for shadows */
   bare(): THREE.BufferGeometry {
     const g = new THREE.BufferGeometry()
     g.setAttribute('position', new THREE.BufferAttribute(this.position.slice(0, this.count * 3), 3)); g.setIndex(new THREE.BufferAttribute(this.index.slice(0, this.indices), 1))
-    g.computeBoundingBox(); g.boundingSphere = g.boundingBox!.getBoundingSphere(new THREE.Sphere())
     return g
   }
 

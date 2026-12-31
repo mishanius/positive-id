@@ -20,24 +20,26 @@ class Crossing:
         self.middle = Point((ends[0][0] + ends[1][0]) / 2, (ends[0][1] + ends[1][1]) / 2)
 
 
-def cast(asphalt, islands, p: Point, n) -> list[tuple] | None:
-    """The road parts under a straight line through p, going on through refuges in the middle."""
-    far = 34.0
+def cast(asphalt, islands, p: Point, n, longest=99.0, alone=False) -> tuple[list[tuple], tuple[float, float]] | None:
+    """The road parts under a straight line through p, going on over refuges in the middle while the next part is no longer than
+    `longest`. Also how much raised ground follows at the two ends."""
+    far = 42.0
     ray = LineString([(p.x - n[0] * far, p.y - n[1] * far), (p.x + n[0] * far, p.y + n[1] * far)])
-    pieces = sorted((ray.project(Point(g.coords[0])), ray.project(Point(g.coords[-1]))) for g in lines(ray.intersection(asphalt)))
-    pieces = [(min(q), max(q)) for q in pieces]
+    pieces = sorted(sorted((ray.project(Point(g.coords[0])), ray.project(Point(g.coords[-1])))) for g in lines(ray.intersection(asphalt)))
     here = next((i for i, (a, b) in enumerate(pieces) if a - 0.01 <= far <= b + 0.01), None)
     if here is None:
         return None
     first = last = here
-    linked = lambda i: 0.8 < pieces[i + 1][0] - pieces[i][1] < 13 and islands.distance(ray.interpolate((pieces[i + 1][0] + pieces[i][1]) / 2)) < 0.3
-    while first > 0 and linked(first - 1):
+    size = lambda i: pieces[i][1] - pieces[i][0]
+    linked = lambda i: 0.8 < pieces[i + 1][0] - pieces[i][1] < 17 and islands.distance(ray.interpolate((pieces[i + 1][0] + pieces[i][1]) / 2)) < 0.3
+    while not alone and first > 0 and linked(first - 1) and size(first - 1) <= longest:
         first -= 1
-    while last < len(pieces) - 1 and linked(last):
+    while not alone and last < len(pieces) - 1 and linked(last) and size(last + 1) <= longest:
         last += 1
     if pieces[first][0] < 0.5 or pieces[last][1] > 2 * far - 0.5:
         return None
-    return [(ray.interpolate(a).coords[0], ray.interpolate(b).coords[0]) for a, b in pieces[first:last + 1]]
+    room = (pieces[first][0] - pieces[first - 1][1] if first else 99.0, pieces[last + 1][0] - pieces[last][1] if last + 1 < len(pieces) else 99.0)
+    return [(ray.interpolate(a).coords[0], ray.interpolate(b).coords[0]) for a, b in pieces[first:last + 1]], room
 
 
 def find(net, asphalt, islands, walls) -> list[Crossing]:
@@ -71,8 +73,8 @@ def find(net, asphalt, islands, walls) -> list[Crossing]:
                 good = True
                 for k in (0.0, LENGTH + 0.6):
                     q, d = line.interpolate(s + k), tangent(line, s + k)
-                    c = cast(asphalt, islands, q, (d[1], -d[0]))
-                    own = next(((u, v) for u, v in c or [] if LineString([u, v]).distance(q) < 0.05), None)
+                    c = cast(asphalt, islands, q, (d[1], -d[0]), alone=True)
+                    own = c[0][0] if c else None
                     if own is None or abs(math.dist(own[0], own[1]) - 2 * half) > 0.8:
                         good = False
                         break
@@ -81,6 +83,9 @@ def find(net, asphalt, islands, walls) -> list[Crossing]:
                     break
             if found:
                 wanted.append((1, -r.rank, r, found, line))
+        # slip lanes that no straight line has reached
+        if r.rank in (4, 6) and a.line.length < 90:
+            wanted.append((1.5, -r.rank, r, a.line.length / 2, a.line))
         # long blocks get one in the middle
         if a.line.length > 190 and r.rank >= 3:
             wanted.append((2, -r.rank, r, a.line.length / 2, a.line))
@@ -91,20 +96,23 @@ def find(net, asphalt, islands, walls) -> list[Crossing]:
     def lay(level, r, at, line, apart=18.0) -> Crossing | None:
         """A crossing at this place, if kerbs, houses and the other crossings allow it."""
         q, d = line.interpolate(at), tangent(line, at)
-        parts = cast(asphalt, islands, q, (d[1], -d[0]))
-        if not parts or len(parts) > 3:
+        longest = 1.5 * r.width + 1.5
+        found = cast(asphalt, islands, q, (d[1], -d[0]), longest, r.rank in (4, 6))
+        if not found or len(found[0]) > 5:       # up to two carriageways and a slip lane on either side
             return None
+        parts, room = found
         sizes = [math.dist(a, b) for a, b in parts]
-        if min(sizes) < 2.4 or max(sizes) > 15.5 or max(sizes) > 1.5 * r.width + 1.5:
+        if min(sizes) < 2.4 or max(sizes) > min(15.5, longest) or min(room) < 1.0:
             return None
         n = np.array([d[1], -d[0]])
-        ends = (tuple(np.array(parts[0][0]) - n * BEHIND), tuple(np.array(parts[-1][1]) + n * BEHIND))
+        ends = (tuple(np.array(parts[0][0]) - n * min(BEHIND, room[0] / 2)), tuple(np.array(parts[-1][1]) + n * min(BEHIND, room[1] / 2)))
         whole = LineString(ends)
         if whole.distance(walls) < 0.3 or not CLOSE.buffer(-4).contains(whole):
             return None
         for c in out:
             bent = abs(c.along[0] * d[1] - c.along[1] * d[0])
-            if c.line.distance(whole) < (3.0 if bent > 0.5 else apart) or (level == 2 and c.middle.distance(whole) < 60):
+            slip = (r.rank in (4, 6)) + (c.road.rank in (4, 6))       # one crossing for a slip lane, and it may end near the big one
+            if c.line.distance(whole) < (1.0 if slip == 1 else 25.0 if slip == 2 and bent < 0.8 else 3.0 if bent > 0.5 else apart) or (level == 2 and c.middle.distance(whole) < 60):
                 return None
         return Crossing(parts, ends, r, q, d)
 
@@ -117,7 +125,7 @@ def find(net, asphalt, islands, walls) -> list[Crossing]:
 
 def tie(net, asphalt, islands, out, lay) -> list[Crossing]:
     """Every block that streets close in gets a crossing to its neighbours, until all blocks hang together."""
-    blocks = [p for p in polygons(CLOSE.difference(asphalt)) if p.area > 60 and not islands.buffer(0.1).contains(p.representative_point())]
+    blocks = [p for p in polygons(CLOSE.difference(asphalt)) if p.area > 3]
     tree = shapely.STRtree(blocks)
     group = list(range(len(blocks)))
 
@@ -128,18 +136,23 @@ def tie(net, asphalt, islands, out, lay) -> list[Crossing]:
         return i
 
     def sides(c) -> list[int]:
-        return [int(k[0]) for e in c.ends if len(k := tree.query(Point(e), predicate='within'))]
-    for c in out:
+        """The pieces of raised ground at both ends, and the refuges between."""
+        between = [((a[1][0] + b[0][0]) / 2, (a[1][1] + b[0][1]) / 2) for a, b in zip(c.parts, c.parts[1:])]
+        return [int(k[0]) for e in (c.ends[0], c.ends[1], *between) if len(k := tree.query(Point(e), predicate='within'))]
+
+    def unite(c) -> None:
         s = sides(c)
-        if len(s) == 2:
-            group[top(s[0])] = top(s[1])
+        for k in s[1:]:
+            group[top(s[0])] = top(k)
+    for c in out:
+        unite(c)
     arms = sorted((a for a in net.arms if a.forward and a.road.rank >= 2 and not a.road.ring and a.line.length > 12), key=lambda a: (a.road.rank, -a.line.length))
     for a in arms:
         for share in (0.5, 0.35, 0.65, 0.22, 0.78):
             c = lay(3, a.road, a.line.length * share, a.line, 6.0)
             s = sides(c) if c else []
-            if len(s) == 2 and top(s[0]) != top(s[1]):
-                group[top(s[0])] = top(s[1])
+            if len(s) >= 2 and top(s[0]) != top(s[1]):
+                unite(c)
                 out.append(c)
                 break
     return out

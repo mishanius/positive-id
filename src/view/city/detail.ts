@@ -1,8 +1,8 @@
 /** A house with everything on it, for when it fills the picture: every window is set into the wall, every balcony can be looked into. */
-import { isClosed, K, shutterDown, type Column, type Design, type Wall } from './design.ts'
+import { isClosed, K, shutterDown, SHUTTERS, shutterTone, type Column, type Design, type Wall } from './design.ts'
 import { Frame, MAT, type MeshWriter, type RGB } from './mesh.ts'
 import { hash, part } from './rand.ts'
-import { roof } from './roof.ts'
+import { roof, yard } from './roof.ts'
 
 const DARK: RGB = [0.16, 0.16, 0.17]
 const TILE: RGB = [0.72, 0.67, 0.58]
@@ -15,7 +15,7 @@ const GREEN: RGB[] = [[0.3, 0.38, 0.2], [0.36, 0.45, 0.22], [0.26, 0.34, 0.2]]
 export function detail(w: MeshWriter, d: Design): void {
   w.grime = d.style.grime
   for (const wall of d.walls) facade(w, d, wall)
-  roof(w, d, true)
+  roof(w, d, true); yard(w, d, 'near')
 }
 
 /** paint of the wall itself on this floor */
@@ -32,7 +32,7 @@ function facade(w: MeshWriter, d: Design, wall: Wall): void {
   // the wall round the roof
   skin(w, d, floors, false)
   f.y = 0
-  if (d.b.roof !== 'tiled') f.front(0, d.deck, L, d.b.h - 0.05, 0, 0.35, 0.75)
+  if (!d.tiled) f.front(0, d.deck, L, d.b.h - 0.05, 0, 0.35, 0.75)
   if (wall.hidden) { f.front(0, -0.3, L, d.deck, 0, 0.3, 0.3); return }
 
   f.y = d.base
@@ -46,12 +46,17 @@ function facade(w: MeshWriter, d: Design, wall: Wall): void {
   f.y = d.deck
   balconies(f, d, wall, floors)
 
-  // rain pipes
+  // drain pipes: dark plastic beside the balconies, where kitchens and baths are, painted over elsewhere; thin cables and gas pipes
   f.y = 0
   for (let c = 1; c < wall.up.length; c++) {
-    const a = wall.up[c - 1]!, b = wall.up[c]!
-    if (a.kind === K.balcony || b.kind === K.balcony || (a.seed & 7) !== 0 || wall.low[c]!.kind === K.open) continue
-    w.dirt = 0.3; w.paint(MAT.plaster, s.wall); f.box(b.u0 - 0.05, b.u0 + 0.05, -0.2, d.deck - 0.1, 0, 0.1); w.dirt = 0
+    const a = wall.up[c - 1]!, b = wall.up[c]!, edge = (a.kind === K.balcony) !== (b.kind === K.balcony), dice = hash(b.seed, 77)
+    if (wall.low[c]!.kind === K.open || wall.low[c - 1]!.kind === K.open || floors < 2 || (a.kind === K.balcony && b.kind === K.balcony)) continue
+    if (part(dice, 0) > (edge ? (s.mixed ? 0.62 : 0.3) : 0.16)) continue
+    const u = b.u0 + (edge ? (b.kind === K.balcony ? -0.12 : 0.12) : 0), top = d.deck - 0.15, r = edge ? 0.055 : 0.045
+    if (edge && part(dice, 1) < 0.55) w.paint(MAT.metal, [0.36, 0.37, 0.38]); else w.paint(MAT.plaster, s.wall)
+    w.dirt = 0.35; f.box(u - r, u + r, -0.2, top, 0.02, 0.02 + 2 * r)
+    if (s.mixed && part(dice, 2) < 0.5) { w.paint(MAT.metal, [0.8, 0.8, 0.78]); f.front(u + 0.13, 2.2, u + 0.155, top, 0.03); f.right(u + 0.155, 0, 0.03, 2.2, top) }
+    w.dirt = 0
   }
 }
 
@@ -111,8 +116,8 @@ function window(f: Frame, d: Design, a0: number, b0: number, a1: number, b1: num
     f.top(a0 - 0.05, a1 + 0.05, -depth, 0.05, b0 + 0.03, b0 + 0.012); f.front(a0 - 0.05, b0 - 0.025, a1 + 0.05, b0 + 0.012, 0.05)
     w.dirt = 0
   }
-  const g = 0.055 - depth, old = d.style.mixed && part(hash(h, 3), 0) < 0.3
-  const frame: RGB = old ? [0.6, 0.61, 0.62] : s.frame
+  const g = 0.055 - depth, odd = hash(h, 3)
+  const frame: RGB = s.mixed && part(odd, 0) < 0.4 ? ([[0.6, 0.61, 0.62], [0.32, 0.24, 0.18], [0.86, 0.86, 0.84]] as RGB[])[odd % 3]! : s.frame
   w.paint(MAT.metal, frame); w.ao = 0.85 * e
   const b = wide > 1 ? 0.055 : 0.045
   f.ring(a0, b0, a1, b1, a0 + b, b0 + b, a1 - b, b1 - b, g, 0)
@@ -126,16 +131,21 @@ function window(f: Frame, d: Design, a0: number, b0: number, a1: number, b1: num
   const down = shutterDown(h)
   if (down <= 0) return
   const y = b1 - down * (b1 - b0 - 0.02)
-  w.paint(MAT.shutter, s.mixed && part(h, 3) < 0.35 ? [0.74, 0.72, 0.66] : s.shutter, 0, h); w.dirt = 0.25
+  const tone = SHUTTERS[shutterTone(s, h)]!
+  w.paint(MAT.shutter, tone, 0, h & 0xffff); w.dirt = 0.25
   f.front(a0 + 0.02, y, a1 - 0.02, b1, g + 0.045)
-  w.paint(MAT.metal, s.shutter); f.front(a0 + 0.02, y - 0.035, a1 - 0.02, y + 0.012, g + 0.052)
+  w.paint(MAT.metal, tone); f.front(a0 + 0.02, y - 0.035, a1 - 0.02, y + 0.012, g + 0.052)
   w.dirt = 0
 }
 
-/** Glass that knows where it is in its window: aExt zw run from 0 to 1 over the pane. */
 function pane(f: Frame, u0: number, v0: number, u1: number, v1: number, d: number, kind: number, h: number): void {
+  f.w.paint(MAT.glass, [0.5, 0.5, 0.5], kind, h & 0xffff); f.w.dirt = 0
+  panel(f, u0, v0, u1, v1, d)
+}
+
+/** A face that knows where it is in itself: aExt zw run from 0 to 1 over it. */
+function panel(f: Frame, u0: number, v0: number, u1: number, v1: number, d: number): void {
   const { w } = f, x0 = f.x(u0, d), z0 = f.z(u0, d), x1 = f.x(u1, d), z1 = f.z(u1, d)
-  w.paint(MAT.glass, [0.5, 0.5, 0.5], kind, h & 0xffff); w.dirt = 0
   w.e2 = 0; w.e3 = 0; const i = w.add(x0, f.y + v0, z0, f.nx, 0, f.nz, u0, v0)
   w.e2 = 1; w.add(x1, f.y + v0, z1, f.nx, 0, f.nz, u1, v0)
   w.e3 = 1; w.add(x1, f.y + v1, z1, f.nx, 0, f.nz, u1, v1)
@@ -159,7 +169,7 @@ function airConditioner(f: Frame, u: number, v: number, sill: number): void {
   w.paint(MAT.ac, [0.83, 0.82, 0.78], 0); w.warm = 0.55; w.dirt = 0.3
   f.top(u, u + 0.8, 0.12, 0.42, v + 0.56); f.left(u, 0.12, 0.42, v, v + 0.56); f.right(u + 0.8, 0.12, 0.42, v, v + 0.56)
   w.paint(MAT.ac, [0.83, 0.82, 0.78], 1); w.warm = 0.9
-  f.front(u, v, u + 0.8, v + 0.56, 0.42)
+  panel(f, u, v, u + 0.8, v + 0.56, 0.42)
   w.warm = 0; w.dirt = 0.2
   w.paint(MAT.metal, [0.8, 0.79, 0.75]); f.box(u + 0.84, u + 0.89, v + 0.1, sill + 0.25, 0, 0.045)
   w.dirt = 0
@@ -286,7 +296,16 @@ function balconyFront(f: Frame, d: Design, u0: number, u1: number, D: number, op
 
 /** What stands about on a balcony. */
 function things(f: Frame, d: Design, u0: number, u1: number, D: number, h: number): void {
-  const w = f.w, wide = u1 - u0
+  const w = f.w, wide = u1 - u0, more = hash(h, 15)
+  if (d.style.mixed && part(more, 0) < 0.45) airConditioner(f, part(more, 1) < 0.5 ? u0 + 0.1 : u1 - 0.95, 1.55, 2.2)
+  if (part(more, 2) < 0.3) {
+    // towels and sheets over the rail
+    let u = u0 + 0.3 + wide * 0.4 * part(more, 3)
+    for (let i = 0; i < 1 + (more & 3) && u < u1 - 0.7; i++) {
+      const g = hash(more, i), size = 0.4 + 0.5 * part(g, 0), long = 0.35 + 0.45 * part(g, 1)
+      w.paint(MAT.cloth, CLOTH[g % CLOTH.length]!, 0, g & 0xffff); f.front(u, 1.06 - long, u + size, 1.06, D + 0.035); f.top(u, u + size, D - 0.13, D + 0.035, 1.065); u += size + 0.08
+    }
+  }
   if (part(h, 1) < 0.13) {
     // a blind against the sun
     w.paint(MAT.awning, AWNING[h % AWNING.length]!, h & 1); const v = 1.05 + 0.9 * part(h, 2)

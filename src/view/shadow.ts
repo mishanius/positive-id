@@ -1,7 +1,8 @@
 /**
- * The sun's shadow in two maps. The fine one covers just the piece of ground under the cross: at the narrow end a texel is smaller
- * than a centimetre, so a shadow shows an arm and what is in the hand. The second one covers everything else that the camera sees,
- * up to the roofs. Both move in whole texels and change size in steps, so that no edge swims while the camera moves.
+ * The sun's shadow. One map covers everything the camera sees, from the ground to the highest wall or roof in the picture: at the narrow
+ * end a texel is about a centimetre, so a shadow shows an arm and what is in the hand. Only where a tower stands in a narrow picture would
+ * that be too coarse: then this map covers just the ground under the cross and what stands low, and a second one takes the rest.
+ * Both move in whole texels and change size in steps, so that no edge swims while the camera moves.
  */
 import * as THREE from 'three'
 import type { CameraState } from '../contracts.ts'
@@ -62,11 +63,41 @@ export class SunShadow {
   private fine: Map
   private wide: Map
 
-  /** from far up both maps would show the same: then the fine one covers everything alone */
+  /** the fine map is good enough for everything in the picture */
   private alone = false
 
   /** nothing in the city is higher */
   roof = 150
+  /** houses as upright posts: x, z, radius, height */
+  private posts = new Float32Array(0)
+
+  /** outlines (x0, z0, x1, z1 …) and heights of all houses */
+  know(houses: { p: number[]; h: number }[]): void {
+    this.roof = houses.reduce((h, b) => Math.max(h, b.h), 60) + 8
+    this.posts = Float32Array.from(houses.flatMap(({ p, h }) => {
+      let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity
+      for (let i = 0; i < p.length; i += 2) { x0 = Math.min(x0, p[i]!); x1 = Math.max(x1, p[i]!); z0 = Math.min(z0, p[i + 1]!); z1 = Math.max(z1, p[i + 1]!) }
+      return [(x0 + x1) / 2, (z0 + z1) / 2, Math.hypot(x1 - x0, z1 - z0) / 2, h]
+    }))
+  }
+
+  /** the highest point of a house inside the picture; trees and lamps are lower than the least it gives */
+  private highest(): number {
+    let top = 14
+    const { posts } = this
+    for (let i = 0; i < posts.length; i += 4) {
+      const x = posts[i]!, z = posts[i + 1]!, r = posts[i + 2]!, h = posts[i + 3]! + 1.5
+      if (h <= top) continue
+      let from = 0, to = h
+      for (const { normal: n, constant } of planes.planes) {
+        const d = n.x * x + n.z * z + constant + r
+        if (n.y > 1e-6) from = Math.max(from, -d / n.y); else if (n.y < -1e-6) to = Math.min(to, -d / n.y); else if (d < 0) to = -1
+        if (to < from) break
+      }
+      if (to >= from) top = Math.max(top, to)
+    }
+    return top
+  }
 
   constructor(size: number) { this.fine = new Map(size); this.wide = new Map(size / 2) }
 
@@ -92,14 +123,16 @@ export class SunShadow {
   }
   private readonly box = [0, 0, 0, 0]
 
-  /** call it before anybody decides what to draw */
-  fit(camera: THREE.PerspectiveCamera, state: CameraState): void {
+  /** call it before anybody decides what to draw; `lines`: height of the picture in dots */
+  fit(camera: THREE.PerspectiveCamera, state: CameraState, lines: number): void {
     const sun = shared.sfSunDir.value
     right.set(0, 1, 0).cross(sun).normalize()
     up.copy(sun).cross(right)
     const y = state.target[1], distance = camera.position.distanceTo(point.fromArray(state.target))
     const steep = Math.max((camera.position.y - y) / distance, 0.2), field = (2 * distance * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) / steep
     const rise = Math.max(sun.y, 0.06), b = this.box
+    planes.setFromProjectionMatrix(both.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem)
+    planes.planes.forEach((p, i) => { sight.planes.set([p.normal.x, p.normal.y, p.normal.z, p.constant], i * 4) })
 
     // along the light: from under the lowest thing that can be seen to the highest that can stand in the sun
     const span = (low: number, high: number, m: Map) => {
@@ -108,18 +141,21 @@ export class SunShadow {
       const lowest = (low - Math.max(b[2]! * up.y, b[3]! * up.y)) / rise, highest = (this.roof - Math.min(b[2]! * up.y, b[3]! * up.y)) / rise
       m.fit(b[0]!, b[1]!, b[2]!, b[3]!, lowest - 4, Math.min(highest + 4, lowest + 4000))
     }
-    this.alone = field > 260
-    span(this.alone ? -2 : Math.max(y - Math.min(3 + field * 0.1, 40), -2), this.alone ? this.roof : Math.min(y + Math.max(5, field * 0.3), this.roof), this.fine)
-    span(-2, this.roof, this.wide)
+    const top = this.highest()
+    this.bounds(camera, -2, top, b)
+    this.alone = field > 260 || Math.max(b[1]! - b[0]!, b[3]! - b[2]!) / this.fine.size < (1.5 * field * steep) / lines
+    if (this.alone) span(-2, top, this.fine)
+    else {
+      span(Math.max(y - Math.min(3 + field * 0.1, 40), -2), Math.min(y + Math.max(5, field * 0.3), this.roof), this.fine)
+      span(-2, this.roof, this.wide)
+      this.wide.aim(right, up, sun, shared.sfShadowM.value[1]!, shared.sfShadowP.value[1]!)
+    }
     this.fine.aim(right, up, sun, shared.sfShadowM.value[0]!, shared.sfShadowP.value[0]!)
-    this.wide.aim(right, up, sun, shared.sfShadowM.value[1]!, shared.sfShadowP.value[1]!)
     if (this.alone) shared.sfShadowM.value[1]!.makeScale(0, 0, 0).setPosition(9, 9, 0)
     shared.sfShadowAxes.value.set(right.x, right.y, right.z, up.x, up.y, up.z, sun.x, sun.y, sun.z)
     shared.sfShadowA.value = this.fine.target.depthTexture
-    shared.sfShadowB.value = this.wide.target.depthTexture
+    shared.sfShadowB.value = (this.alone ? this.fine : this.wide).target.depthTexture
 
-    planes.setFromProjectionMatrix(both.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem)
-    planes.planes.forEach((p, i) => { sight.planes.set([p.normal.x, p.normal.y, p.normal.z, p.constant], i * 4) })
     sight.axes.set([right.x, right.y, right.z, up.x, up.y, up.z, sun.x, sun.y, sun.z])
     const w = this.alone ? this.fine : this.wide
     sight.box.set([w.u, w.v, w.halfU, w.halfV, w.low, w.high])

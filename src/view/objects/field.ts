@@ -4,10 +4,16 @@
  */
 import * as THREE from 'three'
 import { needed } from '../surface.ts'
+import { Budget } from './files.ts'
 
+export interface Level {
+  geometry: THREE.BufferGeometry; material: THREE.Material; depth: THREE.Material
+  /** a simpler shape that throws the shadow; without it the level throws its own */
+  thrower?: THREE.BufferGeometry
+}
 export interface Model {
-  /** finest first; a level may be null: then nothing is drawn */
-  levels: ({ geometry: THREE.BufferGeometry; material: THREE.Material; depth: THREE.Material } | null)[]
+  /** finest first; a level may be null: then nothing is drawn. Models that share the same level object are drawn in one call */
+  levels: (Level | null)[]
   /** pixels a metre from which each level is drawn; under the last one nothing is */
   from: number[]
   /** a ball around it at scale 1: height of the middle, radius */
@@ -19,7 +25,7 @@ export type Thing = [x: number, y: number, z: number, turn: number, scale: numbe
 const BLOCK = 100
 /** from this scale on every single thing is tested, below it whole blocks are taken */
 const SINGLE = 3
-interface List { mesh: THREE.Mesh; geometry: THREE.InstancedBufferGeometry; data: THREE.InstancedInterleavedBuffer; count: number; mark: number; sent: number; triangles: number }
+interface List { meshes: THREE.Mesh<THREE.InstancedBufferGeometry>[]; data: THREE.InstancedInterleavedBuffer; count: number; mark: number; sent: number; triangles: number }
 interface Block { x: number; y: number; z: number; r: number; first: number; count: number }
 
 export class Field {
@@ -27,12 +33,15 @@ export class Field {
   private readonly lists: (List | null)[][]
   private readonly flat: List[] = []
   private readonly blocks: Block[] = []
-  /** 8 numbers for each thing, block by block: x, y, z, turn, scale, seed, model, 0 */
+  /** 8 numbers for each thing, block by block: x, y, z, turn, scale, seed, model, 0; the shader sees them as aPlace and aLook */
   private readonly all: Float32Array
-  private stretch = 1
+  private readonly budget: Budget
+  /** for each model the triangles of its levels */
+  private readonly weight: number[][]
 
   /** `budget`: triangles in one picture; over it the simpler levels come sooner */
-  constructor(private readonly models: Model[], things: Thing[], private readonly budget: number, name: string) {
+  constructor(private readonly models: Model[], things: Thing[], limit: number, name: string) {
+    this.budget = new Budget(limit)
     const byBlock = new Map<string, Thing[]>()
     for (const t of things) { const k = `${Math.floor(t[0] / BLOCK)},${Math.floor(t[2] / BLOCK)}`, list = byBlock.get(k); if (list) list.push(t); else byBlock.set(k, [t]) }
     this.all = new Float32Array(things.length * 8)
@@ -46,56 +55,84 @@ export class Field {
       }
       this.blocks.push({ x: (lo[0]! + hi[0]!) / 2, y: (lo[1]! + hi[1]!) / 2, z: (lo[2]! + hi[2]!) / 2, r: Math.hypot(hi[0]! - lo[0]!, hi[1]! - lo[1]!, hi[2]! - lo[2]!) / 2, first, count: list.length })
     }
+    const made = new Map<object, List>()
     this.lists = models.map((m, i) => m.levels.map((level) => {
       if (!level) return null
-      const geometry = new THREE.InstancedBufferGeometry(); geometry.index = level.geometry.index
-      for (const [k, a] of Object.entries(level.geometry.attributes)) geometry.setAttribute(k, a)
-      const mesh = new THREE.Mesh(geometry, level.material); mesh.name = `${name} ${i}`; mesh.frustumCulled = false; mesh.castShadow = true; mesh.customDepthMaterial = level.depth; mesh.visible = false
-      const l: List = { mesh, geometry, data: null as unknown as THREE.InstancedInterleavedBuffer, count: 0, mark: 0, sent: 0, triangles: level.geometry.index!.count / 3 }
-      this.room(l, 32); this.flat.push(l); this.object.add(mesh)
+      const known = made.get(level)
+      if (known) return known
+      const meshes = (level.thrower ? [level.geometry, level.thrower] : [level.geometry]).map((shape, k) => {
+        const geometry = new THREE.InstancedBufferGeometry(); geometry.index = shape.index; geometry.instanceCount = 0
+        // three asks for it when it sorts; the corners may be gone from memory by then
+        geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e5)
+        for (const [name, a] of Object.entries(shape.attributes)) geometry.setAttribute(name, a)
+        const mesh = new THREE.Mesh(geometry, level.material); mesh.name = `${name} ${i}`; mesh.frustumCulled = false; mesh.visible = false; mesh.customDepthMaterial = level.depth
+        // the simpler shape is drawn from the sun only (shadow.ts looks at layer 1)
+        mesh.castShadow = k === 1 || !level.thrower; if (k === 1) mesh.layers.set(1)
+        this.object.add(mesh)
+        return mesh
+      })
+      const l: List = { meshes, data: null as unknown as THREE.InstancedInterleavedBuffer, count: 0, mark: 0, sent: 0, triangles: level.geometry.index!.count / 3 }
+      this.room(l, 32); this.flat.push(l); made.set(level, l)
       return l
     }))
+    this.weight = this.lists.map((levels) => levels.map((l) => l?.triangles ?? 0))
   }
 
   private room(l: List, n: number): void {
     const to = new Float32Array(n * 8)
     if (l.data) to.set(l.data.array as Float32Array)
     l.data = new THREE.InstancedInterleavedBuffer(to, 8, 1); l.data.setUsage(THREE.DynamicDrawUsage); l.sent = 0
-    l.geometry.setAttribute('aPlace', new THREE.InterleavedBufferAttribute(l.data, 4, 0)); l.geometry.setAttribute('aLook', new THREE.InterleavedBufferAttribute(l.data, 4, 4))
-    ;(l.geometry as { _maxInstanceCount?: number })._maxInstanceCount = undefined
+    for (const { geometry } of l.meshes) {
+      geometry.setAttribute('aPlace', new THREE.InterleavedBufferAttribute(l.data, 4, 0)); geometry.setAttribute('aLook', new THREE.InterleavedBufferAttribute(l.data, 4, 4))
+      ;(geometry as { _maxInstanceCount?: number })._maxInstanceCount = undefined
+    }
   }
 
+  /** blocks in the picture, with how large they appear; filled anew for every picture */
+  private readonly near: { block: Block; seen: number; scale: number }[] = []
+
   update(camera: THREE.PerspectiveCamera, pixelsPerMetre: (distance: number) => number): void {
-    const eye = camera.position, all = this.all
+    const eye = camera.position, { all, near, budget, models, weight } = this
     for (const l of this.flat) { l.count = 0; l.mark = 17 }
-    let triangles = 0
+    near.length = 0; budget.clear()
     for (const b of this.blocks) {
-      const block = needed(b.x, b.y, b.z, b.r)
-      if (!block) continue
-      const scale = pixelsPerMetre(Math.hypot(b.x - eye.x, b.y - eye.y, b.z - eye.z)), coarse = scale / this.stretch
+      const seen = needed(b.x, b.y, b.z, b.r)
+      if (!seen) continue
+      const scale = pixelsPerMetre(Math.hypot(b.x - eye.x, b.y - eye.y, b.z - eye.z))
+      near.push({ block: b, seen, scale })
       for (let i = b.first; i < b.first + b.count; i++) {
-        const o = i * 8, model = all[o + 6]!, m = this.models[model]!, size = all[o + 4]!
-        let seen: number = block
-        if (scale > SINGLE) { seen = needed(all[o]!, all[o + 1]! + m.middle * size, all[o + 2]!, m.radius * size); if (!seen) continue }
-        let level = 0
-        while (level < m.from.length && coarse < m.from[level]!) level++
+        const see = scale > SINGLE ? this.seen(i) : seen
+        if (see) { const model = all[i * 8 + 6]!; budget.count(scale, models[model]!.from, weight[model]!, see === 1 ? 1 : 0) }
+      }
+    }
+    const stretch = budget.stretch()
+    for (const { block: b, seen, scale } of near) {
+      for (let i = b.first; i < b.first + b.count; i++) {
+        const see = scale > SINGLE ? this.seen(i) : seen
+        if (!see) continue
+        const o = i * 8, model = all[o + 6]!, { from } = models[model]!
         // what only throws its shadow into the picture may be simple
-        if (seen === 1 && level === 0) level = 1
-        const l = this.lists[model]![Math.min(level, level < m.from.length ? level : 99)]
+        let level = see === 1 ? 1 : 0
+        while (level < from.length && scale / stretch < from[level]!) level++
+        const l = this.lists[model]![level]
         if (!l) continue
         if ((l.count + 1) * 8 > l.data.array.length) this.room(l, l.count * 2)
         const to = l.data.array, k = l.count++ * 8
         for (let j = 0; j < 8; j++) to[k + j] = all[o + j]!
-        l.mark = (Math.imul(l.mark, 31) + i) | 0; triangles += l.triangles
+        l.mark = (Math.imul(l.mark, 31) + i) | 0
       }
     }
     for (const l of this.flat) {
-      l.mesh.visible = l.count > 0; l.geometry.instanceCount = l.count
+      for (const m of l.meshes) { m.visible = l.count > 0; m.geometry.instanceCount = l.count }
       const mark = (Math.imul(l.mark, 31) + l.count) | 0 || 1
       if (!l.count || mark === l.sent) continue
       l.sent = mark; l.data.clearUpdateRanges(); l.data.addUpdateRange(0, l.count * 8); l.data.needsUpdate = true
     }
-    if (triangles > this.budget) this.stretch = Math.min(this.stretch * 1.12, 6); else if (triangles < this.budget * 0.7) this.stretch = Math.max(this.stretch / 1.04, 1)
+  }
+
+  private seen(i: number): number {
+    const o = i * 8, m = this.models[this.all[o + 6]!]!, size = this.all[o + 4]!
+    return needed(this.all[o]!, this.all[o + 1]! + m.middle * size, this.all[o + 2]!, m.radius * size)
   }
 }
 

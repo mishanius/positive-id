@@ -79,6 +79,34 @@ test('thirty minutes of traffic without a jam that stays', () => {
   assert.ok(longest < 120, `${longest}`)
 })
 
+test('after an explosion people run away from it and calm down again', () => {
+  const sim = new Simulation(town, models, { ...MISSIONS[2].setup, seed: 4 })
+  run(sim, 20)
+  const { x, z } = sim.life.hearts[0], near = sim.crowd.list.filter((p) => p.visible && p.car < 0 && !p.armed && Math.hypot(p.x - x, p.z - z) < 85)
+  sim.blast(x, 0.1, z)
+  const before = new Map(near.map((p) => [p.id, Math.hypot(p.x - x, p.z - z)])), alive = near.filter((p) => p.alive)
+  run(sim, 5)
+  const running = alive.filter((p) => p.speed > 2).length
+  run(sim, 10)
+  const away = alive.filter((p) => Math.hypot(p.x - x, p.z - z) > before.get(p.id)! + 5).length
+  run(sim, 15)
+  console.log(`${alive.length} people near an explosion: ${running} run after 5 s, ${away} are further away after 15 s, ${alive.filter((p) => p.speed > 2).length} still run after 30 s`)
+  assert.ok(running > alive.length * 0.6); assert.ok(away > alive.length * 0.6); assert.ok(!alive.some((p) => p.speed > 2))
+})
+
+test('cars drive round burning wrecks', () => {
+  const sim = new Simulation(town, models, { ...MISSIONS[1].setup, seed: 5 }), { traffic } = sim
+  run(sim, 30)
+  let wrecks = 0, longest = 0
+  for (const c of traffic.cars) {
+    const w = traffic.lanes.ways[c.lane]
+    if (wrecks < 5 && c.mode === 'drive' && w.kind === 'lane' && w.length > 70 && c.s > 25 && c.s < w.length - 25) { sim.blast(c.x, 1, c.z); wrecks++ }
+  }
+  for (let s = 0; s < 300; s++) { run(sim, 1); for (const c of traffic.cars) if (c.mode === 'drive') longest = Math.max(longest, c.still) }
+  console.log(`${wrecks} wrecks in the streets for five minutes: longest wait ${longest.toFixed(0)} s`)
+  assert.ok(wrecks >= 3); assert.ok(longest < 100)
+})
+
 test('one second of model time costs less than 25 ms with 260 people and 110 cars', () => {
   const sim = new Simulation(town, models, BUSY)
   run(sim, 20)

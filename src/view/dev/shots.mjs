@@ -20,4 +20,5 @@ for (const shot of shots.length ? shots : ['page=']) {
   console.log(name, JSON.stringify(r).slice(0, 1500))
   if (/hit=|fire=/.test(query) && shot !== shots.at(-1)) await open()
 }
+if (/(^|&)memory/.test(load)) console.log('memory', JSON.stringify(await p.evaluate(() => window.memory()), null, 1))
 await b.close(); srv.close()

@@ -1,6 +1,7 @@
 /** Finds the parts of the city that other files bring, and leaves out what is not there yet. */
-import type * as THREE from 'three'
+import * as THREE from 'three'
 import type { CityData, CrowdState, FrameState, TrafficState } from '../contracts.ts'
+import { release } from './release.ts'
 import type { Parts } from './view.ts'
 import { Water } from './water.ts'
 
@@ -30,18 +31,29 @@ function careful(name: string, run: () => void): void {
 export async function loadParts(data: CityData, onProgress: (p: number) => void, phone: boolean): Promise<Parts> {
   const base = import.meta.env.BASE_URL
   let done = 0
-  const tick = <T>(p: Promise<T>) => p.then((v) => { onProgress(++done / 7); return v })
-  const [city, crowd, vehicles, trees, props, water] = await Promise.all([
-    tick(part<CityPart>('./city/city.ts', 'City', (c) => c.load(data, base, { phone }))),
-    tick(part<CrowdPart>('./people/crowd.ts', 'Crowd', (c) => c.load(base, { phone }))),
-    tick(part<VehiclesPart>('./objects/vehicles.ts', 'Vehicles', (c) => c.load(base, data, { phone }))),
-    tick(part<TreesPart>('./objects/trees.ts', 'Trees', (c) => c.load(base, data, { phone }))),
-    tick(part<PropsPart>('./objects/props.ts', 'Props', (c) => c.load(base, data, { phone }))),
-    tick(Water.load(data, base).catch(() => null)),
-  ])
+  // one after the other, with an empty frame between them: a phone closes the page when all of them need memory at the same time
+  const tick = async <T>(made: Promise<T>): Promise<T> => {
+    const v = await made
+    onProgress(++done / 7)
+    await new Promise<void>((next) => { requestAnimationFrame(() => setTimeout(next)) })
+    return v
+  }
+  const city = await tick(part<CityPart>('./city/city.ts', 'City', (c) => c.load(data, base, { phone })))
+  const trees = await tick(part<TreesPart>('./objects/trees.ts', 'Trees', (c) => c.load(base, data, { phone })))
+  const vehicles = await tick(part<VehiclesPart>('./objects/vehicles.ts', 'Vehicles', (c) => c.load(base, data, { phone })))
+  const props = await tick(part<PropsPart>('./objects/props.ts', 'Props', (c) => c.load(base, data, { phone })))
+  const crowd = await tick(part<CrowdPart>('./people/crowd.ts', 'Crowd', (c) => c.load(base, { phone })))
+  const water = await tick(Water.load(data, base).catch(() => null))
   if (city && props) props.placeOnRoofs(city.roofItems)
+  // what hides others is drawn first, the ground under everything last: then no dot of it is worked out for nothing
+  for (const p of [city, trees, water]) p?.object.traverse((o) => {
+    const m = (o as THREE.Mesh).material
+    if (m instanceof THREE.Material) o.renderOrder = m.name === 'trees' ? 1 : m.name === 'ground' || m.name === 'sea' ? 2 : o.renderOrder
+  })
+  const objects = [city, crowd, vehicles, trees, props, water].flatMap((p) => (p ? [p.object] : []))
+  release(objects)
   return {
-    objects: [city, crowd, vehicles, trees, props, water].flatMap((p) => (p ? [p.object] : [])),
+    objects,
     update(frame: FrameState, camera, scale) {
       const night = frame.timeOfDay === 'night' ? 1 : frame.timeOfDay === 'dusk' ? 0.45 : 0
       careful('City', () => city?.update(camera, scale, frame.time, night))

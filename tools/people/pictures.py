@@ -48,10 +48,31 @@ def atlas(source):
     return out
 
 
-def unwrap(full):
-    """for every texel: which triangle lies there, where on the body, on which bone"""
+def openness(full, n=72):
+    """How much of the sky around a point is free, 0..1: dark in armpits, under the chin, in deep folds and under hems"""
+    from mathutils import Vector
+    from mathutils.bvhtree import BVHTree
+    from meshes import rays
+    tree = BVHTree.FromPolygons([tuple(p) for p in full['pos']], [tuple(map(int, t)) for t in full['tri'][full['part'] != 'opacity']])
+    normal = np.zeros_like(full['pos'])
+    for k in range(3):
+        np.add.at(normal, full['tri'][:, k], full['nor'][:, k])
+    normal /= np.maximum(np.linalg.norm(normal, axis=1, keepdims=True), 1e-9)
+    ds, out = rays(n), np.ones(len(normal))
+    for i, (p, m) in enumerate(zip(full['pos'], normal)):
+        c = ds @ m
+        some = c > 0.08
+        free = [tree.ray_cast(Vector(p + m * 0.004), Vector(d), 0.35)[0] is None for d in ds[some]]
+        out[i] = (c[some] * free).sum() / c[some].sum()
+    return out
+
+
+def unwrap(full, per_point):
+    """for every texel: which triangle lies there, where on the body, on which bone, and a value given per point"""
     owner = np.full((SIZE, SIZE), -1, np.int32)
     place = np.zeros((SIZE, SIZE, 3), np.float32)
+    value = np.ones((SIZE, SIZE), np.float32)
+    at = per_point[full['tri']]
     p = full['pos'][full['tri']]
     for t, uv in enumerate(full['uv'] * SIZE - 0.5):
         lo, hi = np.floor(uv.min(0) - 0.8).astype(int), np.ceil(uv.max(0) + 0.8).astype(int)
@@ -67,9 +88,11 @@ def unwrap(full):
         inside = (u >= -slack) & (v >= -slack) & (u + v <= 1 + slack)
         yy, xx = ys[inside], xs[inside]
         owner[yy, xx] = t
-        place[yy, xx] = np.stack([u[inside], v[inside], 1 - u[inside] - v[inside]], 1) @ p[t]
+        inner = np.stack([u[inside], v[inside], 1 - u[inside] - v[inside]], 1)
+        place[yy, xx] = inner @ p[t]
+        value[yy, xx] = np.clip(inner, 0, 1) @ at[t]
     bone = full['w'][full['tri']].sum(1).argmax(1)
-    return owner, place, np.where(owner >= 0, bone[owner], -1)
+    return owner, place, np.where(owner >= 0, bone[owner], -1), value
 
 
 def bones(*names):
@@ -167,17 +190,20 @@ def spread(maps, used):
 
 def paint(source, full, look, out):
     colour = atlas(source)
-    owner, place, bone = unwrap(full)
+    owner, place, bone, free = unwrap(full, openness(full))
     used = owner >= 0
     own, lower, skin, shoe = classes(colour, owner, place, bone, look)
     rgb = linear(colour[..., :3])
     light = rgb @ np.array([0.2126, 0.7152, 0.0722])
-    folds = look.get('folds', 1.0)
-    for garment, power in ((used & ~own & ~lower, folds), (used & lower, 1.0), (own & ~skin & ~shoe, 0.45 if look.get('covered') else 0.85), (own & ~skin & shoe, 0.8)):
+    # painted folds are soft: from far away they need more depth to be seen at all
+    folds = look.get('folds', 1.35)
+    for garment, power in ((used & ~own & ~lower, folds), (used & lower, 1.3), (own & ~skin & ~shoe, 0.6 if look.get('covered') else 1.15), (own & ~skin & shoe, 0.9)):
         if garment.any():
             # a print on the chest is flattened, folds stay
             v = light[garment] / max(np.median(light[garment]), 1e-3)
             rgb[garment] = np.clip(MEAN * v ** power, 0.05, 0.92)[:, None]
+    # half of the shade is in the painting already
+    rgb *= (1 - 0.42 * (1 - np.clip(blur(free, 2), 0, 1)) ** 1.25)[..., None]
     hole = np.zeros(used.shape, np.float32)
     x, y, w, h = ATLAS['opacity']
     hole[y:y + h, x:x + w] = 1 - colour[y:y + h, x:x + w, 3]
@@ -190,12 +216,10 @@ def paint(source, full, look, out):
     rgb, = spread([rgb.astype(np.float32)], solid)
     own, lower, skin = spread([own.astype(np.float32), lower.astype(np.float32), skin.astype(np.float32)], used)
     lower = np.maximum(lower, hole)
-    if look.get('gear'):
-        # four fields for worn things (gear.py); a rig takes the colour of the trousers, darker, a cap that of the shirt or its own
-        x, y, w, h = ATLAS['extra']
-        for (i, j), light_, low in (((0, 0), 0.4, 1), ((1, 0), 0.4, 1), ((0, 1), 0.4, 1), ((1, 1), 0.4, 1)):
-            at = (slice(y + j * h // 2, y + (j + 1) * h // 2), slice(x + i * w // 2, x + (i + 1) * w // 2))
-            rgb[at], own[at], lower[at], skin[at] = look['gear'] * light_, 0, low, 0
+    # worn things (gear.py): a rig takes the colour of the trousers, darker; a hat gets its own from the game
+    x, y, w, h = ATLAS['extra']
+    at = (slice(y, y + h), slice(x, x + w))
+    rgb[at], own[at], lower[at], skin[at] = MEAN * look.get('gear', 1.0), 0, 'gear' in look, 0
     os.makedirs(os.path.dirname(out), exist_ok=True)
     Image.fromarray(np.uint8(np.round(encoded(rgb) * 255))).save(out + '.webp', quality=80, method=6)
     m = Image.fromarray(np.uint8(np.round(np.stack([own, lower, skin], -1) * 255))).resize((SIZE // 2, SIZE // 2), Image.Resampling.BOX)

@@ -48,13 +48,13 @@ class Walks:
         self.low = union([layout.asphalt, layout.strips, layout.lots])
         shapely.prepare(self.low)
         walls = layout.walls.buffer(WALL, join_style='mitre')
-        solid = layout.walls.buffer(WALL - 0.25, join_style='mitre')
+        solid = union([layout.walls.buffer(WALL - 0.25, join_style='mitre'), layout.lake.buffer(0.3), layout.tree_beds.buffer(0.2)])
         shapely.prepare(solid)
         street = union([layout.street, layout.strips])
         frame = CLOSE.buffer(-4, join_style='mitre')
         free = raised.intersection(frame).difference(walls).difference(layout.islands.buffer(0.3))
         kerb = lines(shapely.line_merge(street.buffer(KERB, quad_segs=5).boundary.intersection(union([free, layout.drives.intersection(frame)]))))
-        blocked = union([street.buffer(0.2), walls, layout.water.buffer(3)])
+        blocked = union([street.buffer(0.2), walls, layout.water.buffer(3), layout.lake.buffer(0.6), layout.tree_beds.buffer(0.3)])
         shapes = [f.shape for f in layout.foot + layout.trails] + layout.beach_walk
         shapes += self.links_across(layout)
         blocked = union([blocked, layout.beds.buffer(0.5)])
@@ -69,6 +69,17 @@ class Walks:
             over.append(LineString([a, b]))
             stubs += [LineString([a + n * 0.1, a - n * 1.0]), LineString([b - n * 0.1, b + n * 1.0])]
         self.over = union(over)
+        # ---- on an island the crossings that end there lead on to each other
+        inner = []
+        for isle in polygons(layout.islands):
+            near = isle.buffer(0.3)
+            stops = [(Point(e), k) for k, c in enumerate(layout.crossings) for e in c.ends if near.contains(Point(e))]
+            for p, k in stops:
+                rest = [nearest_points(p, over[j])[1] for j in range(len(over)) if j != k and over[j].intersects(near)]
+                rest = [q for q in rest if near.covers(LineString([p, q])) and p.distance(q) > 0.05]
+                if rest:
+                    inner.append(LineString([p, min(rest, key=p.distance)]))
+        stubs += inner
 
         # ---- loose ends and doors reach for the nearest line
         pieces = lines(shapely.union_all(base + over + stubs, grid_size=0.01))

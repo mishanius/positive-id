@@ -34,7 +34,7 @@ export function settings(store: Store, on: HudActions, touch: boolean): HTMLElem
     choice('Sound', [[true, 'On'], [false, 'Off']], s.sound, (v) => { s.sound = v; on.sound(v) }),
     choice('Picture quality', [['auto', 'Auto'], ['high', 'High'], ['medium', 'Medium'], ['low', 'Low']], s.quality, (v) => { s.quality = v; on.quality(v) }),
     ...(touch
-      ? [choice('Pictures a second', [[30, '30'], [60, '60']], s.fps, (v) => { s.fps = v }, '30 keeps the phone cool.')]
+      ? [choice('Frames per second', [[30, '30'], [60, '60']], s.fps, (v) => { s.fps = v }, '30 keeps the phone cool.')]
       : [el('fieldset', el('legend', 'Mouse speed'), el('div.range', speed, shown)), choice('Zoom with the wheel', [[false, 'Up is closer'], [true, 'Down is closer']], s.invertZoom, (v) => { s.invertZoom = v })])))
 }
 
@@ -69,7 +69,7 @@ export function markdown(text: string): HTMLElement[] {
 }
 
 export function credits(): HTMLElement {
-  const body = el('div.scroll', el('p', 'Map data © OpenStreetMap contributors, Open Database License.'), el('p', 'Typefaces: B612 and B612 Mono by The B612 Project Authors, SIL Open Font License.'))
+  const body = el('div.scroll', ...markdown('Map data © OpenStreetMap contributors, [Open Database License](https://www.openstreetmap.org/copyright).\n\nTypefaces: B612 and B612 Mono by The B612 Project Authors, SIL Open Font License.'))
   void Object.values(FILES)[0]?.().then((t) => body.replaceChildren(...markdown(t)))
   return el('section.page.leaf.credits', el('h2', 'Credits'), body)
 }

@@ -76,7 +76,7 @@ function show(name: string, still?: string): void {
   hud.update(state, 0.05)
   if (page) [...root.querySelectorAll<HTMLButtonElement>('.menu button')].find((b) => b.textContent?.toLowerCase().includes(page))?.click()
 }
-Object.assign(window, { __show: show, __calls: calls, __state: () => state, __set: (o: Partial<HudState>) => { Object.assign(state, o) } })
+Object.assign(window, { __hud: hud, __show: show, __calls: calls, __state: () => state, __set: (o: Partial<HudState>) => { Object.assign(state, o) } })
 
 if (q.get('map') !== '0') void fetch('world/city.json').then((r) => (r.ok ? r.json() : null)).then((c: CityData | null) => { if (c) hud.city(c) }).catch(() => { /* no city yet */ })
 show(q.get('state') ?? 'menu', q.get('still') ?? 'bright')

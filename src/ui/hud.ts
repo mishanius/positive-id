@@ -91,6 +91,7 @@ export class Hud {
       this.settings.sound = !this.settings.sound
       this.store.save()
       on.sound(this.settings.sound)
+      this.sight.note(this.settings.sound ? 'SOUND ON' : 'SOUND OFF')
     })
     new ResizeObserver(() => this.size()).observe(root)
     this.size()
@@ -139,8 +140,10 @@ export class Hud {
     const w = this.root.clientWidth, h = this.root.clientHeight, dpr = devicePixelRatio || 1
     if (!w || !h) return
     // the size everything else hangs on: text on a phone is 12 pixels, on a large screen it grows with it
-    const u = this.touch ? clamp(Math.min(w, h) / 32, 12, 17) : clamp(Math.min(h, w * 0.5625) / 72, 13, 34)
+    const u = this.touch ? clamp(Math.min(w, h) / 32, 12, 16) : clamp(Math.min(h, w * 0.5625) / 72, 13, 34)
     this.root.style.setProperty('--u', `${u.toFixed(2)}px`)
+    // and the controls with it: --p is a pixel of the phone layout
+    this.root.style.setProperty('--p', `${(u / (this.touch ? 12 : 13)).toFixed(3)}px`)
     flag(this.root, 'touch', this.touch)
     flag(this.root, 'wide', w > h)
     this.sight.size(w, h, dpr)

@@ -14,8 +14,10 @@ import type { CityData } from '../../contracts.ts'
 import { needed } from '../surface.ts'
 import { detail } from './detail.ts'
 import { findPlans, Footprints, makeDesign, type Design, type Site } from './design.ts'
-import { batch, buildGround, type Breathe, type Ground } from './ground.ts'
+import { buildGround, type Breathe, type Ground } from './ground.ts'
+import { LAYER } from './groundShader.ts'
 import { MeshWriter } from './mesh.ts'
+import { Pieces, type Range } from './pieces.ts'
 import { roofPlan, type RoofItem } from './roof.ts'
 import { caster, distant, simple, things, wide } from './simple.ts'
 import { loadAtlas, makeNoise, textureUniforms } from './textures.ts'
@@ -41,11 +43,12 @@ export class City {
 
   private readonly houses: House[] = []
   /** wide, simple and roof things of every house, in this order */
-  private shown!: THREE.BatchedMesh
+  private shown!: Pieces
   /** shadows: far and near form */
-  private thrown!: THREE.BatchedMesh
+  private thrown!: Pieces
   private ground!: Ground
   private readonly detailed = new THREE.Group()
+  /** for detailed houses, built while playing */
   private readonly writer = new MeshWriter()
   private made!: ReturnType<typeof wallMaterial>
   private renderer: THREE.WebGLRenderer | null = null
@@ -72,38 +75,36 @@ export class City {
     this.made = wallMaterial(common, phone)
     this.exact = phone ? 26 : DETAILED * 0.8
 
-    const prints = new Footprints(data.buildings), plans = findPlans(data.buildings), doors: Site['doors'] = new Map(), w = this.writer
+    const prints = new Footprints(data.buildings), plans = findPlans(data.buildings), doors: Site['doors'] = new Map(), w = new MeshWriter(), t = new MeshWriter()
     for (const [x, z, heading, i] of data.entrances) { const list = doors.get(i); if (list) list.push({ x, z, heading }); else doors.set(i, [{ x, z, heading }]) }
-    const site: Site = { built: (x, z) => prints.at(x, z) >= 0, plan: (i) => plans[i]!, doors }
+    const soft = (x: number, z: number): boolean => { const l = this.ground.layerAt(x, z); return l === LAYER.grass || l === LAYER.soil }
+    const site: Site = { built: (x, z) => prints.at(x, z) >= 0, soft, plan: (i) => plans[i]!, doors }
 
-    const shown: THREE.BufferGeometry[] = [], thrown: THREE.BufferGeometry[] = [], far = new Map<string, number[]>()
+    const shown: Range[] = [], thrown: Range[] = [], horizon: Range[] = [], far = new Map<string, number[]>(), clean = (m: MeshWriter): void => { m.dirt = 0; m.ao = 1; m.warm = 0; m.e2 = 0; m.e3 = 0; m.grime = 1 }
     for (const [i, b] of data.buildings.entries()) {
       if (!b.near) { const key = `${Math.floor(b.p[0]! / 500)},${Math.floor(b.p[1]! / 500)}`, list = far.get(key); if (list) list.push(i); else far.set(key, [i]); continue }
       const design = makeDesign(b, i, site), first = shown.length
-      w.reset(); wide(w, design); things(w, design, 2); shown.push(w.geometry())
-      w.reset(); simple(w, design); const g = w.geometry(); shown.push(g)
-      w.reset(); things(w, design, 0); const items = w.indices > 0; if (!items) w.tri(w.add(0, 0, 0, 0, 1, 0, 0, 0), 0, 0); shown.push(w.geometry())
-      w.reset(); caster(w, design, false); thrown.push(w.bare())
-      w.reset(); caster(w, design, true); thrown.push(w.bare())
-      const s = g.boundingSphere!
-      this.houses.push({ design, x: s.center.x, y: s.center.y, z: s.center.z, r: s.radius, first, form: -1, close: null, triangles: 0, used: 0, items })
+      clean(w); wide(w, design); things(w, design, 2); shown.push(w.piece())
+      clean(w); simple(w, design); const s = w.piece(); shown.push(s)
+      clean(w); things(w, design, 0); const items = w.piece(); shown.push(items)
+      clean(t); caster(t, design, false); thrown.push(t.piece()); caster(t, design, true); thrown.push(t.piece())
+      this.houses.push({ design, x: s.x, y: s.y, z: s.z, r: s.r, first, form: -1, close: null, triangles: 0, used: 0, items: items.count > 0 })
       this.things.push(...roofPlan(design).items)
       await breathe()
     }
-    this.shown = batch(shown, this.made, false)
-    this.thrown = batch(thrown, this.made, true)
+    this.shown = new Pieces(w.geometry(), shown, this.made, false, false)
+    await breathe()
+    this.thrown = new Pieces(t.bare(), thrown, this.made, true, false)
     // drawn from the sun only (shadow.ts looks at layer 1)
     this.thrown.layers.set(1)
-    await breathe()
-    const horizon: THREE.BufferGeometry[] = []
-    for (const list of far.values()) { w.reset(); for (const i of list) distant(w, data.buildings[i]!); if (w.indices) horizon.push(w.geometry()); await breathe() }
-    this.object.add(this.shown, this.thrown, batch(horizon, this.made, true), this.detailed)
+    w.reset()
+    for (const list of far.values()) { for (const i of list) distant(w, data.buildings[i]!); horizon.push(w.piece()); await breathe() }
+    this.object.add(this.shown, this.thrown, new Pieces(w.geometry(), horizon, this.made, true), this.detailed)
 
     // the pages of the ground need the renderer, which nobody hands over: the first thing that is drawn brings it along
-    const mesh = this.shown, cull = mesh.onBeforeRender
-    mesh.onBeforeRender = (renderer, scene, camera, geometry, material, group) => {
+    this.shown.onBeforeRender = (renderer, _scene, camera) => {
       if (!this.renderer) { this.renderer = renderer; this.pages() }
-      cull.call(mesh, renderer, scene, camera, geometry, material, group)
+      this.shown.cull(camera)
     }
     this.shown.renderOrder = -1
   }
@@ -131,12 +132,12 @@ export class City {
       if (form !== h.form) {
         h.form = form
         if (h.close) h.close.visible = wanted
-        this.shown.setVisibleAt(h.first, form === 0); this.shown.setVisibleAt(h.first + 1, form === 1)
+        this.shown.show(h.first, form === 0); this.shown.show(h.first + 1, form === 1)
         const k = (h.first / 3) * 2
-        this.thrown.setVisibleAt(k, form === 0); this.thrown.setVisibleAt(k + 1, form > 0)
+        this.thrown.show(k, form === 0); this.thrown.show(k + 1, form > 0)
       }
       if (h.close) h.close.castShadow = scale > this.exact
-      this.shown.setVisibleAt(h.first + 2, items)
+      this.shown.show(h.first + 2, items)
     }
     if (this.kept > BUDGET) this.forget()
   }

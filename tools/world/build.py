@@ -9,6 +9,7 @@ import time
 
 import numpy as np
 import shapely
+from shapely.geometry import LineString
 
 import buildings
 import ground
@@ -42,7 +43,9 @@ def main() -> None:
     cars = plan.lanes
     say(f'{len(houses)} houses, {len(cars)} lanes, {len(plan.crossings)} crossings, {len(plan.bays)} + {len(plan.rows)} bays')
     people = walks.Walks(plan, union([plan.pavement, plan.plaza, plan.path]))
-    plan.door_paths = union([p.buffer(0.95, cap_style='square') for p in people.door_paths])
+    # every way through a yard or a park is a path, not only those on the map
+    ways = [LineString([people.nodes[a], people.nodes[b]]) for a, b, kind in people.edges if kind == walks.PATH]
+    plan.door_paths = union([p.buffer(0.95, cap_style='square') for p in people.door_paths] + [w.buffer(0.7, quad_segs=2) for w in ways])
     say(f'{len(people.nodes)} walk nodes, {len(people.edges)} edges, {people.share:.1%} of all in one piece, {len(people.doors)} doors, {people.no_way} without a way')
     green = things.Things(plan, people)
     say(f'{len(green.trees)} trees (in the square: {dict(green.tally)}), {len(green.props)} props')
@@ -54,7 +57,7 @@ def main() -> None:
     meshes = jigsaw.mesh(height)
     blob, table = bytearray(), []
     for name, (v, t) in meshes.items():
-        entry = {'layer': name, 'vertices': len(v), 'vertexByte': len(blob), 'indices': int(t.size), 'indexByte': len(blob) + v.nbytes}
+        entry = {'layer': 'water' if name == 'lake' else name, 'vertices': len(v), 'vertexByte': len(blob), 'indices': int(t.size), 'indexByte': len(blob) + v.nbytes}
         blob += v.tobytes() + t.tobytes()
         table.append(entry)
     say(f'{sum(len(t) for _, t in meshes.values())} triangles')

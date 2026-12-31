@@ -4,13 +4,13 @@ import math
 import numpy as np
 import shapely
 import shapely.ops
-from shapely.geometry import Polygon, box
+from shapely.geometry import LineString, Polygon, box
 
 import crossings
 import lanes
 import parking
 import roads
-from geo import CLOSE, NEAR, areas, polygons, sea, union, ways
+from geo import CLOSE, NEAR, areas, polygons, sea, seed_of, union, ways
 
 WORLD = box(-15000, -15000, 15000, 15000)
 FOOT = {'footway': 2.4, 'path': 2.0, 'pedestrian': 6.0, 'steps': 3.0, 'cycleway': 2.6, 'corridor': 2.4}
@@ -30,6 +30,7 @@ class Layout:
     def __init__(self, net: roads.Net, houses: list):
         self.net, self.houses = net, houses
         self.water = sea()
+        self.lake = union([a.shape for a in areas('land') if a['natural'] == 'water']).buffer(0).difference(self.water)
         self.far_roads = [r for r in roads.load(FAR_ROADS) if not r.aisle and (r.rank >= 2 or r.line.length > 90)]
         near = [h for h in houses if h.near]
         self.walls = union([h.p for h in near])
@@ -48,6 +49,9 @@ class Layout:
         turning = union([l.line.buffer(2.3 if l.uturn else 1.35) for l in self.lanes if l.kind != 'lane']).difference(off_walls)
         self.street = union([street, turning])
         self.islands = islands.difference(turning)
+        # a crossing leads through the green strip on pavers
+        between = [LineString([a[1], b[0]]) for c in self.crossings for a, b in zip(c.parts, c.parts[1:])]
+        self.refuges = union([g.buffer(2.1, cap_style='square') for g in between]).intersection(self.islands)
 
         # ---- bays, then the pavement behind them
         drive_lines = union([r.line for r in net.roads if r.rank == 1])
@@ -65,13 +69,15 @@ class Layout:
         self.lots = pick(lambda a: a['amenity'] == 'parking' and a['parking'] not in ('underground', 'multi-storey')
                          ).difference(union([self.walls.buffer(1.5, join_style='mitre'), self.asphalt, self.pavement, self.strips]))
         self.lots = union([p for p in polygons(self.lots.buffer(-0.5).buffer(0.5)) if p.area > 30])
-        self.rows = parking.in_lots(net, self.lots, self.low, self.walls, self.pavement)
+        self.rows, beds = parking.in_lots(net, self.lots, self.low, self.walls, self.pavement)
+        self.tree_beds = union([b.rect.buffer(-0.12, join_style='mitre') for b in beds])
         self.lots = union([self.lots] + [b.rect for b in self.rows]).difference(self.asphalt)
         self.lots = union([self.lots, self.slits(union([self.lots, self.asphalt, self.strips]))])
         self.pavement = self.pavement.difference(self.lots)
 
         # ---- people's places
-        self.beach = pick(lambda a: a['natural'] in ('beach', 'sand')).difference(self.water)
+        self.scrub = union([p for p in polygons(pick(lambda a: a['natural'] == 'scrub')) if p.distance(self.water) < 420])
+        self.beach = union([pick(lambda a: a['natural'] in ('beach', 'sand')), self.scrub]).difference(self.water)
         self.court = pick(lambda a: a['leisure'] == 'pitch' and (a['sport'] or '') not in ('soccer',) and a.shape.area < 2500)
         self.field = pick(lambda a: a['leisure'] == 'pitch' and ((a['sport'] or '') == 'soccer' or a.shape.area >= 2500))
         self.playground = pick(lambda a: a['leisure'] == 'playground')
@@ -102,6 +108,8 @@ class Layout:
         self.apron = union([h.p.buffer(1.6, join_style='mitre') for h in near])
         homes = [h for h in near if h.kind in ('slab', 'tower', 'villa')]
         self.garden = union([h.p.buffer(16) for h in homes]).buffer(8).buffer(-8)
+        self.lawns, self.yards = self.plots(homes)
+        self.theatre()
         self.door_paths = Polygon()
 
     def plant_beds(self, edge, inland, walk):
@@ -113,6 +121,29 @@ class Layout:
             beds.append(shapely.ops.substring(line, at - 5.5, at + 5.5).buffer(1.9))
         return union([b for b in beds if walk.buffer(-0.8).contains(b)])
 
+    def plots(self, homes):
+        """Every house has its own piece of ground: a lawn, a paved yard, or trees on bare earth (the rest)."""
+        cells = polygons(shapely.voronoi_polygons(shapely.multipoints([h.centre for h in homes]), extend_to=CLOSE))
+        tree = shapely.STRtree(cells)
+        lawns, yards = [], []
+        for h in homes:
+            i = tree.query(h.centre, predicate='intersects')
+            if not len(i):
+                continue
+            r = seed_of(h.centre.x, h.centre.y, 15)
+            lawn, paved = (0.45, 0.35) if h.kind == 'villa' else (0.42, 0.15)
+            (lawns if r < lawn else yards if r < lawn + paved else []).append(cells[i[0]])
+        return union(lawns).intersection(self.garden), union(yards).intersection(self.garden)
+
+    def theatre(self) -> None:
+        """The round open-air theatre in the park: a roofed stage in the middle, a coloured ring of seats, a paved rim with paths like spokes."""
+        place = next(a.shape for a in areas('land') if a['amenity'] == 'theatre' and a.shape.area > 4600)
+        c, r = place.centroid, math.sqrt(place.area / math.pi)
+        spokes = union([LineString([(c.x + (r - 26) * math.cos(a), c.y + (r - 26) * math.sin(a)), (c.x + (r + 9) * math.cos(a), c.y + (r + 9) * math.sin(a))]).buffer(1.1)
+                        for a in np.arange(0.2, 2 * math.pi, math.pi / 5)])
+        self.seats = c.buffer(r - 6, quad_segs=12).difference(spokes)
+        self.rim = union([c.buffer(r, quad_segs=12), spokes]).difference(self.low)
+
     def slits(self, road):
         """Raised ground too thin to stand on, between two pieces of road: no kerb would fit round it."""
         filled = road.buffer(0.45, join_style='mitre').buffer(-0.45, join_style='mitre').difference(union([road, self.walls.buffer(0.3)]))
@@ -120,7 +151,8 @@ class Layout:
 
     def find_islands(self, street):
         """Kerbed ground closed in by carriageways, without a house on it."""
-        out = []
+        rings = shapely.get_parts(shapely.polygonize([union([r.line for r in self.net.roads if r.ring])]))
+        out = [p for ring in rings if ring.area < 12000 for p in polygons(ring.difference(street)) if p.area > 3]
         for p in polygons(street):
             for ring in p.interiors:
                 h = Polygon(ring)
@@ -128,27 +160,36 @@ class Layout:
                     out.append(h)
         return union(out)
 
+    @staticmethod
+    def is_green(isle) -> bool:
+        """Long strips between carriageways and the middle of a roundabout have a lawn; narrow ones and the triangles at slip lanes are paved."""
+        long = isle.length ** 2 / isle.area
+        return 2 * isle.area / isle.length >= 1.9 and (long > 45 or isle.area > 700 or isle.area > 60 and long < 14.5)
+
     def near(self) -> list:
-        thin = union([m for m in polygons(self.islands) if 2 * m.area / m.length < 1.9])
+        thin = union([m for m in polygons(self.islands) if not self.is_green(m)])
         return [
             ('pavement', self.walls),
             ('water', self.water),
             ('asphalt', self.asphalt),
-            ('parking', union([self.strips, self.lots])),
-            ('pavement', thin),
-            ('grass', self.islands.buffer(-0.45)),
+            ('lake', self.lake),
+            ('parking', union([self.strips, self.lots]).difference(self.tree_beds)),
+            ('pavement', union([thin, self.refuges])),
+            ('grass', self.islands.difference(thin).buffer(-0.45)),
             ('pavement', self.islands),
-            ('court', union([self.court, self.track])),
+            ('court', union([self.court, self.track, self.seats])),
+            ('plaza', self.rim),
             ('playground', self.playground),
             ('grass', self.beds),
             ('plaza', self.promenade),
+            ('grass', self.tree_beds),
             ('pavement', self.pavement),
             ('plaza', self.plaza),
             ('path', union([self.path, self.door_paths])),
             ('pavement', self.apron),
             ('sand', self.beach),
-            ('grass', union([self.park, self.field, self.garden])),
-            ('plaza', self.school),
+            ('grass', union([self.park, self.field, self.lawns])),
+            ('plaza', union([self.school, self.yards])),
             ('soil', CLOSE),
         ]
 
@@ -161,14 +202,14 @@ class Layout:
         asphalt = easy(union([r.line.simplify(0.8).buffer(r.width / 2 + 0.4, quad_segs=2) for r in far_roads]), 0.7)
         land = areas('land')
         pick = lambda test, t=2.0: easy(union([a.shape for a in land if test(a)]).buffer(0), t)
-        homes = union([h.p.buffer(9, join_style='mitre') for h in self.houses if not h.near])
+        homes = union([h.p.buffer(9, join_style='mitre') for h in self.houses if not h.near and h.seed < 0.5])
         paved = easy(union([r.line.simplify(0.8).buffer(r.width / 2 + 3.4, quad_segs=2) for r in far_roads if r.rank >= 2]), 0.9)
-        water = union([self.water] + [a.shape for a in land if a['natural'] == 'water'])
         piers = union([w.shape.buffer(5, cap_style='flat') for w in ways('land') if w['man_made'] in ('pier', 'breakwater')]
                       + [a.shape for a in land if a['man_made'] in ('breakwater', 'pier')])
         return [
             ('plaza', easy(piers, 0.8)),
-            ('water', easy(water, 1.0)),
+            ('water', easy(self.water, 1.0)),
+            ('lake', easy(self.lake, 1.0)),
             ('asphalt', asphalt),
             ('parking', pick(lambda a: a['amenity'] == 'parking' and a['parking'] not in ('underground', 'multi-storey'))),
             ('pavement', paved),

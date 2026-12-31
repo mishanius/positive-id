@@ -3,6 +3,7 @@ import type { CityData, CrowdState, FrameState, SensorMode, TimeOfDay, TrafficSt
 import { GameView } from '../../view.ts'
 import { Water } from '../../water.ts'
 import { City } from '../city.ts'
+import { loadParts } from '../../parts.ts'
 
 interface Shot { x: number; y: number; z: number; fov: number; down: number; from: number; range: number; mode: SensorMode; time: TimeOfDay; repeat: number }
 const q = new URLSearchParams(location.search), errors: string[] = []
@@ -15,7 +16,13 @@ async function main(): Promise<void> {
   const canvas = document.querySelector('canvas')!, phone = q.has('phone'), data: CityData = await (await fetch('world/city.json')).json()
   const marks: Record<string, number> = {}, t0 = performance.now()
   let city!: City
-  const view = new GameView(async () => {
+  // ?full: with trees, street things and roof things, as in the game
+  const view = new GameView(async (map, onProgress) => {
+    if (q.has('full')) {
+      const load = City.load; City.load = async (d, base) => (city = await load(d, base, { phone }))
+      const parts = await loadParts(map, onProgress, phone); marks.city = Math.round(performance.now() - t0)
+      return parts
+    }
     const water = await Water.load(data, './')
     marks.water = Math.round(performance.now() - t0)
     city = await City.load(data, './', { phone })
@@ -46,6 +53,16 @@ async function main(): Promise<void> {
     finish()
     return { first, ms: Math.round((performance.now() - again) / (1 + v.repeat)), ...view.stats(), settled: city.settled, gl: gl.getError(), errors: errors.splice(0) }
   }
-  Object.assign(window, { shot, view, city, result: { marks, settled: city.settled } })
+  /** milliseconds of a picture with and without the city, the same view again and again */
+  const bench = (s: Partial<Shot>): object => {
+    const out: Record<string, number> = {}
+    shot(s)
+    for (const [name, shown] of [['all', true], ['without city', false], ['all again', true]] as const) {
+      city.object.visible = shown; shot(s)
+      const t = performance.now(); shot({ ...s, repeat: 14 }); out[name] = Math.round(((performance.now() - t) / 16) * 10) / 10
+    }
+    return out
+  }
+  Object.assign(window, { shot, bench, view, city, result: { marks, settled: city.settled } })
 }
 main().catch((e: Error) => Object.assign(window, { result: { failed: e.stack } }))

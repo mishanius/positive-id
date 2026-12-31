@@ -70,7 +70,7 @@ export class Props {
 
   static async load(base: string, city: CityData, options: { phone?: boolean } = {}): Promise<Props> {
     const made = new Props(); made.phone = options.phone ?? false
-    const [info, shapes, atlas] = await Promise.all([fetch(`${base}props/props.json`).then((r) => r.json()) as Promise<Info>, loadShapes(`${base}props/things.glb`), loadPicture(`${base}props/atlas.webp`, made.phone)])
+    const [info, shapes, atlas] = await Promise.all([fetch(`${base}props/props.json`).then((r) => r.json()) as Promise<Info>, loadShapes(`${base}props/things.glb`), loadPicture(`${base}props/atlas.webp`, made.phone ? { size: [512, 512] } : {})])
     // materials lie side by side in the picture: far away they must not run into each other
     atlas.minFilter = THREE.LinearMipmapNearestFilter
     for (const [name, i] of Object.entries(info)) made.model(name, i, shapes, atlas)
@@ -89,7 +89,7 @@ export class Props {
     })
     const tall = Math.max(...i.size), from = i.roof ? [28, ROOF_FROM] : [THREE.MathUtils.clamp(60 / tall, 9, 42), name === 'bollard' || name === 'sign_post' ? 5 : Math.max(0.9, 3 / tall)]
     this.index.set(name, this.models.length)
-    this.models.push({ levels: i.meshes.map((m) => ({ geometry: join([{ shape: shapes[m]! }]), ...made })), from, middle: i.middle, radius: i.radius })
+    this.models.push({ levels: [...i.meshes.map((m) => ({ geometry: join([{ shape: shapes[m]! }]), ...made })), null], from, middle: i.middle, radius: i.radius })
   }
 
   private add(things: Thing[], budget: number, name: string): void {

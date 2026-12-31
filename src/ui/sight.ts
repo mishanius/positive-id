@@ -91,6 +91,10 @@ export class Sight {
     this.gate.style.opacity = (held ? e : 1 - e).toFixed(2)
   }
 
+  /** A word of the interface itself, in the place of the messages. */
+  note(text: string): void { this.own = { text, tone: 'info', age: 0 } }
+  private own: HudState['messages'][number] | null = null
+
   /** Words and colours, a few times a second. */
   words(s: HudState): void {
     flag(this.root, 'flying', s.missiles.inFlight)
@@ -98,7 +102,8 @@ export class Sight {
     flag(this.root, 'off', s.laser.blocked)
     flag(this.root, 'sure', !!s.confirmed)
     if (s.laser.on) put(this.laser, s.laser.blocked ? 'LASER BLOCKED' : 'LASER ON: KEEP IT ON TARGET')
-    const m = s.messages.reduce<HudState['messages'][number] | null>((a, b) => (!a || b.age < a.age ? b : a), null)
+    if (this.own && (this.own.age += 0.05) > 2) this.own = null
+    const m = this.own ?? s.messages.reduce<HudState['messages'][number] | null>((a, b) => (!a || b.age < a.age ? b : a), null)
     // the confirmation has its own place at the cross
     const show = !!m && m.age < 1.8 + m.text.length * 0.05 && m.text.toUpperCase() !== 'WEAPON CONFIRMED'
     if (show) { put(this.message, m.text); if (this.message.dataset.tone !== m.tone) this.message.dataset.tone = m.tone }

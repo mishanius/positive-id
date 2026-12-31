@@ -4,6 +4,7 @@ import type { CityData, GroundLayer } from '../../contracts.ts'
 import { bakeMaterial, DECAL, LAYER } from './groundShader.ts'
 import { MeshWriter } from './mesh.ts'
 import { Pages } from './pages.ts'
+import { Pieces, type Range } from './pieces.ts'
 import { hash, Rand } from './rand.ts'
 
 /** the maps cover the square with its margin; N: pixels along a side, set for the whole module by buildGround */
@@ -20,17 +21,6 @@ export interface Ground {
 }
 /** lets the browser draw the loading bar when 30 ms have gone by */
 export type Breathe = () => Promise<void> | undefined
-
-/** Many pieces of one material in one draw call; what is out of sight is left out for the camera and for the sun alike. */
-export function batch(parts: THREE.BufferGeometry[], made: { material: THREE.Material; depth: THREE.Material }, casts: boolean): THREE.BatchedMesh {
-  let v = 0, i = 0
-  for (const g of parts) { v += g.getAttribute('position').count; i += g.getIndex()!.count }
-  const mesh = new THREE.BatchedMesh(Math.max(1, parts.length), Math.max(3, v), Math.max(3, i), made.material)
-  for (const g of parts) { mesh.addInstance(mesh.addGeometry(g)); g.dispose() }
-  mesh.sortObjects = false; mesh.frustumCulled = false
-  mesh.castShadow = casts; mesh.customDepthMaterial = made.depth
-  return mesh
-}
 
 /** For every 70 cm of ground the number of the nearest line of each kind. */
 class Nearest {
@@ -110,15 +100,18 @@ export async function buildGround(data: CityData, bin: ArrayBuffer, common: Reco
   await breathe()
 
   const object = new THREE.Group()
+  // painted one after the other without depth; each by itself, so that nobody else's drawing order can turn them round
   const pages = new Pages((r, eye) => {
-    const was = [land.visible, stones.visible, plain.visible], worn = land.material
-    land.visible = stones.visible = lying.visible = true; plain.visible = false; land.material = stones.material = baking
-    r.render(object, eye)
-    land.visible = was[0]!; stones.visible = was[1]!; plain.visible = was[2]!; lying.visible = false; land.material = stones.material = worn
+    for (const mesh of [land, lying, stones] as THREE.Mesh[]) {
+      const shown = mesh.visible, worn = mesh.material
+      mesh.visible = true; mesh.material = baking
+      r.render(mesh, eye)
+      mesh.visible = shown; mesh.material = worn
+    }
   }, phone)
-  const land = batch(pieces, pages.material, false), stones = batch(kerbs(data), pages.material, true), plain = new THREE.Mesh(coarse(data, bin), pages.material.material)
+  const kerb = kerbs(data)
+  const land = new Pieces(pieces.geometry, pieces.ranges, pages.material, false), stones = new Pieces(kerb.geometry, kerb.ranges, pages.material, true), plain = new THREE.Mesh(coarse(data, bin), pages.material.material)
   lying.material = baking; lying.visible = false; lying.frustumCulled = plain.frustumCulled = false; plain.visible = false
-  land.renderOrder = 0; lying.renderOrder = 1; stones.renderOrder = 2
   object.add(land, lying, stones, plain)
   object.matrixAutoUpdate = false
   return { object, pages, layerAt, setWide(wide) { plain.visible = wide; land.visible = stones.visible = !wide } }
@@ -126,15 +119,7 @@ export async function buildGround(data: CityData, bin: ArrayBuffer, common: Reco
 
 // ---------------------------------------------------------------------------------------------- pieces of ground
 
-/** Only position and layer: the rest is the same everywhere, 16 bytes a corner. */
-function slim(position: Float32Array, mat: Uint8Array, index: Uint32Array): THREE.BufferGeometry {
-  const g = new THREE.BufferGeometry()
-  g.setAttribute('position', new THREE.BufferAttribute(position, 3)); g.setAttribute('aMat', new THREE.BufferAttribute(mat, 4)); g.setIndex(new THREE.BufferAttribute(index, 1))
-  g.computeBoundingBox(); g.boundingSphere = g.boundingBox!.getBoundingSphere(new THREE.Sphere())
-  return g
-}
-
-async function readPieces(data: CityData, bin: ArrayBuffer, layerMap: Uint8Array, breathe: Breathe): Promise<THREE.BufferGeometry[]> {
+async function readPieces(data: CityData, bin: ArrayBuffer, layerMap: Uint8Array, breathe: Breathe): Promise<{ geometry: THREE.BufferGeometry; ranges: Range[] }> {
   const number = new Map<number, number>(), triangles: number[] = [], parts: { layer: number; v: Float32Array; ix: Uint32Array; seed: Uint16Array; block: Int32Array }[] = []
   for (const g of data.ground) {
     if (g.layer === 'water') continue
@@ -155,33 +140,38 @@ async function readPieces(data: CityData, bin: ArrayBuffer, layerMap: Uint8Array
   triangles.forEach((n, i) => { start[i + 1] = start[i]! + n })
   const next = start.slice(), from = new Uint8Array(start[triangles.length]!), which = new Int32Array(from.length)
   parts.forEach((p, k) => { for (let t = 0; t < p.block.length; t++) { const n = next[p.block[t]!]!++; from[n] = k; which[n] = t * 3 } })
-  const seen = parts.map((p) => new Int32Array(p.v.length / 3)), out: THREE.BufferGeometry[] = []
-  const position = new Float32Array(3 * 200000), mat = new Uint8Array(4 * 200000)
-  let stamp = 0
+  const seen = parts.map((p) => new Int32Array(p.v.length / 3)), ranges: Range[] = [], total = from.length * 3
+  // position and layer only, 16 bytes a corner; a corner on the border of two blocks is there twice
+  let room = parts.reduce((n, p) => n + p.v.length / 3, 0) + 60000, position = new Float32Array(room * 3), mat = new Uint8Array(room * 4)
+  const index = new Uint32Array(total + 6), e = 15000
+  // first of all what one sees through the thin gaps between two heights: the pages are painted in this order, without depth
+  position.set([-e, -0.8, e, e, -0.8, e, e, -0.8, -e, -e, -0.8, -e]); for (let i = 0; i < 4; i++) mat[i * 4] = LAYER.under
+  index.set([0, 1, 2, 0, 2, 3]); ranges.push({ start: 0, count: 6, x: 0, y: 0, z: 0, r: 2.2 * e })
+  let n = 4, at = 6
   for (let b = 0; b < triangles.length; b++) {
-    const index = new Uint32Array(triangles[b]! * 3), first = stamp
-    let n = 0
+    const first = n, begin = at
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity
+    if (room - n < triangles[b]! * 3) { room = Math.max(room * 1.4, n + triangles[b]! * 3) | 0; const p = new Float32Array(room * 3), m = new Uint8Array(room * 4); p.set(position); m.set(mat); position = p; mat = m }
     for (let t = start[b]!; t < start[b + 1]!; t++) {
       const k = from[t]!, p = parts[k]!, mark = seen[k]!
-      for (let e = 0; e < 3; e++) {
-        const i = p.ix[which[t]! + e]!
-        // marks count on from block to block, so a mark at or under `first` is an old one
+      for (let c = 0; c < 3; c++) {
+        const i = p.ix[which[t]! + c]!
         if (mark[i]! <= first) {
-          position[n * 3] = p.v[i * 3]!; position[n * 3 + 1] = p.v[i * 3 + 1]!; position[n * 3 + 2] = p.v[i * 3 + 2]!
-          mat[n * 4] = p.layer; mat[n * 4 + 1] = 0; mat[n * 4 + 2] = p.seed[i]! & 255; mat[n * 4 + 3] = p.seed[i]! >> 8
-          mark[i] = first + ++n
+          const x = p.v[i * 3]!, z = p.v[i * 3 + 2]!
+          position[n * 3] = x; position[n * 3 + 1] = p.v[i * 3 + 1]!; position[n * 3 + 2] = z
+          mat[n * 4] = p.layer; mat[n * 4 + 2] = p.seed[i]! & 255; mat[n * 4 + 3] = p.seed[i]! >> 8
+          if (x < x0) x0 = x; if (x > x1) x1 = x; if (z < z0) z0 = z; if (z > z1) z1 = z
+          mark[i] = ++n
         }
-        index[(t - start[b]!) * 3 + e] = mark[i]! - first - 1
+        index[at++] = mark[i]! - 1
       }
     }
-    stamp += n
-    out.push(slim(position.slice(0, n * 3), mat.slice(0, n * 4), index))
+    ranges.push({ start: begin, count: at - begin, x: (x0 + x1) / 2, y: 0, z: (z0 + z1) / 2, r: Math.hypot(x1 - x0, z1 - z0) / 2 + 1 })
     if (!(b & 7)) await breathe()
   }
-  const e = 15000
-  // what one sees through the thin gaps between two heights; first, because the pages are painted in this order, without depth
-  out.unshift(slim(new Float32Array([-e, -0.8, e, e, -0.8, e, e, -0.8, -e, -e, -0.8, -e]), new Uint8Array(16).fill(0).map((_, i) => (i % 4 ? 0 : LAYER.under)), new Uint32Array([0, 1, 2, 0, 2, 3])))
-  return out
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.BufferAttribute(position.slice(0, n * 3), 3)); geometry.setAttribute('aMat', new THREE.BufferAttribute(mat.slice(0, n * 4), 4)); geometry.setIndex(new THREE.BufferAttribute(index, 1))
+  return { geometry, ranges }
 }
 
 /** The land for the widest pictures: big squares, and near the water the real pieces, because of their outline. */
@@ -306,14 +296,13 @@ function shore(data: CityData, bin: ArrayBuffer): Float32Array {
 
 // ---------------------------------------------------------------------------------------------- kerbs
 
-function kerbs(data: CityData): THREE.BufferGeometry[] {
-  const blocks = new Map<number, number[]>(), w = new MeshWriter(), out: THREE.BufferGeometry[] = [], half = 0.075, top = 0.152, low = -0.12
+function kerbs(data: CityData): { geometry: THREE.BufferGeometry; ranges: Range[] } {
+  const blocks = new Map<number, number[]>(), w = new MeshWriter(), ranges: Range[] = [], half = 0.075, top = 0.152, low = -0.12
   data.curbs.forEach((c, i) => {
     const m = c.p.length >> 2 << 1, key = Math.floor((c.p[m]! + 2000) / 200) * 64 + Math.floor((c.p[m + 1]! + 2000) / 200), list = blocks.get(key)
     if (list) list.push(i); else blocks.set(key, [i])
   })
   for (const list of blocks.values()) {
-    w.reset()
     for (const id of list) {
       const { p, c } = data.curbs[id]!, n = p.length
       if (n < 4) continue
@@ -340,9 +329,9 @@ function kerbs(data: CityData): THREE.BufferGeometry[] {
         before = row
       }
     }
-    if (w.indices) out.push(w.geometry())
+    ranges.push(w.piece())
   }
-  return out
+  return { geometry: w.geometry(), ranges }
 }
 
 // ---------------------------------------------------------------------------------------------- things on the ground
@@ -374,6 +363,26 @@ async function decals(data: CityData, layerAt: (x: number, z: number) => number,
     for (const lane of roads) { const l = length(lane.p); for (let s = r.range(1, every); s < l - 1; s += every * r.range(0.6, 1.4)) if (r.chance(chance)) { const [x, z, h] = at(lane.p, s); draw(x, z, h, lane.width) } }
   }
   const shift = (x: number, z: number, h: number, o: number): [number, number] => [x + Math.cos(h) * o, z - Math.sin(h) * o]
+  // people cut corners: from one path to the next, straight over the grass
+  const { nodes, edges } = data.walks, at0 = new Map<number, number[]>(), trail = (ax: number, az: number, bx: number, bz: number, wide: number): boolean => {
+    const l = Math.hypot(bx - ax, bz - az), layer = layerAt((ax + bx) / 2, (az + bz) / 2)
+    if (l < 4 || (layer !== LAYER.grass && layer !== LAYER.soil)) return false
+    for (let t = 0.12; t < 0.9; t += Math.min(0.2, 1.5 / l)) if (layerAt(ax + (bx - ax) * t, az + (bz - az) * t) !== layer) return false
+    put(DECAL.trail, (ax + bx) / 2, (az + bz) / 2, Math.atan2(bx - ax, bz - az), l, wide * 2.4, 0.002, layer); return true
+  }
+  edges.forEach(([a, b, kind], i) => { if (kind !== 1) for (const n of [a, b]) { const list = at0.get(n); if (list) list.push(i); else at0.set(n, [i]) } })
+  const away = (n: number, e: number): [number, number, number] => { const [a, b] = edges[e]!, o = nodes[n]!, q = nodes[a === n ? b : a]!, l = Math.hypot(q[0] - o[0], q[1] - o[1]) || 1; return [(q[0] - o[0]) / l, (q[1] - o[1]) / l, l] }
+  for (const [n, list] of at0) for (let i = 0; i < list.length; i++) for (let k = i + 1; k < list.length; k++) {
+    const u = away(n, list[i]!), v = away(n, list[k]!), dot = u[0] * v[0] + u[1] * v[1]
+    if (dot > 0.55 || dot < -0.6 || !r.chance(0.5)) continue
+    const p = Math.min(u[2] * 0.95, r.range(4, 11)), q = Math.min(v[2] * 0.95, r.range(4, 11)), o = nodes[n]!
+    trail(o[0] + u[0] * p, o[1] + u[1] * p, o[0] + v[0] * q, o[1] + v[1] * q, r.range(0.4, 0.8))
+  }
+  for (let i = 0, done = 0; i < 4000 && done < 90; i++) {
+    const a = nodes[r.int(nodes.length)]!, t = r.range(0, 6.283), l = r.range(14, 46)
+    if (Math.abs(a[0]) < HALF && Math.abs(a[1]) < HALF && trail(a[0], a[1], a[0] + Math.sin(t) * l, a[1] + Math.cos(t) * l, r.range(0.35, 0.7))) done++
+  }
+  await breathe()
   along(19, 0.34, (x, z, h) => { const b = r.range(0.5, 1.7), [px, pz] = shift(x, z, h, r.range(-0.9, 0.9)); put(DECAL.patch, px, pz, r.chance(0.8) ? h : h + Math.PI / 2, r.chance(0.3) ? r.range(6, 15) : r.range(1, 4.5), b, 0.003) })
   along(13, 0.36, (x, z, h) => { const [px, pz] = shift(x, z, h, r.range(-1.6, 1.6)); put(DECAL.crack, px, pz, r.chance(0.62) ? h + r.range(-0.1, 0.1) : h + Math.PI / 2 + r.range(-0.25, 0.25), r.range(2.2, 7.5), 0.6, 0.0045) })
   await breathe()

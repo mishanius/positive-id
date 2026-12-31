@@ -370,6 +370,17 @@ def build(net: Net, allowed, walls, crossings=()) -> list[Lane]:
             if not x.next:
                 near = min((y for y in mine if y.next), key=lambda y: abs(y.index - x.index))
                 join(x, near.next[0].target, a.b)
+    # every lane is reached from somewhere: a lane left out takes cars from where its neighbour gets them
+    fed = {id(l.target): l for l in lanes if l.target is not None}
+    for a in live:
+        mine = of[id(a)]
+        for y in mine:
+            if id(y) not in fed:
+                sister = min((z for z in mine if id(z) in fed), key=lambda z: abs(z.index - y.index), default=None)
+                if sister is not None:
+                    t = fed[id(sister)]
+                    join(t.source, y, t.node, t.uturn)
+                    fed[id(y)] = lanes[-1]
     give_way(lanes)
     for i, l in enumerate(lanes):
         l.id = i
@@ -377,30 +388,22 @@ def build(net: Net, allowed, walls, crossings=()) -> list[Lane]:
 
 
 def give_way(lanes: list[Lane]) -> None:
-    """Fills `gives`: a strict order at every junction, so that nobody ever waits for each other in a circle."""
-    at = collections.defaultdict(list)
-    for l in lanes:
-        if l.source is not None and l.node is not None:
-            at[l.node].append(l)
-
-    def turning(l: Lane) -> float:
+    """Fills `gives` from one strict order of all ways through junctions, so that nobody ever waits for each other in a circle."""
+    def order(l: Lane):
         a, b = l.pts[1] - l.pts[0], l.pts[-1] - l.pts[-2]
-        return math.atan2(a[0] * b[1] - a[1] * b[0], a @ b)
+        t = math.atan2(a[0] * b[1] - a[1] * b[0], a @ b)
+        bent = 0 if abs(t) < 0.5 else 1 if t < 0 else 2  # straight, right, left
+        return (-int(l.source.kind == 'roundabout'), -l.source.rank, bent, -l.source.index, round(l.pts[0][0], 1), round(l.pts[0][1], 1))
 
-    for here in at.values():
-        def order(l: Lane):
-            t = turning(l)
-            bent = 0 if abs(t) < 0.5 else 1 if t < 0 else 2  # straight, right, left
-            return (-int(l.source.kind == 'roundabout'), -l.source.rank, bent, -l.source.index, round(l.pts[0][0], 1), round(l.pts[0][1], 1))
-        ranked = sorted(here, key=order)
-        shapes = [l.line for l in ranked]
-        for i, l in enumerate(ranked):
-            for j in range(i):
-                first = ranked[j]
-                if first.source is l.source:
-                    continue
-                if first.target is l.target or shapes[i].distance(shapes[j]) < 1.6:
-                    l.gives.append(first)
-                    stronger = first.source.kind == 'roundabout' and l.source.kind != 'roundabout' or (first.source.rank > l.source.rank and first.kind != 'roundabout')
-                    if stronger and first.source not in l.gives:
-                        l.gives.append(first.source)
+    ranked = sorted((l for l in lanes if l.source is not None), key=order)
+    tree = shapely.STRtree([l.line for l in ranked])
+    for i, l in enumerate(ranked):
+        for j in sorted(tree.query(l.line, predicate='dwithin', distance=2.4)):
+            first = ranked[j]
+            if j >= i or first.source is l.source or first.target is l.source or l.target is first.source:
+                continue
+            l.gives.append(first)
+            ring = first.source.kind == 'roundabout' and l.source.kind != 'roundabout'
+            wider = first.source.rank > l.source.rank and first.kind != 'roundabout' and first.node == l.node
+            if (ring or wider) and first.source not in l.gives:
+                l.gives.append(first.source)

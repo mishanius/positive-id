@@ -74,7 +74,7 @@ def index(table, height, width, bodies, levels, load, loads):
     data = dict(
         fps=motion.FPS, bones=len(BONES), clips=table, bodies=bodies, things=load,
         avatars=[dict(id=c['id'], gender=c['gender'], file=bodies['file'], levels=levels[c['id']], texture=f'{c["id"]}.webp', mask=f'{c["id"]}_mask.webp', relief=f'{c["id"]}_relief.webp',
-                      row=0 if c['gender'] == 'f' else height // 2, armed=c['armed'], wardrobe=dict(zip(('upper', 'lower', 'hair', 'girth'), c['wardrobe']))) for c in CAST],
+                      row=0 if c['gender'] == 'f' else height // 2, armed=c['armed'], rig='rig' in c['worn'], wardrobe=dict(zip(('upper', 'lower', 'hair', 'girth'), c['wardrobe']))) for c in CAST],
         texture=dict(file='people.bin', width=width, height=height),
         sockets=dict(handR=ID['holdR'], handL=ID['holdL'], back=ID['holdBack'], head=ID['Head']),
         carried={k: dict(file=load['file'], strips=loads[k], socket=s, pose=p) for k, (s, p) in POSES.items() if k in THINGS})

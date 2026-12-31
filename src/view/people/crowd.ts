@@ -39,6 +39,8 @@ interface Data extends PeopleData {
     /** the slope of the folds to the right (left half) and down (right half) */
     relief: string
     wardrobe: Wardrobe
+    /** wears a chest rig: only drawn with a weapon in the hands, or he would give himself away */
+    rig: boolean
   })[]
   carried: Partial<Record<Carried, { file: string; strips: Strips; socket: 'handR' | 'handL' | 'back'; pose: Record<string, number[]> }>>
 }
@@ -78,7 +80,7 @@ void stand(inout vec3 P, inout vec3 N, vec4 place, vec4 turn) {
 }
 `
 
-const BODY_VARYINGS = 'varying vec3 vUpper, vLower, vRest; varying vec4 vWarm, vOwn;'
+const BODY_VARYINGS = 'varying vec3 vUpper, vLower, vRest; varying vec4 vWarm, vOwn; varying vec2 vCut;'
 const BODY = /* glsl */ `
 uvec4 c = corner();
 vec4 place = about(0), turn = about(1), when = about(2), before = about(3), upper = about(4), lower = about(5), hair = about(6), shoe = about(7);
@@ -104,8 +106,16 @@ P = vec3(dot(X, q), dot(Y, q), dot(Z, q));
 N = vec3(dot(X.xyz, n), dot(Y.xyz, n), dot(Z.xyz, n));
 stand(P, N, place, turn);
 vUpper = upper.rgb; vLower = lower.rgb;
-vWarm = vec4(trunk, upper.a, lower.a, turn.z);
-vOwn = vec4(vRest.y > .5 ? hair.rgb : shoe.rgb, hair.a);
+// the lower right corner of the picture belongs to worn things. 0: this person leaves the hat at home, 1: puts it on, 2: a chest rig, always there
+float worn = floor(turn.z / 32. + .001);
+if (vUv.x > .6885 && vUv.y > .658 && worn < 1.5) {
+  if (worn < .5) P = vec3(place.x, place.y + 1.6 * place.w, place.z);
+  vUpper = about(8).rgb;
+}
+vWarm = vec4(trunk, upper.a, lower.a, turn.z - 32. * worn);
+float pattern = floor(hair.a * .5 + .001);
+vOwn = vec4(vRest.y > .5 ? hair.rgb : shoe.rgb, hair.a - 2. * pattern);
+vCut = vec2(pattern, fract(shoe.r * 91.7 + upper.g * 57.3));
 `
 
 const BODY_SURFACE = /* glsl */ `
@@ -116,7 +126,7 @@ vec3 at = vec3(vUv, floor(vWarm.w + .5));
 vec3 c = textureLod(tColour, at, level).rgb, m = textureLod(tMask, at, level - 1.).rgb;
 s.alpha = 1. - m.r * m.g * (1. - m.b);
 if (level < 3.) { // folds that the mesh does not have; the frame of the picture on the body comes from how it lies on the screen
-  vec2 slope = (texture(tRelief, at).rg * 2. - 1.) * 1.15;
+  vec2 slope = (textureLod(tRelief, at, level + log2(float(textureSize(tRelief, 0).x) / fine.x)).rg * 2. - 1.) * 1.7;
   vec3 dx = dFdx(vWorld), dy = dFdy(vWorld), e = cross(dy, vNormal), f = cross(vNormal, dx);
   vec2 ux = dFdx(vUv), uy = dFdy(vUv);
   vec3 right = e * ux.x + f * uy.x, down = e * ux.y + f * uy.y;
@@ -124,10 +134,33 @@ if (level < 3.) { // folds that the mesh does not have; the frame of the picture
   s.normal = normalize(vNormal + (right * slope.x + down * slope.y) * k);
 }
 float own = m.r, skin = m.b;
+// worn cloth is never one even colour: bleached on the shoulders, dusty at the hems, uneven everywhere
+float worn = sfNoise(vRest * 6.3 + vCut.y * 31.) - .5;
+vec3 upper = vUpper * (1. + .16 * worn) * mix(.93, 1.08, smoothstep(1.05, 1.5, vRest.y)), lower = mix(vLower, vec3(.3, .26, .2), .12 * smoothstep(.5, .1, vRest.y)) * (1. + .2 * worn);
+if (vCut.x > .5 && sfPixel < .05) { // stripes and checks run round trunk and sleeves, a print sits on the chest
+  bool sleeve = abs(vRest.x) > .2;
+  vec2 run = (sleeve ? vec2(abs(vRest.x) * .707 + (1.43 - vRest.y) * .707, atan(vRest.z, vRest.y - 1.63 + abs(vRest.x)) * .06) : vec2(vRest.y, atan(vRest.x, vRest.z) * .17)) / mix(.028, .075, vCut.y);
+  float edge = sfPixel / mix(.028, .075, vCut.y) + .06, clear = smoothstep(.05, .02, sfPixel);
+  vec2 band = smoothstep(.5 + edge, .5 - edge, abs(fract(run) - .5) * 2.);
+  vec3 other = dot(vUpper, vec3(.33)) > .22 ? vUpper * vec3(.3, .33, .42) : vUpper * 1.6 + .16;
+  if (vCut.x < 1.5) upper = mix(upper, other, band.x * clear * .85);
+  else if (vCut.x < 2.5) upper = mix(upper, other, (band.x + band.y) * .42 * clear);
+  else if (!sleeve && vRest.z > 0.) { vec2 d = (vRest.xy - vec2(0., 1.27)) / vec2(.095, .075); upper = mix(upper, other, .7 * smoothstep(1.1, .8, length(d) + .5 * (sfNoise(vRest * 38.) - .5)) * clear); }
+}
+// hair runs down from the crown in strands, light and dark, and they break up its shine
+vec3 plain = vOwn.rgb;
+vec2 head = vRest.xz - vec2(0., .01);
+if (own > .5 && vRest.y > 1.2 && sfPixel < .04) {
+  float turn = atan(head.x, head.y), fall = vRest.y * 6. - length(head) * 5.;
+  float strand = .6 * sfNoise(vec2(turn * 7., fall)) + .4 * sfNoise(vec2(turn * 19. + 5., fall * 1.7)) - .5;
+  float clear = smoothstep(.04, .012, sfPixel);
+  plain *= 1. + 1.5 * strand * clear;
+  s.normal = normalize(s.normal + vec3(head.y, 0., -head.x) / max(length(head), .02) * strand * .9 * clear * (1. - skin));
+}
 // darker skin is redder in its shade than a plain grey filter would make it
 vec3 bareSkin = c * pow(vec3(vOwn.w), vec3(.8, 1., 1.15));
-s.albedo = mix(c * 2.5 * mix(mix(vUpper, vLower, m.g), vOwn.rgb, own), bareSkin, skin) * vWarm.z;
-s.roughness = mix(.88, mix(.72, .52, skin), own);
+s.albedo = mix(c * 2.5 * mix(mix(upper, lower, m.g), plain, own), bareSkin, skin) * vWarm.z;
+s.roughness = mix(.88, mix(.58, .56, skin), own);
 // face and hands are hottest, then hair and the trunk; sleeves and trousers hang away from the body
 float loose = sfNoise(vRest * 11.) - .5;
 float dressed = mix(4., 7., vWarm.x) + 2.2 * loose;
@@ -136,7 +169,7 @@ s.heat = max(mix(dressed, bare, own) + vWarm.y, 0.);
 s.sunWarm = mix(3., 1.5, skin);
 `
 
-const THING_VARYINGS = 'varying vec3 vThing; varying vec2 vMatter;'
+const THING_VARYINGS = 'varying vec3 vThing, vLocal; varying vec4 vMatter;'
 const SPIN = 'vec3 spin(vec4 q, vec3 v) { return v + 2. * cross(q.xyz, cross(q.xyz, v) + q.w * v); }'
 const THING = /* glsl */ `
 uvec4 c = corner();
@@ -144,6 +177,7 @@ vec4 place = about(0), turn = about(1), when = about(2), before = about(3), colo
 // a thing for both hands says which corner belongs to the other one
 bone(int(at.w + .5) + int((c.w >> 16) & 1u), when, before, x, y, z);
 vec3 n = spin(how, facingOf(c)), base = vec3(x.w, y.w, z.w);
+vLocal = placeOf(c, 1.25);
 // weapons are drawn a little larger when the person is small, and true to size close by
 vec4 q = vec4(spin(how, placeOf(c, 1.25) * colour.a) + at.xyz, 1.);
 // a barrel is half a pixel wide when a person is 45 pixels tall: every part swells by a share of a pixel, so the outline stays readable
@@ -154,7 +188,17 @@ place.w = 1.;
 stand(P, N, place, turn);
 vec3 paint = vec3(c.z & 255u, (c.z >> 8) & 255u, (c.z >> 16) & 255u) / 255.;
 vThing = paint * paint * mix(vec3(1.), colour.rgb * 1.8, float(c.z >> 24) / 255.);
-vMatter = vec2(c.w & 255u, (c.w >> 8) & 255u) / 255.;
+vMatter = vec4(vec2(c.w & 255u, (c.w >> 8) & 255u) / 255., when.w, before.z);
+`
+
+const THING_SURFACE = /* glsl */ `
+// used things: rubbed, scratched, a little dirty; along their length the marks are longer
+float marks = sfNoise(vLocal * vec3(60., 60., 14.)) * .6 + sfNoise(vLocal * vec3(170., 170., 50.)) * .4 - .5;
+s.albedo = vThing * (1. + .75 * marks * smoothstep(.04, .012, sfPixel));
+s.roughness = clamp(vMatter.x - .25 * marks, .2, .95);
+s.metal = vMatter.y;
+s.sunWarm = vMatter.z;
+s.heat = vMatter.w + .7 * (sfNoise(vLocal * 9.) - .5);
 `
 
 interface Batch { list: Float32Array; attribute: THREE.InstancedBufferAttribute; mesh: THREE.Mesh<THREE.InstancedBufferGeometry> }
@@ -181,7 +225,9 @@ export class Crowd {
   private readonly fadeFrom = new Float32Array(PEOPLE); private readonly fadeStart = new Float64Array(PEOPLE).fill(-1e9)
   private readonly lastX = new Float32Array(PEOPLE); private readonly lastZ = new Float32Array(PEOPLE)
   private readonly dressed = new Float64Array(PEOPLE).fill(-1); private readonly died = new Float64Array(PEOPLE).fill(Infinity)
-  private readonly tall = new Float32Array(PEOPLE); private readonly look = new Uint8Array(PEOPLE)
+  private readonly tall = new Float32Array(PEOPLE); private readonly look = new Uint8Array(PEOPLE); private readonly body = new Uint8Array(PEOPLE)
+  /** men who look like everybody else and take the place of a man with a rig when he has no weapon */
+  private readonly plain: number[]
 
   private constructor(private readonly data: Data, private readonly budget: number, move: THREE.Texture, corners: THREE.Texture, loads: THREE.Texture, colour: THREE.Texture, mask: THREE.Texture, relief: THREE.Texture) {
     plain(this.tWho)
@@ -192,12 +238,13 @@ export class Crowd {
     }))
     this.things = this.batch(surfaceMaterial({
       name: 'carried', world: true, doubleSided: true, uniforms: { ...both, tCorner: { value: loads } }, vertexHead: THING_VARYINGS + HEAD + SPIN, vertex: THING,
-      fragmentHead: THING_VARYINGS, surface: 's.albedo = vThing; s.roughness = vMatter.x; s.metal = vMatter.y; s.heat = .5; s.sunWarm = 1.5;',
+      fragmentHead: THING_VARYINGS, surface: THING_SURFACE,
     }))
 
     const names = Object.keys(data.clips), clips = Object.values(data.clips), n = CLIPS.length * CARRIED.length
     this.start = Int32Array.from(clips, (c) => c.start); this.frames = Int32Array.from(clips, (c) => c.frames); this.loops = Uint8Array.from(clips, (c) => +c.loop)
     this.rows = Int32Array.from(data.avatars, (a) => a.row); this.levels = Int32Array.from(data.avatars.flatMap((a) => a.levels.flat()))
+    this.plain = data.avatars.flatMap((a, i) => (a.gender === 'm' && !a.rig ? [i] : []))
     this.instead = new Uint8Array(n); this.pace = new Float32Array(n); this.shown = new Uint8Array(n)
     CLIPS.forEach((clip, c) => CARRIED.forEach((carried, p) => {
       const to = movementOf(clip, carried), k = c * CARRIED.length + p, now = data.clips[clip], then = data.clips[to.clip]!
@@ -243,9 +290,11 @@ export class Crowd {
   }
 
   update(crowd: CrowdState, camera: THREE.PerspectiveCamera, pixelsPerMetre: (distance: number) => number): void {
-    const { who, tall, look, levels } = this, now = shared.sfTime.value, fps = this.data.fps, eye = camera.position, count = Math.min(crowd.count, PEOPLE)
+    const { who, tall, look, body, levels } = this, now = shared.sfTime.value, fps = this.data.fps, eye = camera.position, count = Math.min(crowd.count, PEOPLE)
     for (let i = 0; i < count; i++) {
       const x = crowd.x[i]!, y = crowd.y[i]!, z = crowd.z[i]!
+      const wanted = crowd.avatar[i]!
+      body[i] = this.data.avatars[wanted]!.rig && !isWeapon(crowd.prop[i]!) ? this.plain[Math.floor(crowd.seed[i]! * 97) % this.plain.length]! : wanted
       look[i] = crowd.visible[i] ? needed(x, y + 0.9, z, 1.5) : 0
       tall[i] = look[i] ? 1.75 * pixelsPerMetre(Math.hypot(x - eye.x, y - eye.y, z - eye.z)) : 0
     }
@@ -253,7 +302,7 @@ export class Crowd {
     let fine = FINE, middle = MIDDLE
     for (let k = 0; k < 12; k++) {
       let sum = 0
-      for (let i = 0; i < count; i++) if (look[i]) sum += levels[(crowd.avatar[i]! * 3 + this.level(i, fine, middle)) * 2 + 1]!
+      for (let i = 0; i < count; i++) if (look[i]) sum += levels[(body[i]! * 3 + this.level(i, fine, middle)) * 2 + 1]!
       if (sum * 62 <= this.budget) break
       fine *= 1.25; middle *= 1.25
     }
@@ -261,7 +310,7 @@ export class Crowd {
     let bodies = 0, things = 0
     for (let i = 0; i < count; i++) {
       if (!crowd.visible[i]) { this.lastClip[i] = -1; continue }
-      const x = crowd.x[i]!, z = crowd.z[i]!, avatar = crowd.avatar[i]!, pair = crowd.clip[i]! * CARRIED.length + crowd.prop[i]!, clip = this.instead[pair]!, thing = this.shown[pair]!
+      const x = crowd.x[i]!, z = crowd.z[i]!, avatar = body[i]!, pair = crowd.clip[i]! * CARRIED.length + crowd.prop[i]!, clip = this.instead[pair]!, thing = this.shown[pair]!
       // the moment: two rows of the movement and how far between them
       const frames = this.frames[clip]!, first = this.rows[avatar]! + this.start[clip]!, f = crowd.phase[i]! * fps * this.pace[pair]!
       let a = Math.floor(f), b = a + 1
@@ -283,13 +332,16 @@ export class Crowd {
       who[o] = x; who[o + 1] = crowd.y[i]!; who[o + 2] = z; who[o + 3] = 0.94 + 0.12 * ((seed * 57.31) % 1)
       // a person of three pixels would fade into the pavement: a little wider and darker it stays a small dark figure
       const tiny = Math.min(Math.max((7 - px) / 5, 0), 1), late = (now - this.fadeStart[i]!) / FADE
-      who[o + 4] = Math.cos(h); who[o + 5] = Math.sin(h); who[o + 6] = avatar; who[o + 7] = 1 + 0.9 * tiny
+      who[o + 4] = Math.cos(h); who[o + 5] = Math.sin(h); who[o + 6] = avatar + 32 * (this.data.avatars[avatar]!.rig ? 2 : seed * 77.7 % 1 < 0.45 ? 1 : 0); who[o + 7] = 1 + 0.9 * tiny
       // at the lowest level nobody sees the steps between two rows
       who[o + 8] = first + (level < 2 || between < 0.5 ? a : b); who[o + 9] = first + b; who[o + 10] = level < 2 ? between : 0
       who[o + 12] = this.fadeFrom[i]!; who[o + 13] = 1.75 / px; who[o + 15] = late < 1 && late >= 0 ? 1 - late * late * (3 - 2 * late) : 0
       who[o + 19] = 2 * ((seed * 91.7) % 1) - 1 - (this.died[i]! < now ? Math.min((now - this.died[i]!) / 40, 14) : 0)
       who[o + 23] = 1 - 0.45 * tiny
-      who[o + 35] = isWeapon(thing) ? 1 + 0.3 * Math.min(Math.max((100 - px) / 50, 0), 1) : 1
+      // steel stays cold and shows as a dark line on a warm body; cloth and plastic take warmth from hand and sun
+      const weapon = isWeapon(thing)
+      who[o + 35] = weapon ? 1 + 0.3 * Math.min(Math.max((100 - px) / 50, 0), 1) : 1
+      who[o + 11] = weapon ? 1.2 : 6; who[o + 14] = weapon ? 0 : 1.8
       bodies = put(this.bodies.list, bodies, levels, (avatar * 3 + level) * 2, i)
       if (this.loads[thing * 2 + 1]) {
         const p = (clip * CARRIED.length + thing) * 7, t = this.pose

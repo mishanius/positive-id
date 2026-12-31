@@ -44,10 +44,10 @@ export class Debris {
     })
     for (let i = 0; i < HOLES; i++) { const h = new THREE.Mesh(Debris.crater(i + 1)); withShadow(h, earth); h.visible = false; this.holes.push(h); this.object.add(h) }
 
-    const body = new THREE.CylinderGeometry(0.09, 0.09, 1.3, 14).rotateX(Math.PI / 2), nose = new THREE.SphereGeometry(0.09, 14, 8, 0, 6.3, 0, 1.58).rotateX(Math.PI / 2).translate(0, 0, 0.65), fins = [0, 1].map((k) => new THREE.BoxGeometry(0.62, 0.012, 0.22).rotateZ((k * Math.PI) / 2 + 0.78).translate(0, 0, -0.5))
+    const body = new THREE.CylinderGeometry(0.09, 0.09, 1.3, 14).rotateX(Math.PI / 2), nose = new THREE.SphereGeometry(0.09, 14, 8, 0, 6.3, 0, 1.58).rotateX(Math.PI / 2).translate(0, 0, 0.65)
     const metal = surfaceMaterial({ name: 'missile', surface: 's.albedo = vec3(.09, .095, .085); s.roughness = .45; s.heat = 22.; s.sunWarm = 4.;' })
     const flame = surfaceMaterial({ name: 'plume', surface: 'float k = clamp(-vUv.y + 1., 0., 1.); s.albedo = vec3(0.); s.emission = mix(vec3(1., .5, .16), vec3(1., .9, .7), k * k) * (6. + 20. * k * k); s.heat = 300. + 500. * k;' })
-    const b = new THREE.Mesh(mergeGeometries([body, nose, ...fins].map((g) => g.toNonIndexed()))!), f = new THREE.Mesh(new THREE.ConeGeometry(0.075, 1.5, 12, 4, true).rotateX(-Math.PI / 2).translate(0, 0, -1.4), flame.material)
+    const b = new THREE.Mesh(mergeGeometries([body, nose].map((g) => g.toNonIndexed()))!), f = new THREE.Mesh(new THREE.ConeGeometry(0.075, 1.5, 12, 4, true).rotateX(-Math.PI / 2).translate(0, 0, -1.4), flame.material)
     withShadow(b, metal); f.frustumCulled = false
     this.missile.add(b, f); this.missile.visible = false
     this.object.add(this.missile)
@@ -57,7 +57,7 @@ export class Debris {
   private static crater(seed: number): THREE.BufferGeometry {
     const around = 56, out = 11, position: number[] = [], colour: number[] = [], index: number[] = [], wave = (a: number, k: number) => Math.sin(a * k + seed * 2.7) * 0.5 + Math.sin(a * (k * 2 + 1) + seed * 5.1) * 0.3 + Math.sin(a * (k * 5 + 2) + seed) * 0.2
     for (let j = 0; j <= out; j++) for (let i = 0; i < around; i++) {
-      const a = (i / around) * Math.PI * 2, t = j / out, r = (0.25 + 3.1 * t) * (1 + 0.16 * wave(a, 3)), rough = 0.5 + 0.5 * wave(a + t * 3, 7)
+      const a = (i / around) * Math.PI * 2, t = j / out, r = (0.25 + 3.1 * t) * (1 + 0.07 * wave(a, 5)), rough = 0.5 + 0.5 * wave(a + t * 3, 7)
       const rim = Math.exp(-(((r - 1.45) / 0.55) ** 2)) * 0.26, tail = Math.max(0, 1 - t) * 0.09 * rough, y = j === out ? -0.03 : rim * (0.55 + 0.75 * rough) + tail * (r > 1 ? 1 : 0.3) + 0.012
       position.push(Math.cos(a) * r, y, Math.sin(a) * r); colour.push(Math.min(1, Math.max(0, (r - 0.7) / 1.1)), 0, 0)
       if (j < out) { const b = (i + 1) % around, p = j * around; index.push(p + i, p + b, p + around + i, p + b, p + around + b, p + around + i) }
@@ -89,7 +89,7 @@ export class Debris {
     if (ground && flat) {
       const h = this.holes[this.hole]!
       this.hole = (this.hole + 1) % HOLES
-      h.position.set(at.x, at.y, at.z); h.rotation.y = rnd() * 6.28; h.scale.setScalar(0.85 + rnd() * 0.3); h.visible = true
+      h.position.set(at.x, at.y, at.z); h.rotation.y = rnd() * 6.28; h.scale.setScalar(0.58 + rnd() * 0.22); h.visible = true
     }
   }
 
@@ -99,8 +99,8 @@ export class Debris {
     if (near) {
       P.set(missile.vx, missile.vy, missile.vz); const v = P.length() || 1
       this.missile.position.set(missile.x, missile.y, missile.z); this.missile.quaternion.setFromUnitVectors(Z, P.divideScalar(v))
-      // one picture lasts long enough to draw it out into a streak
-      this.missile.scale.set(1, 1, 1 + (v / 120) / 1.6)
+      // while one picture is taken it flies some metres: nobody sees fins, only a streak
+      this.missile.scale.set(1.7, 1.7, Math.max(1, v / 40))
     }
     if (this.moving <= 0) return
     this.moving -= dt

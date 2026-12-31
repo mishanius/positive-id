@@ -36,7 +36,7 @@
   "away1":     ["pilot", "calm, matter-of-fact", "Missile away. Ten seconds."],
   "away2":     ["pilot", "calm, matter-of-fact", "Away. Ten seconds to impact."],
   "hold1":     ["pilot", "quiet, focused", "Hold your cross on him."],
-  "hold2":     ["pilot", "quiet, focused", "Hold it."],
+  "hold2":     ["pilot", "quiet, focused", "Stay on him."],
   "five":      ["pilot", "quiet, focused", "Five."],
   "missed1":   ["pilot", "calm, matter-of-fact", "Missed."],
   "missed2":   ["pilot", "calm, friendly", "No hit. Try again."],

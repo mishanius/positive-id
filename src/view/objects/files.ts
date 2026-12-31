@@ -26,6 +26,16 @@ export async function loadShapes(url: string): Promise<Record<string, Shape>> {
   return out
 }
 
+/** once the graphics chip has the numbers, the copy in memory is only a burden: phones close pages that keep too much */
+function forget(this: THREE.BufferAttribute): void { (this as { array: unknown }).array = null }
+
+/** at most `n` at the same time, so that not everything is unpacked in memory at once */
+export async function few<T, U>(list: T[], n: number, work: (t: T) => Promise<U>): Promise<U[]> {
+  const out: U[] = []; let next = 0
+  await Promise.all(Array.from({ length: Math.min(n, list.length) }, async () => { while (next < list.length) { const i = next++; out[i] = await work(list[i]!) } }))
+  return out
+}
+
 /** one geometry out of several shapes; `move` changes places and normals of a shape, `part` is written to its corners as `aPart` */
 export function join(parts: { shape: Shape; part?: number; move?: THREE.Matrix4 }[]): THREE.BufferGeometry {
   const n = parts.reduce((a, p) => a + p.shape.count, 0), m = parts.reduce((a, p) => a + p.shape.index.length, 0), g = new THREE.BufferGeometry()
@@ -44,21 +54,49 @@ export function join(parts: { shape: Shape; part?: number; move?: THREE.Matrix4 
     for (let i = 0; i < s.index.length; i++) index[to + i] = s.index[i]! + at
     at += s.count; to += s.index.length
   }
-  g.setAttribute('position', new THREE.BufferAttribute(position, 3)); g.setAttribute('normal', new THREE.BufferAttribute(normal, 4, true)); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2, true))
-  g.setAttribute('color', new THREE.BufferAttribute(colour, 4, true)); g.setAttribute('aPart', new THREE.BufferAttribute(part, 1)); g.setIndex(new THREE.BufferAttribute(index, 1))
+  const add = (name: string, a: THREE.TypedArray, size: number, bytes = false) => { const b = new THREE.BufferAttribute(a, size, bytes); b.onUpload(forget); g.setAttribute(name, b) }
+  add('position', position, 3); add('normal', normal, 4, true); add('uv', uv, 2, true); add('color', colour, 4, true); add('aPart', part, 1)
+  g.setIndex(new THREE.BufferAttribute(index, 1)); g.index!.onUpload(forget)
   return g
 }
 
-/** a colour picture; on a phone at half size */
-export async function loadPicture(url: string, phone: boolean, linear = false): Promise<THREE.Texture> {
+/** a picture; `size` unpacks it smaller than it is (phones) */
+export async function loadPicture(url: string, options: { size?: [number, number]; linear?: boolean; smooth?: number } = {}): Promise<THREE.Texture> {
   const r = await fetch(url)
   if (!r.ok) throw new Error(`${url}: ${r.status}`)
-  const blob = await r.blob(), keep = { premultiplyAlpha: 'none', colorSpaceConversion: 'none' } as const
-  let image = await createImageBitmap(blob, keep)
-  if (phone && image.width > 512) { const half = { resizeWidth: image.width / 2, resizeHeight: image.height / 2, resizeQuality: 'high' } as const; image.close(); image = await createImageBitmap(blob, { ...keep, ...half }) }
+  const { size, linear, smooth = 8 } = options, keep = { premultiplyAlpha: 'none', colorSpaceConversion: 'none' } as const
+  const image = await createImageBitmap(await r.blob(), size ? { ...keep, resizeWidth: size[0], resizeHeight: size[1], resizeQuality: 'high' } : keep)
   const t = new THREE.Texture(image)
-  t.flipY = false; t.anisotropy = phone ? 2 : 8; t.colorSpace = linear ? THREE.NoColorSpace : THREE.SRGBColorSpace; t.needsUpdate = true
-  // the picture is on the graphics chip now, the copy in memory is not needed any more
+  t.flipY = false; t.anisotropy = size ? 2 : smooth; t.colorSpace = linear ? THREE.NoColorSpace : THREE.SRGBColorSpace; t.needsUpdate = true
   t.onUpdate = () => { image.close(); t.onUpdate = null }
   return t
+}
+
+/**
+ * Keeps the triangles of one picture under a limit, before anything is drawn. Every instance says at which `stretch` of the limits it falls to the next
+ * simpler level and what that saves; the smallest stretch that fits is taken. It depends on the picture alone, so levels do not swing to and fro.
+ */
+export class Budget {
+  /** eighths of an octave, up to 2^8 */
+  static readonly STEPS = 64
+  private readonly saved = new Float64Array(Budget.STEPS + 1)
+  private total = 0
+  constructor(readonly limit: number) {}
+  clear(): void { this.saved.fill(0); this.total = 0 }
+  /** `scale`: pixels a metre, `from`: limits of the levels, `triangles`: of each level (one more than limits, or the last is nothing) */
+  count(scale: number, from: readonly number[], triangles: readonly number[], first: number): void {
+    let level = first
+    while (level < from.length && scale < from[level]!) level++
+    this.total += triangles[level] ?? 0
+    for (; level < from.length; level++) {
+      const step = Math.ceil(Math.log2(scale / Math.max(from[level]!, 1e-3)) * 8 + 1e-3)
+      if (step > Budget.STEPS) break
+      this.saved[Math.max(step, 0)]! += (triangles[level] ?? 0) - (triangles[level + 1] ?? 0)
+    }
+  }
+  stretch(): number {
+    let t = this.total, k = 0
+    while (t > this.limit && k < Budget.STEPS) t -= this.saved[++k]!
+    return 2 ** (k / 8)
+  }
 }

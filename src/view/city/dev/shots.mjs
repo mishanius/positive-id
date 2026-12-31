@@ -12,7 +12,7 @@ await p.goto(`http://127.0.0.1:${srv.address().port}/?${query}`)
 console.log('loaded', ((await p.waitForFunction(() => window.result, null, { timeout: 100000 }), Date.now() - t) / 1000).toFixed(1), JSON.stringify(await p.evaluate(() => window.result)))
 for (const s of shots) {
   const at = s.indexOf('='), name = s.slice(0, at), o = Object.fromEntries(s.slice(at + 1).split(',').filter(Boolean).map((k) => { const [a, v] = k.split(':'); return [a, isNaN(+v) ? v : +v] }))
-  const r = await p.evaluate((o) => { try { return window.shot(o) } catch (e) { return String(e.stack) } }, o)
+  const r = await p.evaluate((o) => { try { return (o.bench ? window.bench(o) : window.shot(o)) } catch (e) { return String(e.stack) } }, o)
   console.log(name, JSON.stringify(r).slice(0, 6000))
   await p.screenshot({ path: `${process.env.OUT}/${name}.png` })
 }

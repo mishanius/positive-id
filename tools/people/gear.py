@@ -1,4 +1,4 @@
-"""Things worn on the body that the library does not have: a plain chest rig and a cap.
+"""Things worn on the body that the library does not have: a plain chest rig, a cap, a sun hat.
 
 They are fitted by rays: every point looks for the body under it and stands a little way off. The weights come from the
 nearest point of the body, so they move with it. Their picture lies in the part `extra` of the atlas.
@@ -106,32 +106,51 @@ def rig(full, level):
     return parts
 
 
+def crown(body, brow, steps, rings, off, high):
+    """the part of a hat that sits on the head, from the brow line up; hair is pressed in under it"""
+    centre = np.array([0, brow, 0.004])
+    p = []
+    for r in range(rings):
+        e = np.radians(r / rings * 90)
+        for a in np.radians(np.linspace(0, 360, steps, endpoint=False)):
+            way = np.array([np.sin(a) * np.cos(e), np.sin(e), np.cos(a) * np.cos(e)])
+            hit = body.under(centre + way * 0.4, -way)
+            far = 0.1 if hit is None else np.linalg.norm(hit - centre)
+            p.append(centre + way * (np.clip(far, 0.09, 0.128) + off))
+    top = np.mean(p[-steps:], axis=0)
+    top[1] = max(q[1] for q in p) + high
+    n = len(p)
+    return p, p + [top], ring_faces(rings, steps) + [(n - steps + i, n - steps + (i + 1) % steps, n) for i in range(steps)]
+
+
 def cap(full, level):
     """a plain cap with a peak"""
     body = Body(full, ('Head',))
-    steps, rings = {0: (18, 5), 1: (10, 3), 2: (6, 2)}[level]
-    brow = full['pos'][:, 1].max() - 0.112
-    centre = np.array([0, brow, 0.012])
-    p = []
-    for r in range(rings):
-        lift = r / rings * 90
-        for a in np.linspace(0, 360, steps, endpoint=False):
-            q, e = np.radians(a), np.radians(lift)
-            way = np.array([np.sin(q) * np.cos(e), np.sin(e), np.cos(q) * np.cos(e)])
-            hit = body.under(centre + way * 0.4, -way)
-            far = 0.1 if hit is None else np.linalg.norm(hit - centre)
-            p.append(centre + way * (max(far, 0.088) + 0.009))
-    top = np.mean(p[-steps:], axis=0)
-    top[1] = max(q[1] for q in p) + 0.012
-    n = len(p)
-    parts = [finish(body, p + [top], ring_faces(rings, steps) + [(n - steps + i, n - steps + (i + 1) % steps, n) for i in range(steps)], 0.5, 0.75)]
-    m = {0: 9, 1: 5, 2: 3}[level]
+    steps, rings, m = {0: (18, 5, 9), 1: (10, 3, 5), 2: (6, 2, 3)}[level]
+    brow = full['pos'][:, 1].max() - 0.105
+    p, all_, t = crown(body, brow, steps, rings, 0.008, 0.01)
+    parts = [finish(body, all_, t, 0.5, 0.75)]
+    first = np.array(p[:steps])
     inner, outer = [], []
-    for a in np.linspace(-62, 62, m):
-        q = np.radians(a)
-        edge = around(body, brow + 0.002, a, 0.008)
+    for a in np.radians(np.linspace(-62, 62, m)):
+        way = np.array([np.sin(a), 0, np.cos(a)])
+        edge = first[np.argmax(first @ way)] * [0, 1, 0] + way * np.max((first * [1, 0, 1]) @ way)
         inner.append(edge)
-        outer.append(edge + np.array([np.sin(q) * 0.012, -0.022 * np.cos(q) - 0.004, 0.072 * np.cos(q) ** 0.6]))
+        outer.append(edge + [np.sin(a) * 0.012, -0.022 * np.cos(a) - 0.004, 0.072 * np.cos(a) ** 0.6])
     p = np.array(inner + outer)
     parts.append(finish(body, p, [f for i in range(m - 1) for f in ((i, m + i, m + i + 1), (i, m + i + 1, i + 1))], 0.75, 0.75))
     return parts
+
+
+def sunhat(full, level):
+    """a cloth hat with a brim all round"""
+    body = Body(full, ('Head',))
+    steps, rings = {0: (20, 5), 1: (12, 3), 2: (7, 2)}[level]
+    brow = full['pos'][:, 1].max() - 0.1
+    p, all_, t = crown(body, brow, steps, rings, 0.012, 0.004)
+    first = np.array(p[:steps])
+    out = first - [0, 0, 0.004]
+    out[:, 1] = 0
+    wave = 0.006 * np.sin(np.arange(steps) * 2 * np.pi * 3 / steps)
+    brim = first + unit(out) * 0.078 + np.stack([0 * wave, wave - 0.02, 0 * wave], 1)
+    return [finish(body, all_, t, 0.5, 0.75), finish(body, np.concatenate([brim, first]), ring_faces(2, steps), 0.75, 0.75)]

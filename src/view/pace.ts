@@ -30,7 +30,7 @@ export class Pace {
   measure(gl: WebGL2RenderingContext): void {
     const now = performance.now()
     this.gap += (Math.min(now - this.before, 50) - this.gap) * (now - this.before < this.gap ? 0.3 : 0.01); this.before = now
-    this.room = this.gap > 26 ? 22 : 13.5
+    this.room = this.gap > 26 ? 18 : 13.5
     if (this.asked) return
     const sync = (this.asked = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0))
     if (!sync) return

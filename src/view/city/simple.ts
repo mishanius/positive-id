@@ -8,7 +8,7 @@ import { isClosed, K, type Column, type Design, type Wall } from './design.ts'
 import { Frame, MAT, type MeshWriter, type RGB } from './mesh.ts'
 import { boxAround, clean, mainAxis, triangulate } from './poly.ts'
 import { hash, part } from './rand.ts'
-import { roof, roofPlan, sound } from './roof.ts'
+import { roof, roofPlan, sound, yard } from './roof.ts'
 
 const TILE: RGB = [0.72, 0.67, 0.58]
 
@@ -18,7 +18,7 @@ export function simple(w: MeshWriter, d: Design): void {
   for (const wall of d.walls) {
     const f = new Frame(w, wall.ox, wall.oz, wall.tx, wall.tz), L = wall.length
     w.dirt = 0; w.ao = 1; w.warm = 0; w.e2 = 0; w.e3 = 0
-    if (d.b.roof !== 'tiled') { paint(w, d, floors, false); f.front(0, d.deck, L, d.b.h - 0.05, 0, 0.35, 0.75) }
+    if (!d.tiled) { paint(w, d, floors, false); f.front(0, d.deck, L, d.b.h - 0.05, 0, 0.35, 0.75) }
     if (wall.hidden) { paint(w, d, floors, false); f.front(0, -0.3, L, d.deck, 0, 0.3, 0.3); continue }
     runs(wall.low, (a, b) => strip(f, d, a, b, 0, 1))
     if (floors > 1) {
@@ -28,7 +28,7 @@ export function simple(w: MeshWriter, d: Design): void {
     for (let k = 1; k <= floors; k++) balconies(f, d, wall, k)
     for (const c of wall.up) for (let k = 1; k < floors; k++) extras(f, d, c, k)
   }
-  roof(w, d, false)
+  roof(w, d, false); yard(w, d, 'near')
 }
 
 function paint(w: MeshWriter, d: Design, floor: number, accent: boolean): void {
@@ -57,8 +57,8 @@ function strip(f: Frame, d: Design, a: Column, b: Column, from: number, to: numb
   const band = !s.band || stone || a.kind === K.balcony ? 0 : light > -0.05 ? 1 : light > -0.45 ? 3 : 2
   // 12: a balcony that is only drawn
   w.paint(MAT.facade, base, (drawn && a.kind === K.balcony ? 12 : a.kind) | (band << 4) | (skin << 6), a.seed)
-  // the shader needs the width of the column, and in steps of 2 beside uv.x how dirty the house is
-  const grime = w.grime, step = 2 * Math.min(3, Math.floor(grime * 4))
+  // the shader needs the width of the column, and in steps of 2 beside uv.x: how dirty the house is (0..3), its shutters (0..3), whether they are mixed
+  const grime = w.grime, step = 2 * (Math.min(3, Math.floor(grime * 4)) + 4 * s.tone + (s.mixed ? 16 : 0))
   w.grime = 1; w.dirt = Math.min(1, wide / 8)
   if (hole) { w.ao = hole[0] / wide; w.warm = hole[1] / d.rise; w.e2 = hole[2] / wide; w.e3 = hole[3] / d.rise } else { w.ao = 0; w.warm = 0; w.e2 = 0; w.e3 = 0 }
   const i = w.count, v0 = from === 0 ? (y0 - d.base) / d.rise : from
@@ -130,7 +130,7 @@ function extras(f: Frame, d: Design, c: Column, k: number): void {
 
 /** A house among hundreds: walls with drawn windows and balconies, roof, stair heads. */
 export function wide(w: MeshWriter, d: Design): void {
-  const s = d.style, floors = d.b.floors, tiled = d.b.roof === 'tiled'
+  const s = d.style, floors = d.b.floors, tiled = d.tiled
   w.grime = s.grime
   for (const wall of d.walls) {
     const f = new Frame(w, wall.ox, wall.oz, wall.tx, wall.tz), L = wall.length
@@ -142,13 +142,16 @@ export function wide(w: MeshWriter, d: Design): void {
     const stone = Math.min(s.stoneFloors, floors)
     runs(wall.up, (a, b) => { if (stone > 1) strip(f, d, a, b, 1, stone, true); if (stone < floors) strip(f, d, a, b, Math.max(1, stone), floors, true) })
   }
+  yard(w, d, 'far')
   if (tiled) { roof(w, d, false); return }
   const { p } = d, plan = roofPlan(d), o = boxAround(p, plan.axis), c = Math.cos(plan.axis), k = Math.sin(plan.axis), n = p.length
   const lie = (x: number, y: number, z: number): number => w.add(x, y, z, 0, 1, 0, (x - o.x) * c + (z - o.z) * k, -(x - o.x) * k + (z - o.z) * c)
   w.dirt = 0.12; w.paint(MAT.deck, [0.7, 0.7, 0.7], s.deck, d.seed)
+  w.e2 = Math.min(1, o.a / 64); w.e3 = d.sections / 8
   const first = w.count, t = triangulate(p), lip = sound(p, 0.24)
   for (let i = 0; i < n; i += 2) lie(p[i]!, d.deck, p[i + 1]!)
   for (let i = 0; i < t.length; i += 3) w.tri(first + t[i]!, first + t[i + 1]!, first + t[i + 2]!)
+  w.e2 = 0; w.e3 = 0
   if (lip) {
     w.paint(MAT.coping, s.trim, 0, d.seed)
     for (let i = 0; i < n; i += 2) { const j = (i + 2) % n, a = lie(p[i]!, d.b.h, p[i + 1]!); lie(p[j]!, d.b.h, p[j + 1]!); lie(lip[j]!, d.b.h, lip[j + 1]!); lie(lip[i]!, d.b.h, lip[i + 1]!); w.quad(a) }
@@ -171,12 +174,12 @@ export function wide(w: MeshWriter, d: Design): void {
  * the edges of the openings are worked out by the shader, or thrown by the detailed house itself when it is really near.
  */
 export function caster(w: MeshWriter, d: Design, near: boolean): void {
-  const p = d.p, n = p.length, s = d.style, tiled = d.b.roof === 'tiled', back = (near && sound(p, 0.36)) || sound(p, 0.1) || p, rim = sound(p, 0.1) ?? p
+  const p = d.p, n = p.length, s = d.style, tiled = d.tiled, back = (near && sound(p, 0.36)) || sound(p, 0.1) || p, rim = sound(p, 0.1) ?? p
   const open = s.ground === 'open' && d.walls.some((q) => q.low.some((c) => c.kind === K.open)), foot = open ? d.base + d.rise - 0.5 : -1
   w.paint(0, [1, 1, 1])
   const wall = (q: number[], y0: number, y1: number): void => { for (let i = 0; i < n; i += 2) { const j = (i + 2) % n, l = Math.hypot(q[j]! - q[i]!, q[j + 1]! - q[i + 1]!); if (l > 0.05) new Frame(w, q[i]!, q[i + 1]!, (q[j]! - q[i]!) / l, (q[j + 1]! - q[i + 1]!) / l).front(0, y0, l, y1, 0) } }
   const lid = (q: number[], y: number): void => { const first = w.count, t = triangulate(q); for (let i = 0; i < n; i += 2) w.add(q[i]!, y, q[i + 1]!, 0, 1, 0, 0, 0); for (let i = 0; i < t.length; i += 3) w.tri(first + t[i]!, first + t[i + 1]!, first + t[i + 2]!) }
-  wall(back, foot, d.deck)
+  wall(back, foot, d.deck); yard(w, d, 'shadow')
   if (tiled) { roof(w, d, false); return }
   wall(rim, d.deck - 0.1, d.b.h - 0.02); lid(p, d.deck - 0.07)
   if (open && near) lid(p, foot)
@@ -218,9 +221,9 @@ export function things(w: MeshWriter, d: Design, rough: 0 | 1 | 2): void {
     switch (q.name) {
       case 'solar_heater': case 'solar_heater_double': {
         const two = q.name === 'solar_heater_double', half = (two ? 1.0 : 0.95) * k
-        w.paint(MAT.panel, [0.09, 0.12, 0.2], 0, seed & 0xffff); f.top(-half, half, -0.45 * k, 1.0 * k, 1.25 * k, 0.18 * k)
+        w.paint(MAT.panel, [0.09, 0.12, 0.2], two ? 1 : 0, seed & 0xffff); sheet(f, -half, half, -0.45 * k, 1.0 * k, 1.25 * k, 0.18 * k)
         if (rough < 2) { w.paint(MAT.metal, [0.62, 0.63, 0.63]); f.back(-half, 0.1, half, 1.25 * k, -0.46 * k) }
-        w.paint(MAT.metal, [0.88, 0.88, 0.86]); w.warm = 1; w.dirt = 0.25 * part(seed, 1)
+        w.paint(MAT.metal, [0.88, 0.88, 0.86]); w.warm = 0.3; w.dirt = 0.25 * part(seed, 1)
         const a = 0.62 * k, y0 = 1.0 * k, y1 = 1.52 * k, d0 = -1.02 * k, d1 = -0.5 * k
         for (const o of two ? [-0.02 - a, 0.02 + a] : [part(seed, 0) < 0.8 ? 0 : 0.2]) {
           f.top(o - a, o + a, d0 + 0.1, d1 - 0.1, y1); f.front(o - a, y0, o + a, y1 - 0.12, d1)
@@ -262,6 +265,14 @@ export function things(w: MeshWriter, d: Design, rough: 0 | 1 | 2): void {
         break
     }
   }
+}
+/** a leaning plate that knows where it is in itself (aExt zw from 0 to 1) */
+function sheet(f: Frame, u0: number, u1: number, d0: number, d1: number, v0: number, v1: number): void {
+  const w = f.w, l = Math.hypot(d1 - d0, v0 - v1), up = (d1 - d0) / l, out = (v0 - v1) / l, nx = f.nx * out, nz = f.nz * out
+  w.e2 = 0; w.e3 = 0; const i = w.add(f.x(u0, d1), f.y + v1, f.z(u0, d1), nx, up, nz, 0, 0)
+  w.e2 = 1; w.add(f.x(u1, d1), f.y + v1, f.z(u1, d1), nx, up, nz, 1, 0); w.e3 = 1; w.add(f.x(u1, d0), f.y + v0, f.z(u1, d0), nx, up, nz, 1, 1)
+  w.e2 = 0; w.add(f.x(u0, d0), f.y + v0, f.z(u0, d0), nx, up, nz, 0, 1); w.e3 = 0
+  w.quad(i)
 }
 /** an upright face from one point of the plan to another */
 function side(f: Frame, u0: number, d0: number, u1: number, d1: number, v0: number, v1: number): void {

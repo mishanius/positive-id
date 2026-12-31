@@ -23,6 +23,7 @@ export class Effects {
   private readonly drawn: Cloud[] = []
   private readonly fires = new Map<number, Cloud>()
   private marks = 0
+  private turn = 0
   private seed = 99
 
   constructor(private readonly join: Join) { this.object = this.debris.object }
@@ -59,7 +60,7 @@ export class Effects {
         this.free().start(wall ? 'wall' : 'blast', at, normal, this.rnd())
         this.debris.burst(at, normal, e.surface === 'ground', this.rnd)
         const k = this.marks % MARKS
-        u.uMark.value[k]!.set(e.x, e.y, e.z, wall ? 2.6 : 3.6); u.uMarkUp.value[k]!.set(normal.x, normal.y, normal.z, 0)
+        u.uMark.value[k]!.set(e.x, e.y, e.z, wall ? 2.4 : 3.1); u.uMarkUp.value[k]!.set(normal.x, normal.y, normal.z, 0)
         this.marks++; u.uMarks.value = Math.min(this.marks, MARKS)
         u.uBurst.value.copy(at).addScaledVector(normal, 1.2); this.since = 0
       } else if (e.type === 'wreck') {
@@ -70,9 +71,13 @@ export class Effects {
     }
     this.since += dt
     for (let i = 0; i < u.uMarks.value; i++) u.uMarkUp.value[i]!.w += dt
-    for (const c of this.clouds) {
+    // filling a grid is the only real work here: two clouds a picture, in turns
+    let filled = 0
+    this.turn++
+    for (let i = 0; i < SMOKES; i++) {
+      const c = this.clouds[(i + this.turn) % SMOKES]!
       if (c.kind === 'fire') c.burn = c.age < 50 ? 1 : Math.max(0, 1 - (c.age - 50) / 40)
-      c.step(dt, this.wind, shared.sfShadowAxes.value, c.kind === 'fire' ? c.source.y : c.kind === 'wall' ? 0 : c.source.y)
+      if (c.step(dt, this.wind, shared.sfShadowAxes.value, c.kind === 'wall' ? 0 : c.source.y, filled < 2)) filled++
     }
     for (const [i, c] of this.fires) if (!c.alive || c.kind !== 'fire') this.fires.delete(i); else c.source.set(frame.traffic.x[i] ?? c.source.x, frame.traffic.y[i] ?? c.source.y, frame.traffic.z[i] ?? c.source.z)
     this.clouds.forEach((c, i) => {

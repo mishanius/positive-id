@@ -22,7 +22,8 @@ const context = await browser.newContext({ viewport: { width: w, height: h }, de
 const page = await context.newPage(), t0 = Date.now(), log = (...a) => console.log(((Date.now() - t0) / 1000).toFixed(1), ...a)
 page.on('pageerror', (e) => log('ERROR', e.message.slice(0, 300)))
 page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') log('console', m.text().slice(0, 200)) })
-await page.addInitScript(() => { window.__mouse = []; for (const t of ['mousedown', 'mouseup', 'mousemove', 'click', 'dblclick']) addEventListener(t, (e) => window.__mouse.push(`${t} ${e.target.className || e.target.id || e.target.tagName}`), true) })
+await page.addInitScript(() => { window.__heard = []; const start = AudioBufferSourceNode.prototype.start; AudioBufferSourceNode.prototype.start = function (when = 0, from = 0, length) { window.__heard.push([performance.now() / 1000, from]); return start.call(this, when, from, length) }
+  window.__mouse = []; for (const t of ['mousedown', 'mouseup', 'mousemove', 'click', 'dblclick']) addEventListener(t, (e) => window.__mouse.push(`${t} ${e.target.className || e.target.id || e.target.tagName}`), true) })
 const shot = async (name) => { await page.screenshot({ path: `${process.env.OUT}/play-${tag}-${name}.png` }); log('picture', name) }
 await page.goto(`http://127.0.0.1:${server.address().port}/?debug=1`)
 await page.waitForTimeout(700); await shot('0-loading')
@@ -74,5 +75,7 @@ log('circle button pressed state', await press('.turn button:last-child', 900))
 await press('.pause'); await page.waitForTimeout(500); log('pause', (await state()).phase); await shot('10-paused')
 log('mouse events made by fingers on the picture:', JSON.stringify((await page.evaluate(() => window.__mouse)).filter((m) => /picture/.test(m)).slice(0, 5)))
 log('stats', JSON.stringify(await page.evaluate(() => window.__pid.stats())))
+const table = Object.fromEntries([...fs.readFileSync(path.join(process.env.DIST, 'table.txt'), 'utf8').matchAll(/(\w+): \[([\d.]+), ([\d.]+)\]/g)].map((m) => [m[1], +m[2]]))
+log('sounds', (await page.evaluate(() => window.__heard)).map(([t, from]) => `${t.toFixed(1)} ${Object.keys(table).find((k) => Math.abs(table[k] - from) < 0.01) ?? from.toFixed(2)}`).join(', '))
 if (missing.size) log('missing files', [...missing].join(' '))
 await browser.close(); server.close()

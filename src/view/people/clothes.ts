@@ -8,7 +8,7 @@ export interface Wardrobe { upper: keyof typeof RAILS; lower: keyof typeof RAILS
 
 /** sRGB colours as they are worn on a warm coast: much white, grey, blue and black, some of everything else; repeated ones are common */
 const RAILS = {
-  shirts: [0xf2f0ea, 0xf2f0ea, 0xe9e6dd, 0xd9dde2, 0xb9c6d6, 0x9fb4cf, 0x6f8fb8, 0x3d5a86, 0x27344d, 0x23252a, 0x23252a, 0x55585c, 0x8b8d8f, 0xb4b3ae, 0xc9bda4, 0x9c3a35, 0xc8a24a, 0x5f7350, 0xb88a8f, 0x7b6a8f, 0x4c8a86],
+  shirts: [0xf2f0ea, 0xf2f0ea, 0xe9e6dd, 0xd9dde2, 0xb9c6d6, 0x9fb4cf, 0x6f8fb8, 0x3d5a86, 0x27344d, 0x23252a, 0x23252a, 0x55585c, 0x8b8d8f, 0xb4b3ae, 0xc9bda4, 0x8f4540, 0xbfa66a, 0x65745a, 0xb08e90, 0x766e84, 0x5d8583],
   jackets: [0x24262b, 0x24262b, 0x2d3442, 0x3b4454, 0x4a4b4d, 0x6b6c6e, 0x8f8e8a, 0x5a4a3c, 0x6e6047, 0x4b5240, 0xa79c86, 0x6a2f33],
   denim: [0x2b3a55, 0x34486b, 0x48618a, 0x6a83a6, 0x26282d, 0x1f2126, 0x4d5157, 0x8b97a6],
   trousers: [0x25272c, 0x25272c, 0x2c3444, 0x4a4c50, 0x6f7072, 0xb7a684, 0xa39373, 0x8a7a5e, 0x5b5240, 0x5d6350, 0xcfc7b4],
@@ -25,7 +25,7 @@ const HAIR = {
 } as const
 const SHOES = [0x1c1c1e, 0x1c1c1e, 0x3a2a20, 0x5a4030, 0x6e6f72, 0xc9c8c4, 0xdedddA, 0x2a3346] as const
 /** open umbrellas, closed ones, backpacks, bags */
-const THINGS = [0x1f2126, 0x1f2126, 0x27344d, 0x8f2f30, 0x3d5a86, 0x4b5240, 0xc8a24a, 0x9aa0a6, 0x6a3f6b, 0xd8d5cc] as const
+const THINGS = [0x1f2126, 0x1f2126, 0x27344d, 0x8f2f30, 0x3d5a86, 0x4b5240, 0xb99a50, 0x9aa0a6, 0x6a3f6b, 0xd8d5cc] as const
 
 const linear = (v: number) => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4 }
 const part = (seed: number, k: number) => (seed * k + k * 0.0731) % 1
@@ -36,7 +36,10 @@ function pick(rail: readonly number[], at: number, light: number, low: number, o
   for (let k = 0; k < 3; k++) out[o + k] = Math.min(Math.max(linear((c >> (16 - 8 * k)) & 255) * light, low), 0.78)
 }
 
-/** writes upper, lower, hair, shoes and thing at `o`, `o + 4` …, and in the free fourth places of the last three: skin tone, girth */
+/** how common a pattern is on the upper garment: none, stripes, checks, a print on the chest */
+const PATTERNS = { shirts: [0.55, 0.72, 0.86, 1], jackets: [0.82, 0.88, 0.94, 1], plain: [0.86, 0.86, 1, 1] } as const
+
+/** writes upper, lower, hair, shoes and thing at `o`, `o + 4` …, and in the free fourth places of hair and shoes: skin tone with the pattern, girth */
 export function clothes(w: Wardrobe, seed: number, out: Float32Array, o: number): void {
   pick(RAILS[w.upper], part(seed, 13.7), 0.85 + 0.3 * part(seed, 71.3), 0.016, out, o)
   pick(RAILS[w.lower], part(seed, 29.3), 0.85 + 0.3 * part(seed, 37.9), 0.016, out, o + 4)
@@ -45,7 +48,8 @@ export function clothes(w: Wardrobe, seed: number, out: Float32Array, o: number)
   pick(THINGS, part(seed, 61.7), 0.9 + 0.2 * part(seed, 97.1), 0.012, out, o + 16)
   // light skin is a little more common here; the pictures are of light skin, or dark where the person is
   const tan = part(seed, 41.9)
-  out[o + 11] = 1 - 0.42 * tan * tan
+  const often = PATTERNS[w.upper as keyof typeof PATTERNS] ?? PATTERNS.shirts, pattern = often.findIndex((p) => part(seed, 23.9) <= p)
+  out[o + 11] = 1 - 0.42 * tan * tan + 2 * pattern
   const heavy = part(seed, 67.3)
   out[o + 15] = w.girth * heavy * heavy * 1.25 - 0.004
 }

@@ -38,6 +38,8 @@
 /* the list, and the four corners of the lock as its cursor */
 .rows { position: relative; display: grid; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
 .rows::-webkit-scrollbar { display: none; }
+/* what goes on below fades out: one sees that there is more */
+.scroll { -webkit-mask-image: linear-gradient(#000 calc(100% - 40px), transparent); mask-image: linear-gradient(#000 calc(100% - 40px), transparent); padding-bottom: 30px !important; }
 .page .rows .row { display: grid; grid-template: 'sky name best' auto 'sky when best' auto / 44px 1fr auto; align-content: center; align-items: center; column-gap: 14px; height: var(--row); min-height: 48px; padding: 0 12px; line-height: 1.25; outline: none; }
 .row .sky { grid-area: sky; width: 44px; height: 26px; margin-top: -5px; opacity: .85; }
 .row[aria-checked='true'] { background: rgb(255 255 255 / .11); }

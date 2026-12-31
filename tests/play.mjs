@@ -218,6 +218,62 @@ if (what === 'poses') {
   await shot(page, 'pose-dead')
 }
 
+if (what === 'fall') {
+  // a page that is closed in the middle starts light the next time; a lost picture waits for a tap and starts light too
+  const context = await browser.newContext(shape.phone), page = await context.newPage(), site = url.replace('?debug=1', '')
+  page.on('pageerror', (e) => console.log('page error', e.message))
+  const record = () => page.evaluate(() => JSON.parse(localStorage.getItem('pid.run')))
+  const quiet = () => page.evaluate(() => { const q = document.querySelector('#quiet'); return q.hidden ? '' : q.textContent })
+  const menu = () => page.waitForFunction(() => /^menu/.test(JSON.parse(localStorage.getItem('pid.run')).step), null, { timeout: 90000 })
+  await page.goto(site); await menu(); await page.waitForTimeout(800)
+  let r = await record(); say('first start:', r.step, r.quality, 'falls', r.falls, 'build', r.build, 'errors', r.errors, '| line:', await quiet())
+  // as if the phone had closed it in the middle of the shaders: the record stays unfinished
+  const kill = (step) => page.evaluate((step) => { const r = { ...window.guard.run, step, clean: false, time: Date.now() }; window.guard.fell(step); localStorage.setItem('pid.run', JSON.stringify(r)) }, step)
+  await kill('shaders 12'); await page.goto('about:blank'); await page.goto(site); await menu(); await page.waitForTimeout(800)
+  r = await record(); say('after a fall:', r.step, r.quality, 'falls', r.falls, '| line:', await quiet()); await shot(page, 'fall-line')
+  await kill('mission 1 + 20 s'); await page.goto('about:blank'); await page.goto(site); await menu(); await page.waitForTimeout(500)
+  r = await record(); say('after the second:', r.quality, 'falls', r.falls)
+  await page.goto('about:blank'); await page.goto(site); await menu(); await page.waitForTimeout(500)
+  r = await record(); say('a clean end after two falls:', r.quality, 'falls', r.falls, '| line:', await quiet())
+  await page.evaluate(() => { const c = document.querySelector('#picture'), gl = c.getContext('webgl2'); gl.getExtension('WEBGL_lose_context').loseContext() }); await page.waitForTimeout(700)
+  say('picture lost:', await page.evaluate(() => !document.querySelector('#lost').hidden && document.querySelector('#lost').textContent), (await record()).step); await shot(page, 'fall-lost')
+  await page.locator('#lost').tap(); await page.waitForTimeout(1500); await menu(); await page.waitForTimeout(500)
+  r = await record(); say('after the tap:', r.step, r.quality, '| line:', await quiet())
+  await page.goto(url); await page.evaluate(() => window.__pid.ready); await page.evaluate(() => { setTimeout(() => { throw new Error('a test error') }); void Promise.reject(new Error('a test promise')); console.error('a test shader log') }); await page.waitForTimeout(700)
+  say('record on the screen:', await page.evaluate(() => document.querySelector('#record')?.textContent)); await shot(page, 'fall-record')
+}
+
+if (what === 'heap') {
+  // who holds the memory of the page: the largest things in it, and the way that leads to them
+  const page = await open(process.argv[3] ?? 'phone'), cdp = await page.context().newCDPSession(page)
+  await page.waitForTimeout(3000)
+  const used = async () => { await cdp.send('HeapProfiler.collectGarbage'); const { usedSize, backingStorageSize } = await cdp.send('Runtime.getHeapUsage'); return `${(usedSize / 1e6).toFixed(0)} MB script heap, ${((backingStorageSize ?? 0) / 1e6).toFixed(0)} MB array buffers` }
+  say('menu:', await used())
+  let text = []
+  cdp.on('HeapProfiler.addHeapSnapshotChunk', (e) => text.push(e.chunk))
+  await cdp.send('HeapProfiler.takeHeapSnapshot', { reportProgress: false })
+  const s = JSON.parse(text.join('')); text = []
+  const F = s.snapshot.meta.node_fields, E = s.snapshot.meta.edge_fields, n = s.nodes, e = s.edges, N = F.length, M = E.length, types = s.snapshot.meta.node_types[0], etypes = s.snapshot.meta.edge_types[0], count = n.length / N
+  const [T, NM, SZ, EC] = ['type', 'name', 'self_size', 'edge_count'].map((k) => F.indexOf(k)), [ET, EN, TO] = ['type', 'name_or_index', 'to_node'].map((k) => E.indexOf(k))
+  const parent = new Int32Array(count).fill(-1), by = new Int32Array(count), first = new Uint32Array(count + 1)
+  for (let i = 0; i < count; i++) first[i + 1] = first[i] + n[i * N + EC]
+  // the shortest way from the root to everything
+  const queue = [0]; parent[0] = 0
+  for (let q = 0; q < queue.length; q++) { const i = queue[q]; for (let k = first[i]; k < first[i + 1]; k++) { if (etypes[e[k * M + ET]] === 'weak') continue; const to = e[k * M + TO] / N; if (parent[to] < 0) { parent[to] = i; by[to] = k; queue.push(to) } } }
+  const name = (i) => String(s.strings[n[i * N + NM]]).slice(0, 40), step = (i) => { const k = by[i], t = etypes[e[k * M + ET]]; return t === 'element' || t === 'hidden' ? `[${t === 'element' ? '' : '~'}]` : String(s.strings[e[k * M + EN]]).slice(0, 30) }
+  const kinds = {}, ways = {}
+  for (let i = 0; i < count; i++) {
+    const size = n[i * N + SZ], kind = `${types[n[i * N + T]]} ${['object', 'native', 'hidden', 'array'].includes(types[n[i * N + T]]) ? name(i) : ''}`
+    kinds[kind] = (kinds[kind] ?? 0) + size
+    if (parent[i] < 0) continue
+    const way = []; for (let k = i; k && way.length < 14; k = parent[k]) way.push(step(k)); way.reverse()
+    const key = way.filter((w) => w !== '[]' && w !== '[~]').slice(0, 7).join('.')
+    ways[key] = (ways[key] ?? 0) + size
+  }
+  const top = (o, k) => Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, k).map(([a, b]) => `${(b / 1e6).toFixed(1).padStart(7)} MB  ${a}`).join('\n')
+  say(`${count} things`); console.log(top(kinds, 16)); console.log('--- held by'); console.log(top(ways, 45))
+}
+
 console.log(errors.length ? `${errors.length} errors` : 'no errors')
 await browser.close()
 server.close()

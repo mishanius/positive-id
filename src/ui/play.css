@@ -6,8 +6,8 @@
 /* White, one accent for the own system, amber for warnings, red only for unarmed people killed and a lost mission. */
 .hud {
   --own: #3df2c9; --warn: #ffb938; --red: #ff4b3a; --ink: #03110e;
-  --glass: rgb(3 14 12 / .68);
-  --u: 12px;
+  --glass: rgb(3 14 12 / .46);
+  --u: 12px; --p: 1px;
   /* what the notch, the round corners and the home bar take away */
   --nt: env(safe-area-inset-top, 0px); --nr: env(safe-area-inset-right, 0px); --nb: env(safe-area-inset-bottom, 0px); --nl: env(safe-area-inset-left, 0px);
   --edge: 14px;
@@ -22,8 +22,10 @@
 
 .play { position: absolute; inset: 0; visibility: hidden; --halo: rgb(0 0 0 / .82);
   /* a fine dark line round every letter: it has to read over white sand and over black water */
-  text-shadow: 1px 0 1px var(--halo), -1px 0 1px var(--halo), 0 1px 1px var(--halo), 0 -1px 1px var(--halo), 0 0 3px var(--halo), 0 0 7px rgb(0 0 0 / .35); }
-.playing .play { visibility: inherit; }
+  --o: calc(1px + var(--u) * .03); --i: calc(var(--o) * .7);
+  text-shadow: var(--o) 0 1px var(--halo), calc(0px - var(--o)) 0 1px var(--halo), 0 var(--o) 1px var(--halo), 0 calc(0px - var(--o)) 1px var(--halo),
+    var(--i) var(--i) 1px var(--halo), calc(0px - var(--i)) var(--i) 1px var(--halo), 0 0 3px var(--halo), 0 0 8px rgb(0 0 0 / .3); }
+.playing .play { visibility: inherit; animation: page 260ms; }
 .shade { position: absolute; inset: 0; background: #000; opacity: 0; }
 
 /* ---------------------------------------------------------------- the cross, the gate, the ring */
@@ -55,7 +57,7 @@
 .sight p { position: absolute; left: 0; right: 0; margin: 0; text-align: center; white-space: nowrap; }
 .sure { bottom: calc(100% - var(--y) + var(--size) + .9em); color: var(--own); opacity: 0; transform: translateY(4px); transition: opacity 160ms, transform 160ms cubic-bezier(.2, .9, .2, 1); }
 .sight.sure .sure, .sight .sure { font-weight: 700; }
-.tick { position: static !important; width: 1.15em; height: 1.15em; margin-right: .45em; vertical-align: -.2em; filter: drop-shadow(0 0 1px #000); }
+.tick { position: static !important; width: 1.15em; height: 1.15em; margin-right: .45em; vertical-align: -.2em; }
 .sight.sure p.sure { opacity: 1; transform: none; }
 .laser { top: calc(var(--y) + var(--size) + .9em); color: var(--own); opacity: 0; }
 .on .laser { opacity: 1; }
@@ -70,77 +72,91 @@
 @keyframes touched { from { transform: scale(.35); opacity: 1; } to { transform: none; opacity: 0; } }
 
 /* ---------------------------------------------------------------- the counts at the top */
-.top { position: absolute; top: var(--t); display: flex; align-items: center; height: 48px; line-height: 1.2; }
+.top { position: absolute; top: var(--t); display: flex; align-items: center; height: calc(48 * var(--p)); line-height: 1.2; }
 .top span { display: block; white-space: nowrap; }
 .west { left: var(--l); }
 .east { right: var(--r); text-align: right; }
-.time { display: block; font-family: 'B612', sans-serif; font-size: 1.4em; font-weight: 400; line-height: 1.25; }
+.time, .count { font-family: 'B612', sans-serif; }
+.time { display: block; font-size: 1.4em; font-weight: 400; line-height: 1.25; }
 .time.late { color: var(--warn); }
-.killed { display: flex; justify-content: flex-end; align-items: center; gap: 4px; font-size: 1.85em; line-height: 1.15; }
-.killed i { width: .86em; height: .86em; border: 2px solid #fff; box-shadow: 0 0 0 1px rgb(0 0 0 / .7), inset 0 0 0 1px rgb(0 0 0 / .5); background: rgb(0 0 0 / .25); transition: background-color 500ms, border-color 500ms; }
+.killed { display: flex; justify-content: flex-end; align-items: center; gap: .3em; font-size: 2em; line-height: 1.1; }
+.killed i { width: .82em; height: .82em; border: calc(2 * var(--p)) solid #fff; box-shadow: 0 0 0 1px rgb(0 0 0 / .7), inset 0 0 0 1px rgb(0 0 0 / .5); background: rgb(0 0 0 / .25); transition: background-color 500ms, border-color 500ms; }
 .killed i.full { background: var(--red); border-color: var(--red); }
-.killed b { margin-left: .35em; }
+.count { margin-left: .2em; word-spacing: -.08em; }
 
 /* ---------------------------------------------------------------- what the thumbs reach */
 .panel button, .lens { touch-action: none; pointer-events: auto; cursor: pointer; }
-.panel button { position: relative; min-width: 48px; height: 48px; padding: 0; border: 1px solid rgb(255 255 255 / .6); border-radius: 2px; background: var(--glass); color: #fff; font: inherit; text-shadow: none; }
-.panel button svg { display: block; margin: auto; height: 28px; }
-.panel .pause svg { height: 24px; }
+.panel button { position: relative; min-width: calc(48 * var(--p)); height: calc(48 * var(--p)); padding: 0; border: 1px solid rgb(255 255 255 / .6); border-radius: 2px; background: var(--glass); color: #fff; font: inherit; text-shadow: inherit; }
+.panel button:is(.down, .chosen, .aimed) { text-shadow: none; }
+.panel button svg { display: block; margin: auto; height: calc(28 * var(--p)); }
 .panel button.down { background: #fff; color: var(--ink); }
 .panel .pause { width: 48px; margin-left: -13px; border: 0; background: none; }
-.pause svg { overflow: visible; filter: drop-shadow(0 0 1.5px rgb(0 0 0 / .9)); }
+.panel .pause svg { height: 24px; overflow: visible; }
 .panel .pause.down { background: none; color: var(--own); }
-.hud:not(.touch) .pause { display: none; }
 
-.panel .fire { position: absolute; right: var(--r); bottom: var(--b); width: 84px; height: 84px; border: 0; border-radius: 50%; line-height: 1.15; }
-.fire::before { content: ''; position: absolute; inset: 10px; border-radius: 50%; }
-.fire svg { position: absolute; inset: 0; height: 84px; transform: rotate(-90deg); overflow: visible; }
-.fire b { position: relative; display: block; font-size: 17px; }
-.fire span { position: relative; display: block; font-size: 12px; }
+.panel .fire { position: absolute; right: var(--r); bottom: var(--b); width: calc(84 * var(--p)); height: calc(84 * var(--p)); border: 0; border-radius: 50%; line-height: 1.15; }
+.fire::before { content: ''; position: absolute; inset: 12%; border-radius: 50%; }
+.panel .fire svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); overflow: visible; }
+.fire b { position: relative; display: block; font-size: calc(17 * var(--p)); }
+.fire span { position: relative; display: block; font-size: calc(12 * var(--p)); }
 .fire circle { fill: none; stroke-width: 3.4; }
 .fire .spent { stroke: rgb(255 255 255 / .3); }
 .fire .ready { stroke: #fff; }
-.fire.aimed { color: var(--ink) !important; }
+.panel .fire.aimed { color: var(--ink); }
 .fire.aimed::before { background: var(--own); }
 .fire.down::before { background: #fff; }
-.fire.flying b { font-size: 30px; line-height: 1; }
+.panel .fire.down { color: var(--ink); }
+.fire.flying b { font-size: calc(30 * var(--p)); line-height: 1; }
 .fire.flying .ready { stroke: var(--own); stroke-width: 5; }
 .fire.empty { color: rgb(255 255 255 / .86); }
 
-.panel .unlock { position: absolute; right: calc(var(--r) + 2px); bottom: calc(var(--b) + 84px + 12px); width: 80px; opacity: 0; visibility: hidden; }
+.panel .unlock { position: absolute; right: calc(var(--r) + 2 * var(--p)); bottom: calc(var(--b) + 96 * var(--p)); width: calc(80 * var(--p)); opacity: 0; visibility: hidden; }
 .panel .unlock.show { opacity: 1; visibility: inherit; }
 .film { position: absolute; left: var(--l); bottom: var(--b); display: flex; }
-.film button { width: 62px; }
+.film button { width: calc(62 * var(--p)); }
 .film button + button { margin-left: -1px; }
 .film button.chosen { background: #fff; border-color: #fff; color: var(--ink); z-index: 1; }
 .touch .film span { display: none; }
-.turn { position: absolute; left: var(--l); bottom: calc(var(--b) + 48px + 10px); display: flex; gap: 10px; }
-.turn button { width: 60px; }
+.turn { position: absolute; left: var(--l); bottom: calc(var(--b) + 58 * var(--p)); display: flex; gap: calc(10 * var(--p)); }
+.turn button { display: flex; align-items: center; justify-content: center; gap: calc(7 * var(--p)); width: calc(64 * var(--p)); }
+.panel .turn svg { height: calc(15 * var(--p)); margin: 0; }
+.turn .down path:first-child { stroke: none; }
 
-.lens { position: absolute; left: calc(var(--l) - 14px); bottom: calc(var(--b) + 48px + 10px + 48px + 14px); width: 64px; height: min(32dvh, 260px); }
-.rail { position: absolute; left: 34px; top: 12px; bottom: 12px; width: 2px; background: #fff; box-shadow: 0 0 0 1px rgb(0 0 0 / .55); }
-.rail::before, .rail::after { position: absolute; left: 14px; font: 400 17px/1 'B612 Mono', monospace; color: #fff; }
-.rail::before { content: '+'; top: -5px; }
-.rail::after { content: '\2212'; bottom: -5px; }
-.thumb { position: absolute; left: 14px; top: 0; width: 42px; height: 26px; display: grid; place-items: center; background: #fff; color: var(--ink); font-size: 12px; text-shadow: none; box-shadow: 0 0 0 1px rgb(0 0 0 / .55); will-change: transform; }
+.lens { position: absolute; left: calc(var(--l) - 14 * var(--p)); bottom: calc(var(--b) + 120 * var(--p)); width: calc(64 * var(--p)); height: min(32dvh, calc(260 * var(--p))); }
+.lens::before { content: 'ZOOM'; position: absolute; left: calc(14 * var(--p)); top: -1.15em; }
+.rail { position: absolute; left: calc(34 * var(--p)); top: calc(12 * var(--p)); bottom: calc(12 * var(--p)); width: 2px; background: #fff; box-shadow: 0 0 0 1px rgb(0 0 0 / .55); }
+.rail::before, .rail::after { position: absolute; left: calc(14 * var(--p)); font: 400 calc(17 * var(--p)) / 1 'B612 Mono', monospace; color: #fff; }
+.rail::before { content: '+'; top: -.3em; }
+.rail::after { content: '\2212'; bottom: -.3em; }
+.thumb { position: absolute; left: calc(14 * var(--p)); top: 0; width: calc(42 * var(--p)); height: calc(26 * var(--p)); display: grid; place-items: center; background: #fff; color: var(--ink); font-size: calc(12 * var(--p)); text-shadow: none; box-shadow: 0 0 0 1px rgb(0 0 0 / .55); will-change: transform; }
 .lens.down .thumb { background: var(--own); }
 
-.map { position: absolute; right: var(--r); top: calc(var(--t) + 48px + 8px); width: 96px; height: 96px; background: rgb(3 14 12 / .42); }
+.map { position: absolute; right: var(--r); top: calc(var(--t) + 56 * var(--p)); width: calc(96 * var(--p)); height: calc(96 * var(--p)); background: rgb(3 14 12 / .42); }
 .air { display: none; }
 
 /* sideways: the left thumb looks, the right thumb acts */
-.wide .film { left: auto; right: calc(var(--r) + 84px + 16px); }
+.wide .film { left: auto; right: calc(var(--r) + 100 * var(--p)); }
 .wide .turn { bottom: var(--b); }
-.wide .lens { bottom: calc(var(--b) + 48px + 12px); top: calc(var(--t) + 48px + 10px); height: auto; max-height: 300px; margin-top: auto; }
-.wide .map { width: 88px; height: 88px; }
+.wide .lens { bottom: calc(var(--b) + 60 * var(--p)); top: calc(var(--t) + 72 * var(--p)); height: auto; max-height: calc(300 * var(--p)); margin-top: auto; }
+.wide .map { width: calc(88 * var(--p)); height: calc(88 * var(--p)); }
 
 /* ---------------------------------------------------------------- the hints of the first mission */
-.hints { position: absolute; left: 0; right: 0; top: calc(var(--t) + 48px + 8px + 96px + 20px); display: grid; justify-items: center; }
+.hints { position: absolute; left: 0; right: 0; top: calc(var(--t) + 172 * var(--p)); display: grid; justify-items: center; }
 .hints p { display: flex; align-items: baseline; gap: .6em; margin: 0; font-size: 1.35em; white-space: nowrap; transition: opacity 300ms 250ms; }
 .hints p + p { display: none; }
 .hints b { color: var(--own); }
 .hints .done { opacity: 0; }
 .hints .done span { text-decoration: line-through; }
-.hints .done + p { display: none; }
 .hints.wait { visibility: hidden; }
 .wide .hints { top: calc(var(--t) + .9em); }
+
+/* ---------------------------------------------------------------- a computer: keys instead of thumbs, and room for all hints at once */
+.hud:not(.touch) :is(.pause, .turn, .unlock) { display: none; }
+.hud:not(.touch) .film button { width: auto; height: calc(34 * var(--p)); padding: 0 1em; }
+.hud:not(.touch) .lens { bottom: calc(var(--b) + 5em); top: auto; height: min(36vh, calc(300 * var(--p))); max-height: none; }
+.hud:not(.touch) .map { width: calc(150 * var(--p)); height: calc(150 * var(--p)); }
+.hud:not(.touch) .hints { left: var(--l); right: auto; top: calc(var(--t) + 48 * var(--p) + 2em); justify-items: start; gap: .7em; }
+.hud:not(.touch) .hints p { display: grid; grid-template-columns: 7em auto; align-items: center; gap: .8em; font-size: 1.15em; }
+.hud:not(.touch) .hints b { display: flex; gap: .3em; color: #fff; }
+.hints kbd { min-width: 1.9em; padding: .2em .5em; border: 1px solid rgb(255 255 255 / .75); background: var(--glass); font: inherit; font-size: .88em; text-align: center; }
+.hud:not(.touch) .air { display: block; position: absolute; left: var(--l); bottom: var(--b); margin: 0; color: #ccd5d3; font-size: .92em; white-space: pre; }

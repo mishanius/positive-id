@@ -41,7 +41,11 @@ async function main(): Promise<void> {
   view.still = true
   view.resize(innerWidth, innerHeight, 1); view.setQuality('high')
   console.error = (...a: unknown[]) => { errors.push(a.map((x) => (x instanceof Error ? x.stack ?? x.message : String(x))).join(' ').slice(0, 1200)) }
+  const sizes = new Map<THREE.Texture, number>(), real = globalThis.createImageBitmap
+  const widths = new WeakMap<ImageBitmap, number>()
+  globalThis.createImageBitmap = (async (...a: Parameters<typeof real>) => { const b = await real(...a); widths.set(b, b.width * b.height); return b }) as typeof real
   await view.init(document.querySelector('canvas')!, {} as CityData, () => {})
+  view.scene.traverse((o) => { const u = ((o as THREE.Mesh).material as THREE.ShaderMaterial | undefined)?.uniforms; for (const v of Object.values(u ?? {})) { const t = v.value as THREE.Texture; if (t?.isTexture && t.image && widths.has(t.image as ImageBitmap)) sizes.set(t, widths.get(t.image as ImageBitmap)!) } })
   const cars = traffic(), f = new Float32Array(1), b = new Uint8Array(1), gl = view.renderer.getContext(), px = new Uint8Array(4)
   const crowd = { count: 0, x: f, y: f, z: f, heading: f, clip: b, phase: f, avatar: b, seed: f, prop: b, visible: b, alive: b }
   const shoot = (query: string) => {
@@ -57,6 +61,14 @@ async function main(): Promise<void> {
     gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px)
     return { ...view.stats(), errors: errors.splice(0) }
   }
-  Object.assign(window, { shoot, result: { rows: ROWS, errors: errors.splice(0) } })
+  // graphics memory of what the three classes hold: pictures with their smaller levels, and all numbers of the meshes
+  const seen = new Set<object>(), memory = { pictures: 0, meshes: 0, moving: 0 }
+  view.scene.traverse((o) => {
+    const m = o as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>
+    if (!m.isMesh || m.material.name === 'floor') return
+    for (const u of Object.values(m.material.uniforms)) { const t = u.value as THREE.Texture; if (t?.isTexture && !seen.has(t) && ['tCar', 'tLeaf', 'tFarA', 'tFarB', 'tAtlas'].some((k) => m.material.uniforms[k]?.value === t)) { seen.add(t); memory.pictures += (sizes.get(t) ?? 0) * 4 * 1.334 } }
+    for (const a of [...Object.values(m.geometry.attributes), m.geometry.index]) { const b = (a as THREE.InterleavedBufferAttribute)?.isInterleavedBufferAttribute ? (a as THREE.InterleavedBufferAttribute).data : a; if (b && !seen.has(b)) { seen.add(b); const size = b.array.byteLength; if ((b as THREE.InterleavedBuffer).isInterleavedBuffer || (b as THREE.InstancedBufferAttribute).isInstancedBufferAttribute) memory.moving += size; else memory.meshes += size } }
+  })
+  Object.assign(window, { shoot, result: { rows: ROWS, megabytes: Object.fromEntries(Object.entries(memory).map(([k, v]) => [k, +(v / 1e6).toFixed(1)])), errors: errors.splice(0) } })
 }
 main().catch((e: Error) => Object.assign(window, { result: { failed: e.stack } }))

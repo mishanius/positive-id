@@ -10,7 +10,7 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image
-from scipy.ndimage import binary_dilation
+from scipy.ndimage import binary_dilation, maximum_filter, minimum_filter
 
 NEED = 4.5
 
@@ -35,13 +35,14 @@ def main():
             want = np.array([float(v) for v in re.findall(r'[\d.]+', t['colour'])[:3]])
             # the letters: the pixels nearest to the colour asked for (opacity makes them paler, so the nearest are taken)
             far = np.abs(a - want).sum(2)
-            near = far <= max(40, np.percentile(far, 4) + 24)
+            near = far <= np.percentile(far, 1) + 14
             if near.sum() < 8: continue
-            # one pixel belongs to the smooth edge of the letter; the outline is what comes in the next CSS pixel
-            edge = binary_dilation(near, iterations=1 + d['dpr']) & ~binary_dilation(near, iterations=1)
-            if edge.sum() < 8: continue
-            fill, ring = np.median(light(a[near])), np.median(light(a[edge]))
-            ratio = (max(fill, ring) + .05) / (min(fill, ring) + .05)
+            # the rim of the letters, and the darkest and the lightest pixel within one and a half CSS pixels of it: that is the outline
+            rim, l = near & binary_dilation(~near), light(a)
+            reach = 2 * round(1.5 * d['dpr']) + 1
+            fill = np.median(l[near])
+            dark, pale = np.median(minimum_filter(l, reach)[rim]), np.median(maximum_filter(l, reach)[rim])
+            ratio = max((fill + .05) / (dark + .05), (pale + .05) / (fill + .05))
             count += 1
             if t['text'] not in worst or ratio < worst[t['text']][0]: worst[t['text']] = (ratio, f.stem)
             if ratio < NEED: bad += 1

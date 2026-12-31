@@ -195,19 +195,20 @@ export class Simulation {
 
   /**
    * The person or car nearest to a place of the picture that can be seen. A tap reaches 28 CSS pixels, a click at the
-   * cross 7% of the picture height; never less than what a hand can hit.
+   * cross 7% of the picture height; never less than what a hand can hit. What is only a dot counts when it is alive: a
+   * parked car has to be 16 pixels long, or every tap from far away would find one of a thousand of them.
    */
   readonly nearest = (x: number, y: number, tap: boolean): Mark | null => {
-    const { drone, eyes: v } = this, tall = drone.height
+    const { drone, eyes: v } = this, tall = drone.height, pixel = tall / this.lines
     drone.ray(x, y, v)
-    let best: Mark | null = null, near = tap ? Math.max((28 / this.lines) * tall, 0.8) : Math.max(0.07 * tall, 4)
+    let best: Mark | null = null, near = tap ? Math.max(28 * pixel, 0.8) : Math.max(0.07 * tall, 4)
     for (const p of this.crowd.list) {
       if (!p.alive || !p.visible || p.car >= 0) continue
       const d = this.offBody(p, v)
       if (d < near && this.inView(p.x, p.y, p.z, BODY)) { near = d; best = { kind: 'person', id: p.id } }
     }
     for (const c of this.traffic.cars) {
-      if (c.mode === 'wreck') continue
+      if (c.mode === 'wreck' || (c.mode === 'parked' && c.length < 16 * pixel)) continue
       // half a metre is for the people beside it: who stands at a car is easier to take than the car
       const d = Math.max(0, this.off(c.x, c.y + c.height / 2, c.z, v) - c.width / 2) + 0.5 + (c.mode === 'parked' && !c.armed ? 1.5 : 0)
       if (d < near && this.inView(c.x, c.y, c.z, this.hull(c))) { near = d; best = { kind: 'car', id: c.id } }

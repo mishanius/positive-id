@@ -90,7 +90,7 @@ export class Drone {
 
   /** The screen has this shape: turning the phone keeps the target and the zoom. */
   screen(width: number, height: number): void {
-    this.shape = height / Math.max(width, 1)
+    this.shape = clamp(height / Math.max(width, 1), 0.2, 2.6)
     this.narrow = NARROW * clamp(Math.min(width, height) / 1080, 0.33, 1)
     this.short = Math.max(this.short, this.narrow); this.zoom = Math.max(this.zoom, this.narrow)
     this.lens()
@@ -208,7 +208,16 @@ export class Drone {
     this.through(Math.tan(right), Math.tan(up))
     this.meet(this.goal)
     this.fence(this.goal)
-    this.right += right; this.up += up; this.gliding = -1
+    this.lag()
+    this.gliding = -1
+  }
+
+  /** How far the cross still is from the goal: right and up, as angles. */
+  private lag(): void {
+    const { target: t, position: p, d, r, u } = this
+    this.axes(this.goal)
+    const dx = t[0] - p[0], dy = t[1] - p[1], dz = t[2] - p[2], ahead = dx * d[0] + dy * d[1] + dz * d[2]
+    this.right = -Math.atan2(dx * r[0] + dz * r[2], ahead); this.up = -Math.atan2(dx * u[0] + dy * u[1] + dz * u[2], ahead)
   }
 
   /** Turns the camera so that this point of the city appears at that place of the picture, exactly. */
@@ -226,13 +235,9 @@ export class Drone {
 
   /** From here the cross glides to a new goal in a quarter of a second. */
   private glideTo(x: number, y: number, z: number): void {
-    const { target: t, goal: g } = this
-    g[0] = x; g[1] = y; g[2] = z
-    this.axes(g)
-    const dx = t[0] - this.position[0], dy = t[1] - this.position[1], dz = t[2] - this.position[2], { d, r, u } = this
-    const ahead = dx * d[0] + dy * d[1] + dz * d[2]
-    this.right0 = this.right = -Math.atan2(dx * r[0] + dz * r[2], ahead); this.up0 = this.up = -Math.atan2(dx * u[0] + dy * u[1] + dz * u[2], ahead)
-    this.gliding = 0
+    this.goal[0] = x; this.goal[1] = y; this.goal[2] = z
+    this.lag()
+    this.right0 = this.right; this.up0 = this.up; this.gliding = 0
   }
 
   // ------------------------------------------------------------------------------------------ one step

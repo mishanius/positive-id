@@ -4,11 +4,13 @@
  *   &px=130     height of a standing person in pixels     &gap=1.6  metres between them   &row=8  people in one row
  *   &down=45    how steeply the camera looks down          &turn=30  which way they face, degrees; `each` turns them all round
  *   &mode=day|whot|bhot   &time=noon|morning|…   &phone=1   &many=300  a crowd to measure the speed
+ *   &car=sedan|suv|pickup  the people take its windows or its bed
  */
 import * as THREE from 'three'
-import { CARRIED, CLIPS, type Carried, type CityData, type Clip, type CrowdState, type FrameState, type SensorMode, type TimeOfDay, type TrafficState } from '../../../src/contracts.ts'
+import { CARRIED, CLIPS, VEHICLES, type Carried, type CityData, type Clip, type CrowdState, type FrameState, type SensorMode, type TimeOfDay, type TrafficState, type VehicleKind, type VehiclesData } from '../../../src/contracts.ts'
 import { Crowd } from '../../../src/view/people/crowd.ts'
 import { surfaceMaterial } from '../../../src/view/surface.ts'
+import { Vehicles } from '../../../src/view/objects/vehicles.ts'
 import { GameView } from '../../../src/view/view.ts'
 
 const q = new URLSearchParams(location.search), num = (k: string, d: number) => (q.has(k) ? Number(q.get(k)) : d)
@@ -41,6 +43,17 @@ function many(n: number, avatars: number): void {
   crowd.count = n
 }
 
+/** the car stands in the middle, its long side to the camera */
+async function riders(kind: VehicleKind, from: number): Promise<void> {
+  const data = (await (await fetch('./vehicles/vehicles.json')).json()) as VehiclesData, h = from + (num('turn', 90) * Math.PI) / 180
+  const places = data.kinds[kind].places.filter((p) => p.kind !== 'seat')
+  traffic.count = 1; traffic.kind[0] = VEHICLES.indexOf(kind); traffic.heading[0] = h; traffic.colour[0] = 0xe8e8e6; traffic.heat[0] = 0.8
+  for (let i = 0; i < Math.min(crowd.count, places.length); i++) {
+    const p = places[places.length - 1 - i]!
+    crowd.x[i] = Math.sin(h) * p.z + Math.cos(h) * p.x; crowd.z[i] = Math.cos(h) * p.z - Math.sin(h) * p.x; crowd.y[i] = p.y; crowd.heading[i] = h + p.heading
+  }
+}
+
 async function main(): Promise<void> {
   const canvas = document.querySelector('canvas')!, errors: string[] = []
   const ground = surfaceMaterial({
@@ -54,9 +67,10 @@ async function main(): Promise<void> {
   let all!: Crowd, spent = 0, times = 0
   const view = new GameView(async () => {
     all = await Crowd.load('./', { phone: q.has('phone') })
+    const cars = q.has('car') ? await Vehicles.load('./') : null
     return {
-      objects: [floor, all.object],
-      update: (frame, camera, ppm) => { const t = performance.now(); all.update(frame.crowd, camera, ppm); spent += performance.now() - t; times++ },
+      objects: cars ? [floor, all.object, cars.object] : [floor, all.object],
+      update: (frame, camera, ppm) => { cars?.update(frame.traffic, camera, ppm, frame.time); const t = performance.now(); all.update(frame.crowd, camera, ppm); spent += performance.now() - t; times++ },
     }
   })
   view.still = true
@@ -68,6 +82,7 @@ async function main(): Promise<void> {
   const from = (num('from', 0) * Math.PI) / 180, down = (num('down', 45) * Math.PI) / 180, range = num('range', 1650), tall = innerHeight * num('dpr', 1)
   if (q.has('many')) many(num('many', 300), num('avatars', 4))
   else people(from)
+  if (q.has('car')) await riders(q.get('car') as VehicleKind, from)
   const fov = (2 * Math.atan(tall / 2 / (num('px', 130) / 1.75) / range) * 180) / Math.PI, y = num('y', 0.85)
   const frame: FrameState = {
     time: 3, timeOfDay: (q.get('time') as TimeOfDay) ?? 'noon', crowd, traffic, events: [],

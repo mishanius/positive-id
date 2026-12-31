@@ -3,7 +3,7 @@
  * The detailed mesh (detail.ts), the simple one (simple.ts) and the roof (roof.ts) are three drawings of the same design.
  */
 import type { Building } from '../../contracts.ts'
-import { clean, edgeDistance, signedArea } from './poly.ts'
+import { boxAround, clean, mainAxis, signedArea } from './poly.ts'
 import { hash, Rand } from './rand.ts'
 import type { RGB } from './mesh.ts'
 
@@ -33,19 +33,35 @@ export interface Style {
   /** 0 none, 1 painted, 2 standing out from the wall */
   band: 0 | 1 | 2
   frame: RGB; shutter: RGB
+  /** number of the shutter's colour in SHUTTERS */
+  tone: number
   rail: 'solid' | 'bars' | 'glass' | 'half'
   railColour: RGB
   balcony: number
   ground: 'flats' | 'open' | 'shops' | 'solid'
-  /** 0 white paint, 1 bitumen sheets, 2 gravel, 3 concrete tiles */
-  deck: 0 | 1 | 2 | 3
+  /** 0 white paint, 1 bitumen sheets, 2 gravel, 3 concrete tiles, 4 reddish-brown paint */
+  deck: 0 | 1 | 2 | 3 | 4
   /** old house: every flat has changed its own windows, closed its balcony, hung up its air conditioner */
   mixed: boolean
   /** 0..1: how long ago it was painted */
   grime: number
 }
+/** The walled yard of a villa: a rectangle along the house's axis, metres from the middle of the house. */
+export interface Garden {
+  x: number; z: number; axis: number
+  u0: number; u1: number; v0: number; v1: number
+  /** which borders have a wall: low u, high u, low v, high v; the street side has the gate */
+  walls: [boolean, boolean, boolean, boolean]; street: number; high: number
+  /** the house itself, half sizes */
+  a: number; b: number
+}
 export interface Design {
   b: Building
+  /** a roof of red tiles; some of the houses that the map calls tiled have been given a flat one */
+  tiled: boolean
+  garden: Garden | null
+  /** long houses: every staircase looks after its own piece of roof */
+  sections: number
   p: number[]
   walls: Wall[]
   style: Style
@@ -61,6 +77,8 @@ export interface Design {
 export interface Site {
   /** is there a house at this point */
   built(x: number, z: number): boolean
+  /** may a garden lie here: grass or earth, no street, no pavement */
+  soft(x: number, z: number): boolean
   /** seed of the first house with the same outline near by: houses of one estate are built from one plan */
   plan(index: number): number
   doors: Map<number, { x: number; z: number; heading: number }[]>
@@ -71,6 +89,14 @@ const lin = (r: number, g: number, b: number): RGB => [r, g, b].map((v) => (v <=
 const shade = (c: RGB, k: number): RGB => [Math.min(1, c[0] * k), Math.min(1, c[1] * k), Math.min(1, c[2] * k)]
 const mix = (a: RGB, b: RGB, k: number): RGB => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k]
 
+/** roller shutters: cream, beige, white, grey, and what single flats have put in later: brown, dark green (the shader has the same list) */
+export const SHUTTERS: RGB[] = [lin(0.62, 0.59, 0.52), lin(0.55, 0.5, 0.41), lin(0.66, 0.65, 0.61), lin(0.42, 0.41, 0.38), lin(0.17, 0.11, 0.07), lin(0.16, 0.2, 0.16)]
+/** in old houses every second flat has another one than the house; h: hash of the window */
+export function shutterTone(s: Style, h: number): number {
+  const t = hash(h, 21)
+  return !s.mixed || (t & 255) < 140 ? s.tone : ((t >>> 8) & 255) % 6
+}
+
 const WALL: RGB[] = [lin(0.64, 0.62, 0.56), lin(0.58, 0.52, 0.405), lin(0.47, 0.39, 0.28), lin(0.45, 0.45, 0.43), lin(0.5, 0.44, 0.34), lin(0.62, 0.61, 0.57), lin(0.56, 0.445, 0.345), lin(0.3, 0.29, 0.27)]
 const STONE: RGB[] = [lin(0.5, 0.43, 0.32), lin(0.46, 0.38, 0.27), lin(0.55, 0.5, 0.4), lin(0.44, 0.38, 0.29)]
 const BAND = lin(0.24, 0.24, 0.25)
@@ -79,25 +105,25 @@ const BAND = lin(0.24, 0.24, 0.25)
 function makeStyle(b: Building, r: Rand, own: Rand): Style {
   const c = b.colour & 7, tall = b.floors > 9, old = b.kind === 'slab' && b.floors < 10 && r.chance(0.85)
   // houses of one estate were painted in different years: some have faded, some have been done again in a warmer or a paler colour
-  const again = own.next(), base = again < 0.62 ? WALL[c]! : mix(WALL[c]!, WALL[own.int(3)]!, own.range(0.35, 0.85))
+  const again = own.next(), base = b.kind === 'villa' || b.roof === 'tiled' ? own.pick([WALL[0]!, WALL[0]!, WALL[1]!, WALL[2]!, WALL[6]!, lin(0.5, 0.33, 0.24), lin(0.52, 0.42, 0.2), lin(0.42, 0.32, 0.24)]) : again < 0.62 ? WALL[c]! : mix(WALL[c]!, WALL[own.int(3)]!, own.range(0.35, 0.85))
   const wall = shade(mix(base, [0.72, 0.68, 0.6], own.range(0, 0.14)), own.range(0.93, 1.035))
   const accents: RGB[] = [shade(wall, 0.86), lin(0.4, 0.39, 0.36), lin(0.36, 0.26, 0.17), lin(0.44, 0.27, 0.17), shade(wall, 0.8), lin(0.5, 0.42, 0.28), lin(0.3, 0.3, 0.3)]
   const railDice = r.next()
   const rail = tall ? (railDice < 0.45 ? 'glass' : railDice < 0.7 ? 'solid' : railDice < 0.88 ? 'half' : 'bars') : railDice < 0.66 ? 'solid' : railDice < 0.82 ? 'half' : railDice < 0.94 ? 'bars' : 'glass'
-  const deck = own.next()
+  const deck = own.next(), tone = own.int(4)
   return {
     wall, accent: c === 5 ? BAND : own.chance(0.6) ? accents[r.int(accents.length)]! : own.pick(accents), stone: shade(r.pick(STONE), own.range(0.95, 1.05)),
     trim: c === 5 ? BAND : own.chance(0.5) ? shade(wall, 1.06) : own.pick([lin(0.62, 0.6, 0.54), lin(0.42, 0.4, 0.36), shade(wall, 0.87)]),
     stoneFloors: c === 4 ? 1 + r.int(3) : tall && c !== 3 && c !== 7 && c !== 0 && r.chance(0.5) ? 99 : 0,
     band: c === 5 ? 2 : r.chance(0.36) ? 0 : r.chance(0.55) ? 2 : 1,
     frame: old ? lin(0.62, 0.61, 0.58) : r.pick([lin(0.66, 0.65, 0.62), lin(0.36, 0.37, 0.38), lin(0.1, 0.075, 0.055), lin(0.06, 0.065, 0.07)]),
-    shutter: own.pick([lin(0.62, 0.59, 0.52), lin(0.55, 0.5, 0.41), lin(0.66, 0.65, 0.61), lin(0.42, 0.41, 0.38)]),
+    shutter: SHUTTERS[tone]!, tone,
     rail,
     railColour: rail === 'glass' ? r.pick([lin(0.2, 0.25, 0.25), lin(0.3, 0.34, 0.33), lin(0.11, 0.15, 0.16)]) : r.pick([lin(0.6, 0.59, 0.56), lin(0.24, 0.25, 0.26), lin(0.09, 0.1, 0.11), lin(0.42, 0.4, 0.36)]),
     balcony: tall ? r.range(1.6, 2.05) : r.range(1.35, 1.8),
     ground: b.kind === 'commercial' ? 'shops' : tall ? 'solid' : b.kind === 'slab' ? (r.chance(0.42) ? 'open' : 'flats') : 'flats',
     // seven roofs of ten are whitened, every fourth one long ago
-    deck: b.kind === 'commercial' || b.kind === 'industrial' ? (deck < 0.6 ? 0 : 1) : deck < 0.76 ? 0 : deck < 0.88 ? 1 : deck < 0.95 ? 2 : 3,
+    deck: b.kind === 'commercial' || b.kind === 'industrial' ? (deck < 0.6 ? 0 : 1) : deck < 0.66 ? 0 : deck < 0.82 ? 1 : deck < 0.88 ? 2 : deck < 0.92 ? 3 : 4,
     mixed: old, grime: b.kind === 'tower' ? own.range(0.15, 0.5) : own.range(0.3, 1),
   }
 }
@@ -172,7 +198,37 @@ export function makeDesign(b: Building, index: number, site: Site): Design {
     const square = Math.abs(a.tx * c.tx + a.tz * c.tz) < 0.12
     if (a.outer[1] && square && a.up.at(-1)?.kind === K.balcony && c.up[0]?.kind === K.balcony) { a.wrap[1] = true; c.wrap[0] = true }
   })
-  return { b, p, walls, style, seed: own, base, rise, deck, area, stairs }
+  const axis = mainAxis(p), long = 2 * Math.max(boxAround(p, axis).a, boxAround(p, axis).b), mine = new Rand(hash(own, 91))
+  const tiled = b.roof === 'tiled' && !mine.chance(0.2)
+  return {
+    b, p, walls, style, seed: own, base, rise, deck, area, stairs, tiled,
+    garden: b.kind === 'villa' || b.roof === 'tiled' ? makeGarden(p, axis, site, mine) : null,
+    sections: flats && b.floors < 10 && long > 26 ? Math.min(7, Math.max(2, stairs.length || Math.round(long / 17))) : 1,
+  }
+}
+
+function makeGarden(p: number[], axis: number, site: Site, r: Rand): Garden | null {
+  const o = boxAround(p, axis), c = Math.cos(axis), s = Math.sin(axis)
+  const at = (u: number, v: number): [number, number] => [o.x + u * c - v * s, o.z + u * s + v * c]
+  const good = (u: number, v: number): boolean => { const [x, z] = at(u, v); return !site.built(x, z) && site.soft(x, z) }
+  // outwards from every side of the house until a street begins, or half way to the neighbour
+  let street = -1
+  const out = ([0, 1, 2, 3] as const).map((side) => {
+    const sign = side % 2 ? 1 : -1, reach = side < 2 ? o.a : o.b, across = side < 2 ? o.b : o.a
+    for (let d = 0.6; d <= 7; d += 0.4) for (const t of [-0.85, -0.4, 0, 0.4, 0.85]) {
+      const [x, z] = side < 2 ? at(sign * (reach + d), t * across) : at(t * across, sign * (reach + d))
+      if (site.built(x, z)) return Math.max(0, d / 2 - 0.4)
+      if (!site.soft(x, z)) { if (street < 0 || d > 2) street = side; return Math.max(0, d - 0.75) }
+    }
+    return r.range(3.5, 7)
+  })
+  for (const [i, k] of [[0, 2], [0, 3], [1, 2], [1, 3]] as const) {
+    let tries = 0
+    while (tries++ < 16 && !good((i ? 1 : -1) * (o.a + out[i]!), (k === 3 ? 1 : -1) * (o.b + out[k]!))) { out[i] = Math.max(0, out[i]! - 0.45); out[k] = Math.max(0, out[k]! - 0.45) }
+  }
+  const walls = out.map((d) => d > 0.9) as [boolean, boolean, boolean, boolean]
+  if (walls.filter(Boolean).length < 2 || r.chance(0.12)) return null
+  return { x: o.x, z: o.z, axis, u0: -o.a - out[0]!, u1: o.a + out[1]!, v0: -o.b - out[2]!, v1: o.b + out[3]!, walls, street, high: r.range(1.05, 1.85), a: o.a, b: o.b }
 }
 
 const letters = (s: string, count: number, mirror: boolean): Kind[] =>
@@ -290,6 +346,3 @@ export function findPlans(buildings: Building[]): Int32Array {
   })
   return plan
 }
-
-/** Distance from the roof's edge, for whoever puts things on it. */
-export const roomOnRoof = (d: Design, x: number, z: number): number => edgeDistance(d.p, x, z)

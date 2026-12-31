@@ -43,44 +43,51 @@ void cWall(inout Surface s, int skin, vec3 paint, vec2 q, float dirt) {
 #else
   vec4 mid = cN(q + id, 29.);
 #endif
- 
-  vec3 c = paint * (.9 + .2 * big.r) * mix(vec3(1.02, 1., .97), vec3(.985, 1., 1.02), mid.g);
+  // sun and salt take the colour out of whole parts of a wall
+  vec3 c = paint * (.80 + .36 * big.r) * mix(vec3(1.035, 1., .95), vec3(.97, 1., 1.03), mid.g);
   float grain = 1. - smoothstep(.02, .1, sfPixel);
   s.roughness = .9; s.sunWarm = 7.;
   if (skin == 1) {
     // slabs of sawn stone in a running bond
     vec2 size = vec2(.6, .3); float row = floor(q.y / size.y); vec2 t = vec2(q.x / size.x + .5 * mod(row, 2.), q.y / size.y), k = floor(t);
     float r = sfHash(k + id), fine = 1. - smoothstep(.12, .35, sfPixel);
-    c *= 1. + (r - .5) * .17 * fine;
-    c *= mix(vec3(1.), mix(vec3(1.03, 1., .94), vec3(.97, 1., 1.05), sfHash(k + 7.1)), .5 * fine);
+    c *= 1. + (r - .5) * .2 * fine;
+    c *= mix(vec3(1.), mix(vec3(1.04, 1., .92), vec3(.97, 1., 1.05), sfHash(k + 7.1)), .6 * fine);
     float joint = max(cLines(q.y, size.y, .008, cPx.y), cLines(q.x + .5 * mod(row, 2.) * size.x, size.x, .006, cPx.x) * .8);
     if (grain > 0.) { Tex x = cTex(L_STONE_CLADDING, q + k * 3.7); c *= mix(vec3(1.), x.c, .55 * grain); s.normal += (x.n.x * cT + x.n.y * vec3(0., 1., 0.)) * .25 * grain; }
     c *= 1. - .34 * joint; s.roughness = .8;
-  } else if (skin == 2) {
-    // concrete with the lines of its boards
-    if (grain > 0.) { Tex x = cTex(L_CONCRETE, q); c *= mix(vec3(1.), x.c, .9 * grain); s.normal += (x.n.x * cT + x.n.y * vec3(0., 1., 0.)) * .35 * grain; }
-    c *= .86 + .28 * mid.r; c *= 1. - .16 * cLines(q.y, 1.22, .015, cPx.y);
   } else if (skin == 3) {
     float f = sin(q.x * 25.13); float fine = 1. - smoothstep(.08, .2, cPx.x);
     s.normal += cT * f * .5 * fine; c *= .95 + .1 * mid.r; s.roughness = .45; s.sunWarm = 12.;
   } else {
-    if (grain > 0.) { Tex x = cTex(L_PLASTER, q); c *= mix(vec3(1.), x.c, .7 * grain); s.normal += (x.n.x * cT + x.n.y * vec3(0., 1., 0.)) * .5 * grain; }
-    // where somebody has filled a crack and painted over it with what was left in the tin
-    vec2 cell = q / vec2(4.3, 3.7) + id * .37, k = floor(cell); vec4 h = cParts(cHash(uint(int(k.x) + 4096), uint(int(k.y) + 4096) + cSeed));
-    if (h.x < .3) { vec2 f = fract(cell) * vec2(4.3, 3.7), m = .4 + h.yz * vec2(2.2, 1.8); c *= 1. + (h.w - .45) * .13 * cBox(f, vec4(m, m + .35 + h.wy * vec2(1.3, 1.1))); }
+    if (skin == 2) {
+      // concrete with the lines of its boards
+      if (grain > 0.) { Tex x = cTex(L_CONCRETE, q); c *= mix(vec3(1.), x.c, .9 * grain); s.normal += (x.n.x * cT + x.n.y * vec3(0., 1., 0.)) * .35 * grain; }
+      c *= .86 + .28 * mid.r; c *= 1. - .16 * cLines(q.y, 1.22, .015, cPx.y);
+    } else {
+      if (grain > 0.) { Tex x = cTex(L_PLASTER, q); c *= mix(vec3(1.), x.c, .75 * grain); s.normal += (x.n.x * cT + x.n.y * vec3(0., 1., 0.)) * .6 * grain; }
+      // paint that has come off in flakes, grey plaster under it
+      float flake = smoothstep(.70, .78, mid.r * .62 + mid.a * .38) * smoothstep(.35, .7, dirt * 1.4 + big.g * .55); c = mix(c, vec3(.40, .385, .35), flake * .55);
+      // where somebody has filled a crack and painted over it with what was left in the tin
+      vec2 cell = q / vec2(4.3, 3.7) + id * .37, k = floor(cell); vec4 h = cParts(cHash(uint(int(k.x) + 4096), uint(int(k.y) + 4096) + cSeed));
+      if (h.x < .34) { vec2 f = fract(cell) * vec2(4.3, 3.7), m = .4 + h.yz * vec2(2.2, 1.8); c *= 1. + (h.w - .45) * .24 * cBox(f, vec4(m, m + .35 + h.wy * vec2(1.3, 1.1))); }
+    }
+    // the edge of every floor shows as a fine line, and as a warmer one at night: there the concrete lies close behind the plaster
+    float up = (q.y - .15) / 3.05, band = 1. - smoothstep(.10, .16, abs(fract(up + .525) - .5) * 3.05);
+    c *= 1. - .20 * cLines(q.y - .15, 3.05, .018, cPx.y) - .045 * band * (mid.b - .2); s.heat += .55 * band * step(1., q.y);
+    dirt += .34 * exp(-3.2 * (1. - fract(up))) * smoothstep(.45, .75, mid.r);
   }
   // rain: streaks under sills and edges, and what splashes up from the street
-  float streak = smoothstep(.42, .78, run.r * .65 + run.g * .35 + .1 * mid.a);
-  c *= mix(vec3(1.), vec3(.60, .57, .52), clamp(dirt * (.25 + .9 * streak), 0., 1.) * .62);
-  float foot = q.y - .15; c *= mix(vec3(1.), vec3(.66, .60, .51), (1. - smoothstep(.0, .75, foot + .35 * (mid.g - .5))) * .5);
+  float streak = smoothstep(.40, .80, run.r * .65 + run.g * .35 + .12 * (mid.a - .5)), wet = clamp((dirt * 1.25 + .05) * (.2 + streak), 0., 1.);
+  c *= mix(vec3(1.), vec3(.50, .465, .41), wet * .78);
+  float foot = q.y - .15; c *= mix(vec3(1.), vec3(.60, .54, .45), (1. - smoothstep(.0, .9, foot + .45 * (mid.g - .5))) * .6);
   s.albedo = c;
-  // the edge of every floor is a little warmer: concrete lies behind the plaster there
-  s.heat += .5 * (big.g - .5);
+  s.heat += .7 * (big.g - .5);
 }
 
 /* what is behind a pane: f 0..1 in the pane, y height over the floor, r four random numbers */
 void cGlass(inout Surface s, vec2 f, float y, uint h, int kind, float share) {
-  vec4 r = cParts(h), t = cParts(cHash(h, 9u));
+  h = cHash(h & 65535u, 5u); vec4 r = cParts(h), t = cParts(cHash(h, 9u));
   vec3 V = normalize(cameraPosition - vWorld); float vn = max(dot(V, vNormal), .08), vy = V.y;
   // looking down one sees the floor of the room next to the window, where some daylight falls
   float deep = max(y, .05) * vn / max(vy, .08);
@@ -109,8 +116,9 @@ void cGlass(inout Surface s, vec2 f, float y, uint h, int kind, float share) {
 /* A column of windows on a flat wall (simple.ts): the same design as the real one, with the depth worked out for every pixel. */
 void cFacade(inout Surface s, vec2 wall) {
   int code = int(vMat.y + .5), kind = code & 15, band = (code >> 4) & 3, skin = code >> 6;
-  float old = floor(vUv.x * .5 + 1e-4), wide = vColor.a * 8., rise = 3.05, level = floor(vUv.y + 1e-4);
-  vec2 q = vec2((vUv.x - 2. * old) * wide, (vUv.y - level) * rise); old = (old + .5) * .25;
+  int habits = int(vUv.x * .5 + 1e-3);
+  float wide = vColor.a * 8., rise = 3.05, level = floor(vUv.y + 1e-4), old = (float(habits & 3) + .5) * .25;
+  vec2 q = vec2((vUv.x - 2. * float(habits)) * wide, (vUv.y - level) * rise);
   vec4 hole = vExt * vec4(wide, rise, wide, rise);
   vec3 paint = cPaint(vColor.rgb), V = normalize(cameraPosition - vWorld);
   uint h = cHash(cSeed, uint(max(level, 0.))); vec4 r = cParts(h);
@@ -165,7 +173,9 @@ void cFacade(inout Surface s, vec2 wall) {
     s.sunWarm = mix(s.sunWarm, g.sunWarm, glass); s.heat = mix(s.heat, g.heat, glass); s.emission = g.emission * glass; s.normal = normalize(mix(s.normal, g.normal, glass));
   }
   if (shut > 0.) {
-    vec3 slat = (kind == 7 || kind == 10 ? vec3(.36, .37, .37) : vec3(.62, .59, .52)) * cSlats(wall.y, kind == 7 || kind == 10 ? .09 : .046);
+    vec4 t = cParts(cHash(h, 21u)); int tone = habits < 16 || t.x * 255. < 139.5 ? (habits >> 2) & 3 : int(t.y * 255. + .5) % 6;
+    vec3 cloth = tone == 0 ? vec3(.62, .59, .52) : tone == 1 ? vec3(.55, .50, .41) : tone == 2 ? vec3(.66, .65, .61) : tone == 3 ? vec3(.42, .41, .38) : tone == 4 ? vec3(.17, .11, .07) : vec3(.16, .20, .16);
+    vec3 slat = (kind == 7 || kind == 10 ? vec3(.36, .37, .37) : cloth) * cSlats(wall.y, kind == 7 || kind == 10 ? .09 : .046);
     s.albedo = mix(s.albedo, slat * sunny, shut); s.roughness = mix(s.roughness, .6, shut); s.mirror = mix(s.mirror, .05, shut);
   }
 }
@@ -179,7 +189,8 @@ void cDeck(inout Surface s, int kind, vec2 q, float edge) {
   float wet = smoothstep(.56, .74, mid.r * .6 + big.g * .4), rim = smoothstep(.05, .0, abs(mid.r * .6 + big.g * .4 - .6));
   if (kind == 0) {
     // whitewash over old sheets: worn where people walk and where water stands
-    c = mix(vec3(.62, .60, .52), vec3(.50, .48, .41), smoothstep(.3, .8, big.r)) * (.88 + .24 * mid.g);
+    // new paint is nearly white, old paint has gone grey and yellow
+    float age = fract(id * .7548); c = mix(mix(vec3(.66, .645, .59), vec3(.47, .445, .37), age * age), vec3(.44, .425, .37), smoothstep(.35, .85, big.r) * .7) * (.88 + .24 * mid.g);
     float strip = floor(q.y / 1.02); c *= .97 + .07 * sfHash(vec2(strip, id));
     c *= 1. - .16 * cLines(q.y, 1.02, .035, px) * (.4 + small.g);
     float bare = smoothstep(.64, .78, small.r * .45 + mid.r * .55); c = mix(c, vec3(.29, .28, .235), bare * .7);
@@ -194,6 +205,11 @@ void cDeck(inout Surface s, int kind, vec2 q, float edge) {
     // mended with silver paint
     vec2 cell = q / 6.3 + id * .21; vec4 h = cParts(cHash(uint(int(floor(cell.x)) + 999), uint(int(floor(cell.y)) + 999) + cSeed));
     if (h.x < .35) { vec2 f = fract(cell) * 6.3, m = .5 + h.yz * 3.; cPx = vec2(px); c = mix(c, mix(vec3(.44, .445, .45), vec3(.11), step(.6, h.w)), .8 * cBox(f, vec4(m, m + .5 + h.wy * vec2(2.2, 1.6)))); }
+  } else if (kind == 4) {
+    // red-brown paint against the rain, bleached and walked off
+    c = mix(vec3(.30, .165, .115), vec3(.38, .255, .195), smoothstep(.3, .75, mid.g)) * (.84 + .3 * big.r); float strip = floor(q.y / 1.02); c *= 1. - .16 * cLines(q.y, 1.02, .035, px);
+    c = mix(c, vec3(.31, .295, .26), smoothstep(.62, .76, small.r * .5 + mid.r * .5) * .7); c *= .97 + .06 * sfHash(vec2(strip, id));
+    if (fine > 0.) { Tex x = cTex(L_ROOF_WHITE, q); c *= mix(vec3(1.), x.c, .8 * fine); }
   } else if (kind == 2) {
     c = vec3(.36, .34, .305) * (.84 + .32 * mid.r);
     if (fine > 0.) { Tex x = cTex(L_GRAVEL, q); c *= mix(vec3(1.), x.c, fine); s.normal += (x.n.x * cT + x.n.y * cB) * fine; s.ao *= mix(1., x.ao, fine); }
@@ -245,7 +261,13 @@ const SURFACE = /* glsl */ `
       if (int(vMat.y + .5) == 1) { float gap = 1. - cLines(q.y + .02, .22, .1, cPx.y); s.albedo *= mix(1., .22, gap); s.ao *= 1. - .5 * gap; s.heat += 1.5 * gap; }
     } else if (m == M_DECK || m == M_FARDECK) {
       cT = vec3(1., 0., 0.); cB = vec3(0., 0., -1.); cDx = dFdx(vUv); cDy = dFdy(vUv);
-      cDeck(s, int(vMat.y + .5), vUv, m == M_DECK ? dirt : 0.);
+      int surface = int(vMat.y + .5); float sections = floor(vExt.w * 8. + .5);
+      if (sections > 1.5) {
+        // every staircase has had its own piece of the roof done, in another year and with another paint
+        float k = floor((vUv.x / (vExt.z * 128.) + .5) * sections); cSeed = cHash(cSeed, uint(max(k, 0.)) + 31u) & 65535u; vec4 h = cParts(cHash(cSeed, 3u));
+        if (h.x < .55) surface = h.y < .56 ? 0 : h.y < .80 ? 1 : h.y < .88 ? 4 : h.y < .94 ? 2 : 3;
+      }
+      cDeck(s, surface, vUv, m == M_DECK ? dirt : 0.);
       s.ao = min(s.ao, vExt.x);
       if (m == M_FARDECK) {
         // heaters, tanks and stair heads as light and dark specks
@@ -256,8 +278,10 @@ const SURFACE = /* glsl */ `
       float fine = 1. - smoothstep(.05, .16, sfPixel), age = sfHash(vec2(float(cSeed & 4095u), 3.));
       // clay pantiles: rows of 33 cm, waves of 21 cm
       float row = u.y / .33, wave = sin(u.x / .21 * 6.2832), lap = fract(row); vec2 tile = vec2(floor(u.x / .21), floor(row)); float t = sfHash(tile), v = sfHash(tile.yx + 5.);
-      s.albedo = paint * (.80 + .34 * n.r) * mix(vec3(1.), vec3(.80, .77, .72), age * .7);
-      s.albedo = mix(s.albedo, vec3(.20, .165, .125), smoothstep(.52, .85, o.g * .5 + n.g * .5) * (.25 + .55 * age));
+      s.albedo = paint * (.74 + .46 * n.r) * mix(vec3(1.), vec3(.74, .72, .69), age * .8);
+      // one slope has been laid again, the other has gone dark; lichen in soft patches
+      s.albedo *= mix(1., .80, step(.5, fract(age * 7. + dot(vNormal.xz, vec2(.31, .77))))) * mix(vec3(1.), vec3(1.10, .98, .86), smoothstep(.55, .75, o.r));
+      s.albedo = mix(s.albedo, mix(vec3(.17, .15, .115), vec3(.33, .31, .24), age), smoothstep(.46, .80, o.g * .45 + n.g * .55) * (.30 + .60 * age));
       s.albedo *= 1. + fine * ((t - .5) * .42 - .20 * step(.93, v) + .16 * step(v, .05));
       s.roughness = .85; s.sunWarm = 13.;
       if (int(vMat.y + .5) == 0) {
@@ -269,8 +293,9 @@ const SURFACE = /* glsl */ `
       s.albedo = paint * (1. - .25 * dirt); s.roughness = .5; s.sunWarm = 7.;
       if (int(vMat.y + .5) == 1) {
         // the fan behind its grille
-        vec2 c = vec2(fract(vUv.x * .999), vUv.y); float d = length(vec2(vExt.z, vExt.w));
-        float gr = cLines(q.y, .045, .02, cPx.y); s.albedo *= .5 + .35 * gr; s.heat = vExt.y * 16.;
+        vec2 c = (vExt.zw - vec2(.40, .5)) * vec2(.8, .56); float d = length(c), px = max(sfPixel, .001), hole = 1. - smoothstep(.215 - px, .215 + px, d), k = 1. - smoothstep(.01, .03, px);
+        float ring = .5 + .5 * sin(d * 190.), blade = .5 + .5 * sin(atan(c.y, c.x) * 5. + d * 14.);
+        s.albedo *= mix(1., mix(.32, .10 + .42 * ring * ring + .12 * blade, k), hole); s.heat *= mix(.7, 1.15, hole);
       }
     } else if (m == M_FLOOR) {
       vec2 k = floor(q / .33); s.albedo = paint * (.94 + .1 * sfHash(k)) * (1. - .22 * max(cLines(q.x, .33, .006, sfPixel), cLines(q.y, .33, .006, sfPixel))); s.roughness = .4; s.sunWarm = 9.;
@@ -286,7 +311,13 @@ const SURFACE = /* glsl */ `
     } else if (m == M_DOOR) { s.albedo = paint * (.9 + .15 * cNoise(q / 2.).r); s.roughness = .5; }
     else if (m == M_WOOD) { s.albedo = paint * (.75 + .5 * cNoise(vec2(q.x / 7., q.y / .8)).r); }
     else if (m == M_VOID) { s.albedo = paint * .12; s.sunWarm = 1.; }
-    else if (m == M_PANEL) { s.albedo = paint * paint * 3. + .012; s.roughness = .12; s.mirror = .16; s.sunWarm = 9.; s.heat = 1.5; }
+    else if (m == M_PANEL) {
+      // dark glass in an aluminium frame, pipes behind it; two plates side by side
+      vec2 f = vExt.zw, z = vec2(int(vMat.y + .5) == 1 ? 2. : 1.9, 1.85); f.x = fract(f.x * 2.); z.x *= .5; vec2 e = min(f, 1. - f) * z; float px = sfPixel, rim = 1. - smoothstep(.035 - px * .5, .035 + px * .5, min(e.x, e.y));
+      float tubes = cLines(f.x * z.x, .115, .022, px); float r = sfHash(vec2(float(cSeed & 255u), 7.));
+      s.albedo = mix(mix(vec3(.022, .026, .036), vec3(.035, .05, .085), r) * (1. + .8 * tubes) + .010 * cNoise(q / 5.).r, vec3(.45, .46, .46), rim);
+      s.roughness = mix(.16, .45, rim); s.mirror = mix(.16, .1, rim); s.sunWarm = 9.; s.heat = 1.5;
+    }
     else if (m == M_POOL) { s.albedo = vec3(.12, .42, .5); s.roughness = .06; s.mirror = .4; s.sunWarm = 1.; s.heat = -2.; }
     else if (m == M_FAR) {
       cWall(s, 0, paint, q, .15);

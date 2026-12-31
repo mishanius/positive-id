@@ -19,11 +19,11 @@ export interface Parts {
 }
 export type LoadParts = (city: CityData, onProgress: (p: number) => void, phone: boolean) => Promise<Parts>
 
-/** `wide`: the largest picture, in dots across. `low` is what a phone gets; its chip smooths edges almost for nothing */
+/** `wide`: the largest picture, in dots across. A phone gets `medium` within the limits below; `low` is for one that has little memory */
 const LEVELS: Record<Quality, { shadow: number; samples: number; slices: number; steps: number; wide: number }> = {
   high: { shadow: 4096, samples: 4, slices: 3, steps: 5, wide: 2560 },
   medium: { shadow: 3072, samples: 4, slices: 2, steps: 4, wide: 1760 },
-  low: { shadow: 2048, samples: 4, slices: 1, steps: 4, wide: 1366 },
+  low: { shadow: 1536, samples: 2, slices: 1, steps: 3, wide: 1040 },
 }
 
 export class GameView implements View {
@@ -71,27 +71,48 @@ export class GameView implements View {
     canvas.addEventListener('webglcontextrestored', () => { this.sky.forget(); this.remembered.of = ''; this.last = '' })
     this.renderer.info.autoReset = false
     this.camera.matrixAutoUpdate = true
-    this.shadow = new SunShadow(LEVELS[this.quality].shadow)
-    this.shadow.roof = (city.buildings ?? []).reduce((h, b) => Math.max(h, b.h), 60) + 8
+    this.shadow = new SunShadow(this.level.shadow)
+    this.shadow.know(city.buildings ?? [])
     this.warmth = new Warmth((city.half ?? 600) + 60, this.shadow.roof, this.phone ? 1024 : 2048)
+    // files count up to six sevenths, the rest is for the shaders
     this.parts = await this.load(city, onProgress, this.phone)
     for (const o of [...this.parts.objects, this.effects.object]) this.scene.add(o)
     this.renderer.setSize(this.width, this.height, false)
     this.make()
-    await this.prepare()
+    await this.prepare((p) => onProgress((6 + p * 0.95) / 7))
     onProgress(1)
   }
 
-  /** every shader is built now, not in the middle of the game */
-  private async prepare(): Promise<void> {
-    const r = this.renderer, worn: [THREE.Mesh, THREE.Material | THREE.Material[]][] = []
+  /**
+   * Every shader is built now, not in the middle of the game. The library builds another one for every kind of mesh (alone, many, many of
+   * different shapes), and one is finished only when something is drawn with it: so each material gets one empty triangle of each kind.
+   * A phone builds a few at a time: all at once would need more memory than it gives to a page.
+   */
+  private async prepare(onProgress: (p: number) => void): Promise<void> {
+    const r = this.renderer, ones: THREE.Mesh[] = [], had = new Set<string>(), bare = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(9), 3))
+    const dot = bare.clone().setAttribute('normal', new THREE.Float32BufferAttribute(new Float32Array(9), 3)), stay = new THREE.Matrix4()
+    this.scene.traverse((o) => {
+      const m = o as THREE.InstancedMesh
+      if (m.isMesh) for (const wear of [m.material, m.customDepthMaterial].flat()) if (wear) {
+        const many = m.isInstancedMesh, shape = !(o as THREE.BatchedMesh).isBatchedMesh && !m.geometry.attributes.normal ? bare : dot, key = `${wear.uuid} ${many} ${many && !!m.instanceColor} ${shape.uuid}`
+        if (had.has(key)) continue
+        had.add(key)
+        const one = many ? new THREE.InstancedMesh(shape, wear, 1) : new THREE.Mesh(shape, wear)
+        if (one instanceof THREE.InstancedMesh) { one.setMatrixAt(0, stay); if (m.instanceColor) one.setColorAt(0, new THREE.Color()) }
+        one.frustumCulled = false; ones.push(one)
+      }
+    })
     this.sky.set(r, 'noon')
-    r.setRenderTarget(this.light)
-    await r.compileAsync(this.scene, this.camera)
-    this.scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && m.customDepthMaterial) { worn.push([m, m.material]); m.material = m.customDepthMaterial } })
-    const built = r.compileAsync(this.scene, this.camera)
-    for (const [m, was] of worn) m.material = was
-    await built
+    const few = this.phone ? 3 : ones.length
+    for (let i = 0; i < ones.length; i += few) {
+      const group = new THREE.Scene().add(...ones.slice(i, i + few))
+      r.setRenderTarget(this.light)
+      await r.compileAsync(group, this.camera)
+      r.setRenderTarget(this.light); r.render(group, this.camera)
+      onProgress(((i + few) / ones.length) * 0.9)
+    }
+    for (const o of ones) if (o instanceof THREE.InstancedMesh) o.dispose()
+    dot.dispose(); bare.dispose()
     r.setRenderTarget(null)
     // one hit that nobody sees: afterwards the first real one comes without a stutter
     const none = new Float32Array(1), byte = new Uint8Array(1), events: GameEvent[] = [{ type: 'impact', x: 0, y: 0, z: 0, nx: 0, ny: 1, nz: 0, surface: 'ground' }], still = this.still
@@ -107,7 +128,9 @@ export class GameView implements View {
   }
 
   private get level(): (typeof LEVELS)[Quality] {
-    const l = LEVELS[this.quality], e = this.ease
+    const q = LEVELS[this.quality], e = this.ease
+    // more than this a phone cannot show, and it has no memory for it
+    const l = this.phone ? { ...q, shadow: Math.min(q.shadow, 2048), slices: 1, wide: Math.min(q.wide, 1366) } : q
     return e === 0 ? l : { ...l, shadow: Math.max(1024, l.shadow * (e === 1 ? 0.75 : 0.5)), slices: Math.max(1, l.slices - e), steps: Math.max(3, l.steps - e) }
   }
 
@@ -132,7 +155,7 @@ export class GameView implements View {
 
   private fitPicture(): void {
     const { width, height, dpr } = this.page
-    this.pace.limit(Math.min(Math.max(dpr, 1), 1.5, LEVELS[this.quality].wide / Math.max(width, height)), this.phone ? 0.825 : 0.62)
+    this.pace.limit(Math.min(Math.max(dpr, 1), 1.5, this.level.wide / Math.max(width, height)), this.phone ? 0.825 : 0.62)
     const k = this.still ? Math.min(dpr, 2560 / width) : this.pace.size, w = Math.round(width * k), h = Math.round(height * k)
     if (w === this.width && h === this.height && this.light) return
     this.width = w; this.height = h
@@ -200,7 +223,7 @@ export class GameView implements View {
     shared.sfTime.value = state.time; shared.sfFrame.value = this.frame % 64; shared.sfMode.value = thermal ? 1 : 0
     // done with the first picture of a mission, so that the change to thermal later is instant
     if (this.remembered.of !== state.timeOfDay || state.time < this.remembered.time - 1) this.remember(state)
-    this.shadow.fit(this.camera, state.camera)
+    this.shadow.fit(this.camera, state.camera, this.height)
     this.effects.update(state, dt)
     this.parts.update(state, this.camera, this.pixelsPerMetre)
 

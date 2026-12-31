@@ -187,6 +187,8 @@ def load() -> list[House]:
                 raw += [(q, {'building': 'commercial', 'building:levels': '3'}, near) for q in rest]
             elif near or p.area > 50:
                 raw.append((p, f.tags, near))
+    stage = next(a.shape.centroid for a in areas('land') if a['amenity'] == 'theatre' and a.shape.area > 4600)
+    raw.append((shapely.set_precision(stage.buffer(11.5, quad_segs=5), 0.01), {'building': 'public', 'building:levels': '2'}, True))
     # nothing twice: a known tower keeps its ground, then the larger outline
     tall = lambda t: number(t.get('building:levels')) or 0
     raw.sort(key=lambda r: (-(tall(r[1]) if tall(r[1]) >= 8 else 0), -r[0].area))

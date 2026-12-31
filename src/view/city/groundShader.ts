@@ -10,7 +10,7 @@ import { TEXTURES } from './textures.ts'
 export const LAYER: Record<Exclude<GroundLayer, 'water'> | 'kerb' | 'under', number> = {
   asphalt: 0, parking: 1, pavement: 2, plaza: 3, path: 4, grass: 5, soil: 6, sand: 7, court: 8, playground: 9, kerb: 10, under: 11,
 }
-export const DECAL = { none: 0, paint: 1, arrow: 2, triangles: 3, manhole: 4, patch: 5, oil: 6, pit: 7, gully: 8, crack: 9, skid: 10, studs: 11 } as const
+export const DECAL = { none: 0, paint: 1, arrow: 2, triangles: 3, manhole: 4, patch: 5, oil: 6, pit: 7, gully: 8, crack: 9, skid: 10, studs: 11, trail: 12 } as const
 
 const define = (prefix: string, o: Record<string, number>): string => Object.entries(o).map(([k, v]) => `#define ${prefix}_${k.toUpperCase()} ${v}`).join('\n')
 
@@ -144,24 +144,32 @@ void cPavers(inout Surface s, vec2 p, int layer) {
 }
 
 void cGrass(inout Surface s, vec2 p) {
-  vec4 rnd = cParts(cHash(cSeed, 5u)), wide = cN(p, 171.), a = cN(p, 83.), b = cN(p, 17.), c = cN(p, 4.3), z = cAround(p);
+  vec4 rnd = cParts(cHash(cSeed, 5u)), wide = cN(p, 171.), a = cN(p, 83.), b = cN(p, 37.), c = cN(p, 13.), e = cN(p, 5.), z = cAround(p);
   float fine = 1. - smoothstep(.06, .25, sfPixel);
-  // each lawn is watered in its own way; inside it dry patches fade in and out over many metres
-  float dry = smoothstep(.15, .95, wide.g * .35 + a.g * .35 + b.r * .22 + c.g * .08 + (rnd.x < .16 ? -.55 : .12 + .3 * rnd.x)), t = rnd.y * 3.1416;
-  vec3 green = mix(vec3(.062, .096, .031), vec3(.090, .118, .042), b.g), straw = mix(vec3(.175, .150, .080), vec3(.215, .182, .100), a.g), col = mix(green, straw, dry * .78) * (.93 + .14 * c.r);
+  bool lawn = rnd.x < .3;
+  // each piece is watered in its own way; inside it dry patches fade in and out over many metres
+  float dry = smoothstep(.12, .92, wide.g * .30 + a.g * .30 + b.r * .24 + c.g * .16 + (lawn ? -.34 : .10 + .28 * rnd.x)), t = rnd.y * 3.1416;
+  vec3 green = mix(vec3(.052, .086, .026), vec3(.098, .124, .044), b.g * .6 + c.r * .4), straw = mix(vec3(.170, .144, .076), vec3(.225, .190, .108), a.g * .5 + c.g * .5), col = mix(green, straw, dry * .85);
+  // the sprinklers leave dark rich spots, weeds stand in clumps
+  col *= mix(vec3(1.), vec3(.66, .80, .64), smoothstep(.56, .74, cN(p + 40., 47.).r) * (lawn ? .9 : .35));
+  col *= .86 + .28 * c.a * .5 + .28 * e.r * .5; col = mix(col, vec3(.050, .075, .024), smoothstep(.66, .82, e.g * .6 + c.r * .4) * .55 * (1. - dry * .5));
   // the mower goes up and down
-  float lane = sin(dot(p, vec2(cos(t), sin(t))) * 5.2) * (rnd.z < .5 ? 1. : 0.); col *= 1. + .045 * lane * (1. - smoothstep(.2, .7, sfPixel));
-  float bare = smoothstep(.35, .95, z.b * .75 + c.r * .22 + .25 * b.r + .3 * dry - .12) * .85;
+  float lane = sin(dot(p, vec2(cos(t), sin(t))) * 5.2 + .6 * (c.r - .5)); if (lawn) col *= 1. + .11 * smoothstep(-.4, .4, lane) * (1. - smoothstep(.3, .9, sfPixel)) - .055;
+  // where people play and sit the ground shows through, and always under the trees
+  float bare = smoothstep(.45, 1., z.b * .72 + c.r * .26 + .22 * b.r + .26 * dry - .1) * .9;
+  bare = max(bare, smoothstep(.60, .80, cN(p - 70., 61.).g * .62 + c.g * .38) * (lawn ? .45 : .75));
   bare = max(bare, smoothstep(.30, .78, z.r + .55 * (c.r - .5) + .3 * (b.g - .5)));
-  vec3 earth = mix(vec3(.25, .195, .122), vec3(.31, .242, .150), a.r) * (.92 + .16 * c.r);
+  vec3 earth = mix(vec3(.245, .190, .118), vec3(.325, .255, .160), a.r * .5 + c.g * .5) * (.88 + .24 * e.r);
   if (fine > 0.) {
-    Tex x = cTex(L_GRASS, p), y = cTex(L_GRASS_DRY, p * .93), e = cTex(L_SOIL, p);
-    col *= mix(vec3(1.), mix(x.c, y.c, smoothstep(.35, .8, dry)), fine); earth *= mix(vec3(1.), e.c, fine);
+    Tex x = cTex(L_GRASS, p), y = cTex(L_GRASS_DRY, p * .93), g = cTex(L_SOIL, p);
+    col *= mix(vec3(1.), mix(x.c, y.c, smoothstep(.35, .8, dry)), fine); earth *= mix(vec3(1.), g.c, fine);
     // single tufts at the border, not blots
-    bare = mix(bare, smoothstep(.25, .75, bare * 1.25 + .9 * (e.h - x.h) - .1), fine);
-    cGrain(s, x, .9 * fine * (1. - bare)); cGrain(s, e, .8 * fine * bare); s.ao = mix(1., x.ao, .6 * fine);
+    bare = mix(bare, smoothstep(.25, .75, bare * 1.25 + .9 * (g.h - x.h) - .1), fine);
+    cGrain(s, x, .9 * fine * (1. - bare)); cGrain(s, g, .8 * fine * bare); s.ao = mix(1., x.ao, .6 * fine);
   }
   col = mix(col, earth, bare);
+  // fallen leaves
+  col = mix(col, vec3(.15, .11, .06), smoothstep(.72, .80, e.a * .6 + z.b * .35) * .5 * fine);
   Near w = cNearest(2, p); col *= 1. - .3 * exp(-w.d * 1.6);
   s.albedo = col; s.roughness = 1.; s.sunWarm = mix(3.4, 9., max(bare, dry * .45)); s.heat = mix(-1.2, 0., bare);
 }
@@ -300,6 +308,12 @@ void cDecal(inout Surface s, int kind, vec2 q, vec2 size, vec2 p) {
     float mid = (cNoise(vec2(p.x + p.y, p.x - p.y) / 7. + r.zw).r - .5) * .42 * (1. - pow(abs(q.x) / size.x, 6.)), w = .022 + .02 * n.g;
     float in_ = (1. - smoothstep(w - px * .5, w + px * .5 + .004, abs(q.y - mid))) * smoothstep(size.x, size.x - .3, abs(q.x));
     s.albedo = mix(s.albedo, vec3(.032, .031, .03), in_ * .9); s.roughness = mix(s.roughness, .42, in_); s.sunWarm += 2. * in_;
+  } else if (kind == D_TRAIL) {
+    // a short cut that many feet have made
+    float mid = (cNoise(vec2(q.x / 47. + r.x, r.y)).r - .5) * 1.1, out_ = abs(q.y - mid) / (size.y * .62), ends = smoothstep(size.x, size.x - 1.2, abs(q.x));
+    float in_ = (1. - smoothstep(.35, 1.05, out_ + .7 * (n.g - .5) + .35 * (m.a - .5))) * ends * (.7 + .3 * r.z);
+    vec3 earth = vec3(.33, .262, .168) * (.86 + .26 * n.r); if (px < .06) { Tex x = cTex(L_SOIL, p); earth *= mix(vec3(1.), x.c, .7); cGrain(s, x, .5 * in_); }
+    s.albedo = mix(s.albedo, earth, in_ * .88); s.sunWarm = mix(s.sunWarm, 10., in_); s.heat = mix(s.heat, 0., in_);
   } else if (kind == D_STUDS) {
     float in_ = cInside(q, size, px); vec2 f = fract(q / .067) - .5; float stud = 1. - smoothstep(.22, .34, length(f)), k = 1. - smoothstep(.015, .04, px);
     vec3 c = (r.x < .5 ? vec3(.40, .33, .17) : vec3(.40, .385, .34)) * (.88 + .24 * n.r) * (1. + .22 * (stud - .35) * k) * (1. - .3 * max(cLinesG(q.x, .4, px), cLinesG(q.y, .4, px)));

@@ -8,7 +8,7 @@ import { billows } from './noise.ts'
 const marchShader = /* glsl */ `
 precision highp sampler3D;
 uniform sampler3D tGrid, tNoise; uniform sampler2D tDepth; uniform vec4 uLens; uniform vec3 uEye, uAhead, uRight, uUp, uMin, uSize, uDrift;
-uniform float uPeak, uThick, uFine, uFire, uAge, uFrame, uThermal, uSmoke, sfTime;
+uniform float uPeak, uThick, uFine, uFire, uAge, uFrame, uThermal, uSmoke, uPlaster, sfTime;
 uniform vec3 sfSunDir, sfSunColor, sfAirColor, uSky, uBounce; uniform vec4 sfAir;
 const int STEPS = 44;
 vec3 glow(float h) { h = max(h - .1, 0.) * 1.11; return mix(vec3(1., .16, .015), vec3(1., .62, .2), smoothstep(.15, .85, h)) * h * h; }
@@ -35,7 +35,7 @@ void main() {
     if (uThermal > .5) { warm += here * (hot * hot * 900. * (.6 + .8 * n) + 5. * hot + mix(1.6, -.8, smoothstep(0., 6., uAge))); }
     else {
       // dust of the street is pale, burnt things are nearly black, and the first seconds are dark in the middle
-      vec3 dust = mix(vec3(.47, .385, .29), vec3(.34, .285, .225), n), soot = vec3(.028, .026, .025); vec3 skin = mix(dust, soot, clamp(uSmoke + hot * 1.4 + young * .5 * (1. - n), 0., 1.));
+      vec3 dust = mix(mix(vec3(.47, .385, .29), vec3(.34, .285, .225), n), mix(vec3(.6, .56, .5), vec3(.42, .39, .35), n), uPlaster), soot = vec3(.028, .026, .025); vec3 skin = mix(dust, soot, clamp(uSmoke + hot * 1.15 + young * .32 * (1. - n), 0., 1.));
       // each billow has a bright side and a dark one: is it getting thicker or thinner towards the sun?
       float powder = 1. - .3 * exp(-rho * 1.4), s = g.g * clamp(1. - 3.4 * (texture(tNoise, w * .072 + sfSunDir * .055).r - big.r), .22, 1.7) * (.6 + .5 * n);
       light += here * (skin * (sfSunColor * s * phase * powder * 1.15 + uSky * (.35 + .75 * g.b) + uBounce * (1. - g.b * .6)) + glow(clamp(hot * (1.25 - .7 * n + .3 * small.g), 0., 1.)) * mix(24., 7., uFire));
@@ -60,7 +60,7 @@ export class Volumes {
     const v = () => ({ value: new THREE.Vector3() }), f = (n = 0) => ({ value: n })
     this.march = new Pass('cloud', marchShader, {
       tGrid: { value: null }, tNoise: { value: billows() }, tDepth: this.depth, uLens: this.lens, uEye: v(), uAhead: v(), uRight: v(), uUp: v(), uMin: v(), uSize: v(), uDrift: v(), uPeak: f(1), uThick: f(1), uFine: f(1), uFire: f(), uAge: f(),
-      uFrame: shared.sfFrame, uThermal: f(), uSmoke: f(), sfTime: shared.sfTime, sfSunDir: shared.sfSunDir, sfSunColor: shared.sfSunColor, sfAirColor: shared.sfAirColor, sfAir: shared.sfAir, uSky: v(), uBounce: v(),
+      uFrame: shared.sfFrame, uThermal: f(), uSmoke: f(), uPlaster: f(), sfTime: shared.sfTime, sfSunDir: shared.sfSunDir, sfSunColor: shared.sfSunColor, sfAirColor: shared.sfAirColor, sfAir: shared.sfAir, uSky: v(), uBounce: v(),
     }, { transparent: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.SrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.SrcAlphaFactor })
   }
 
@@ -81,7 +81,7 @@ export class Volumes {
     clouds.sort((a, b) => middle.copy(b.size).multiplyScalar(0.5).add(b.min).distanceToSquared(camera.position) - middle.copy(a.size).multiplyScalar(0.5).add(a.min).distanceToSquared(camera.position))
     for (const c of clouds) {
       u.tGrid!.value = c.texture; v('uMin').copy(c.min); v('uSize').copy(c.size); u.uPeak!.value = c.peak; u.uThick!.value = c.thickness; u.uFine!.value = c.kind === 'fire' ? 2.7 : 1; u.uFire!.value = c.kind === 'fire' ? 1 : 0; u.uAge!.value = c.kind === 'fire' ? 3 : c.age
-      u.uSmoke!.value = c.kind === 'fire' ? 1 : 0.12
+      u.uSmoke!.value = c.kind === 'fire' ? 1 : 0.12; u.uPlaster!.value = c.kind === 'wall' ? 1 : 0
       // what the billows drift with: the wind, and upwards where it burns
       v('uDrift').copy(wind).multiplyScalar(c.age * 0.7).add(middle.set(c.source.x, c.source.y + (c.kind === 'fire' ? c.age * 2.7 : 3.2 * (1 - Math.exp(-c.age * 0.5)) * 2 + c.age * 0.35), c.source.z))
       this.march.draw(renderer, this.half)

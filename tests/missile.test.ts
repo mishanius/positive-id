@@ -138,6 +138,18 @@ test('the lock: 7% of the picture or 4 m, through trees, back within two seconds
   assert.ok(off < 0.2, `${off} m off his middle`)
 })
 
+test('a tap takes the person it touches, from far away too, but a parked car only when it can be seen as one', () => {
+  const sim = quiet(makePlain()), p = man(sim, 6, 0), car = sim.traffic.create(KIND.sedan), at: [number, number, number] = [0, 0, 0], c = still()
+  Object.assign(car, { x: -12, z: 0, heading: 0 })
+  sim.screen(390, 844)
+  const tap = (x: number, y: number, z: number) => { sim.drone.drop(); sim.drone.project(x, y, z, at); c.tap = true; c.tapX = at[0]; c.tapY = at[1]; run(sim, 0.3, c); return sim.drone.mark }
+  for (const short of [0.6, 3, 9]) { sim.drone.pose({ x: 0, z: 0, short }); assert.deepEqual(tap(6, 1, 0), { kind: 'person', id: p.id }, `at ${short} degrees`) }
+  sim.drone.pose({ x: 0, z: 0, short: 2 }); assert.deepEqual(tap(-12, 1, 0), { kind: 'car', id: car.id })
+  p.visible = false
+  sim.drone.pose({ x: 0, z: 0, short: 14 }); assert.equal(tap(-12, 1, 0), null, 'from far away the tap goes there')
+  assert.ok(Math.hypot(sim.drone.target[0] + 12, sim.drone.target[2]) < 2)
+})
+
 test('fingers: the ground stays under them, a tap goes there, turning the phone keeps target and zoom', () => {
   const sim = quiet(makePlain()), { drone } = sim, c = still(), at: [number, number, number] = [0, 0, 0]
   sim.screen(390, 844); drone.pose({ x: 0, z: 0, short: 26 })

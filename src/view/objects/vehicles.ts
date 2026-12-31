@@ -5,7 +5,7 @@
 import * as THREE from 'three'
 import { VEHICLES, type CityData, type TrafficState, type VehicleKind, type VehiclesData } from '../../contracts.ts'
 import { needed, surfaceMaterial } from '../surface.ts'
-import { join, loadPicture, loadShapes, type Shape } from './files.ts'
+import { Budget, few, join, loadPicture, loadShapes, type Shape } from './files.ts'
 
 type Kind = VehiclesData['kinds'][VehicleKind]
 /** vehicles.json holds a little more than the contract asks for: the picture, and more models of the same kind */
@@ -13,7 +13,7 @@ type Entry = Kind & { picture: string; variants?: (Kind & { picture: string })[]
 
 /** pixels a metre from which level 0, 1, 2, 3 is drawn; below the last one two boxes do */
 const FROM = [60, 15, 4.6, 1.8]
-/** triangles for all cars in one picture; over it the levels start later */
+/** triangles for all cars in one picture; where they are not enough the simpler levels come sooner */
 const BUDGET = { phone: 120_000, computer: 260_000 }
 const WHEELS = 8, FAR = 4
 
@@ -29,6 +29,8 @@ void turnY(inout vec3 v, float a) { float c = cos(a), s = sin(a); v = vec3(v.x *
 `
 const vertex = /* glsl */ `
 vRim = 0.;
+// near cars throw the shadow of a simpler body: a little smaller, so that it does not lie on the car itself
+if (projectionMatrix[3][3] > .5) P -= N * .035;
 #ifdef BOXES
 P *= aSize.xyz; if (aPart > .5) P.y = mix(P.y, P.y * .62 + aSize.y * .3, aSize.w);
 #else
@@ -52,16 +54,16 @@ vec3 c = texture(tCar, vUv).rgb;
 #endif
 float paint = vColor.r, glass = vColor.g, up = max(vNormal.y, 0.), warm = max(vCar.z, 0.), id = vLook.a, code = vCar.w, brakes = mod(code, 2.), lights = floor(code * .5);
 // dust: a car that stands for weeks is dull and sandy on top, one that drives every day is not
-float dust = (warm > 0. ? .25 : .35 + .65 * fract(id * 7.3)) * (.25 + .75 * up) * (.55 + .45 * smoothstep(.12, .03, sfPixel) * (sfNoise(vOwn.xz * 9. + id * 90.) - .5) + .35 * sfNoise(vOwn * 2.3 + id * 50.));
+float dust = (warm > 0. ? .2 : .25 + .75 * fract(id * 7.3)) * (.3 + .7 * up) * (.86 + .14 * sfNoise(vOwn * 1.7 + id * 50.) + .2 * smoothstep(.05, .015, sfPixel) * (sfNoise(vOwn.xz * vec2(31., 13.) + id * 90.) - .5));
 float bright = luminance(vLook.rgb);
 s.albedo = mix(c, c * vLook.rgb, paint);
-s.albedo = mix(s.albedo, vec3(.4, .34, .26), dust * mix(.3, .2, glass));
+s.albedo = mix(s.albedo, vec3(.36, .31, .24), dust * mix(.13, .09, glass));
 s.roughness = mix(.62, .38, paint); s.metal = paint * .55 * smoothstep(.12, .22, bright) * smoothstep(.62, .5, bright);
-s.clearcoat = paint * (1. - .75 * dust);
+s.clearcoat = paint * (1. - .6 * dust);
 if (glass > .5) { s.roughness = .05 + .5 * dust * dust; s.albedo *= .8; }
 // °C against the air
-s.sunWarm = mix(4., 13., up) * mix(1., .8, glass); s.mirror = mix(.06, .13, paint); s.heat = .3 + 45. * vColor.b * warm;
-if (glass > .5) { s.mirror = .2; s.heat = -.5 + 3. * warm; }
+s.sunWarm = mix(4., 16., up) * mix(1., .6, glass); s.mirror = .04; s.heat = .3 + 45. * vColor.b * warm;
+if (glass > .5) { s.mirror = .15; s.heat = -.5 + 3. * warm; }
 if (vRim > 0.) { // tread and rim: rims glow a little after braking
   float tyre = smoothstep(1.64, 1.7, vRim); s.sunWarm = 6.; s.heat = mix(5. * warm + 20. * brakes * warm, 12. * warm, tyre); s.roughness = mix(.45, .92, tyre); if (tyre > .5) s.albedo = min(s.albedo, vec3(.05)) + .012 * dust;
 }
@@ -75,7 +77,7 @@ if (vCar.z < -.5) { // a burnt wreck: soot, rust and grey ash, no glass any more
 }
 `
 
-interface Batch { mesh: THREE.Mesh; geometry: THREE.InstancedBufferGeometry; data: Record<'aPlace' | 'aState' | 'aLook' | 'aSize', THREE.InstancedBufferAttribute>; count: number; triangles: number }
+interface Batch { meshes: THREE.Mesh<THREE.InstancedBufferGeometry>[]; data: Record<'aPlace' | 'aState' | 'aLook' | 'aSize', THREE.InstancedBufferAttribute>; count: number; triangles: number }
 
 export class Vehicles {
   readonly object = new THREE.Group()
@@ -84,17 +86,21 @@ export class Vehicles {
   private far!: Batch
   private readonly batches: Batch[] = []
   private burnt = new Float32Array(0)
-  private stretch = 1
-  private budget: number = BUDGET.computer
+  private budget = new Budget(BUDGET.computer)
+  /** by kind: triangles of the levels */
+  private weight: number[][] = []
+  /** level and size on the screen of every car in this picture */
+  private scale = new Float32Array(0)
+  private seen = new Uint8Array(0)
 
   static async load(base: string, _city?: CityData, options: { phone?: boolean } = {}): Promise<Vehicles> {
     const made = new Vehicles(), phone = options.phone ?? false, data = (await fetch(`${base}vehicles/vehicles.json`).then((r) => r.json())) as { kinds: Partial<Record<VehicleKind, Entry>> }
-    made.budget = phone ? BUDGET.phone : BUDGET.computer
-    const kinds = await Promise.all(VEHICLES.map(async (name) => {
+    made.budget = new Budget(phone ? BUDGET.phone : BUDGET.computer)
+    const kinds = await few([...VEHICLES], phone ? 2 : 6, async (name) => {
       const kind = data.kinds[name] ?? data.kinds.sedan!
-      const models = await Promise.all([kind, ...(kind.variants ?? [])].map(async (m) => ({ m, shapes: await loadShapes(base + m.file), picture: await loadPicture(base + m.picture, phone) })))
+      const models = await few([kind, ...(kind.variants ?? [])], 1, async (m) => ({ m, shapes: await loadShapes(base + m.file), picture: await loadPicture(base + m.picture, phone ? { size: [512, 512] } : {}) }))
       return { name, kind, models }
-    }))
+    })
     for (const { name, kind, models } of kinds) {
       made.kinds.push({
         batches: models.map(({ m, shapes, picture }) => made.model(m, shapes, picture)), size: [kind.width, kind.height, kind.length, name === 'bus' || name === 'truck' || name === 'van' ? 1 : 0],
@@ -102,6 +108,7 @@ export class Vehicles {
       })
     }
     made.far = made.boxes()
+    made.weight = made.kinds.map((k) => [...k.batches[0]!.map((b) => b.triangles), made.far.triangles])
     return made
   }
 
@@ -109,11 +116,12 @@ export class Vehicles {
     const wheels = Array.from({ length: WHEELS }, () => new THREE.Vector4()), half = new THREE.Matrix4().makeRotationY(Math.PI)
     m.wheels.forEach((w, i) => wheels[i + 1]!.set(w.x, w.y, w.z, w.steer ? -w.radius : w.radius))
     const { material, depth } = surfaceMaterial({ name: 'cars', world: true, uniforms: { tCar: { value: picture }, uWheel: { value: wheels } }, vertexHead, vertex, fragmentHead: `${HEAD} uniform sampler2D tCar;`, surface })
-    return [0, 1, 2, 3].map((level) => {
+    const levels = [0, 1, 2, 3].map((level) => {
       const parts: Parameters<typeof join>[0] = [{ shape: shapes[`lod${level}`]! }]
       if (level < 3) m.wheels.forEach((w, i) => parts.push({ shape: shapes[w.mesh + (level || '')]!, part: i + 1, ...(w.x < -0.05 ? { move: half } : {}) }))
-      return this.batch(join(parts), material, depth, 16)
+      return join(parts)
     })
+    return levels.map((shape, level) => this.batch(shape, material, depth, 16, level < 2 ? levels[2] : undefined))
   }
 
   /** two boxes, body and cabin, for cars of a few pixels: one call for all of them */
@@ -130,12 +138,21 @@ export class Vehicles {
     return this.batch(join([{ shape: make(0.5, 0.12, 0.6, -0.5, 0.5, 0.97, [255, 0], 0) }, { shape: make(0.45, 0.6, 1, -0.36, 0.2, 0.84, [0, 255], 1), part: 1 }]), material, depth, 256)
   }
 
-  private batch(shape: THREE.BufferGeometry, material: THREE.Material, depth: THREE.Material, room: number): Batch {
-    const geometry = new THREE.InstancedBufferGeometry(); geometry.index = shape.index
-    for (const [k, a] of Object.entries(shape.attributes)) geometry.setAttribute(k, a)
-    const mesh = new THREE.Mesh(geometry, material); mesh.frustumCulled = false; mesh.castShadow = true; mesh.customDepthMaterial = depth; mesh.visible = false
-    const b: Batch = { mesh, geometry, data: {} as Batch['data'], count: 0, triangles: shape.index!.count / 3 }
-    this.grow(b, room); this.batches.push(b); this.object.add(mesh)
+  /** `thrower`: a simpler body that throws the shadow in place of this one */
+  private batch(shape: THREE.BufferGeometry, material: THREE.Material, depth: THREE.Material, room: number, thrower?: THREE.BufferGeometry): Batch {
+    const meshes = (thrower ? [shape, thrower] : [shape]).map((s, k) => {
+      const geometry = new THREE.InstancedBufferGeometry(); geometry.index = s.index; geometry.instanceCount = 0
+      // three asks for it when it sorts; the corners may be gone from memory by then
+      geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e5)
+      for (const [name, a] of Object.entries(s.attributes)) geometry.setAttribute(name, a)
+      const mesh = new THREE.Mesh(geometry, material); mesh.name = 'cars'; mesh.frustumCulled = false; mesh.customDepthMaterial = depth; mesh.visible = false
+      // the simpler body is drawn from the sun only (shadow.ts looks at layer 1)
+      mesh.castShadow = k === 1 || !thrower; if (k === 1) mesh.layers.set(1)
+      this.object.add(mesh)
+      return mesh
+    })
+    const b: Batch = { meshes, data: {} as Batch['data'], count: 0, triangles: shape.index!.count / 3 }
+    this.grow(b, room); this.batches.push(b)
     return b
   }
 
@@ -143,39 +160,43 @@ export class Vehicles {
     for (const k of ['aPlace', 'aState', 'aLook', 'aSize'] as const) {
       const bytes = k === 'aLook', to = bytes ? new Uint8Array(room * 4) : new Float32Array(room * 4)
       if (b.data[k]) to.set(b.data[k].array as Float32Array)
-      b.data[k] = new THREE.InstancedBufferAttribute(to, 4, bytes); b.data[k].setUsage(THREE.DynamicDrawUsage); b.geometry.setAttribute(k, b.data[k])
+      b.data[k] = new THREE.InstancedBufferAttribute(to, 4, bytes); b.data[k].setUsage(THREE.DynamicDrawUsage); for (const m of b.meshes) m.geometry.setAttribute(k, b.data[k])
     }
     // three keeps the number of instances of the first buffers it saw
-    ;(b.geometry as { _maxInstanceCount?: number })._maxInstanceCount = undefined
+    for (const m of b.meshes) (m.geometry as { _maxInstanceCount?: number })._maxInstanceCount = undefined
   }
 
   update(traffic: TrafficState, camera: THREE.PerspectiveCamera, pixelsPerMetre: (distance: number) => number, time = 0): void {
-    const eye = camera.position, n = traffic.count, all = this.batches
-    if (this.burnt.length < n) { const b = new Float32Array(traffic.x.length).fill(-1); b.set(this.burnt); this.burnt = b }
+    const eye = camera.position, n = traffic.count, all = this.batches, { budget } = this
+    if (this.scale.length < n) { const b = new Float32Array(traffic.x.length).fill(-1); b.set(this.burnt); this.burnt = b; this.scale = new Float32Array(b.length); this.seen = new Uint8Array(b.length) }
     for (const b of all) b.count = 0
-    let triangles = 0
+    budget.clear()
     for (let i = 0; i < n; i++) {
-      const x = traffic.x[i]!, y = traffic.y[i]!, z = traffic.z[i]!, kind = this.kinds[traffic.kind[i]!]!, seen = needed(x, y + kind.size[1] / 2, z, kind.radius)
+      const x = traffic.x[i]!, y = traffic.y[i]!, z = traffic.z[i]!, k = traffic.kind[i]!, kind = this.kinds[k]!, seen = needed(x, y + kind.size[1] / 2, z, kind.radius)
       if (!traffic.wrecked[i]) this.burnt[i] = -1; else if (this.burnt[i]! < 0) this.burnt[i] = time
+      this.seen[i] = seen
       if (!seen) continue
-      const scale = pixelsPerMetre(Math.hypot(x - eye.x, y - eye.y, z - eye.z)) / this.stretch
-      let level = 0
+      const scale = this.scale[i] = pixelsPerMetre(Math.hypot(x - eye.x, y - eye.y, z - eye.z))
+      budget.count(scale, FROM, this.weight[k]!, seen === 1 ? 2 : 0)
+    }
+    const stretch = budget.stretch()
+    for (let i = 0; i < n; i++) {
+      const seen = this.seen[i]!
+      if (!seen) continue
+      const kind = this.kinds[traffic.kind[i]!]!, scale = this.scale[i]! / stretch
+      let level = seen === 1 ? 2 : 0
       while (level < FAR && scale < FROM[level]!) level++
-      if (seen === 1) level = Math.max(level, 2)
       const id = (i * 0.61803399) % 1, models = kind.batches, b = level === FAR ? this.far : models[level > 1 ? 0 : Math.floor(((i * 0.754877) % 1) * models.length)]![level]!
       if (b.count >= b.data.aPlace.count) this.grow(b, b.data.aPlace.count * 2)
       const k = b.count++ * 4, place = b.data.aPlace.array, state = b.data.aState.array, look = b.data.aLook.array, colour = traffic.colour[i]!
-      place[k] = x; place[k + 1] = y; place[k + 2] = z; place[k + 3] = traffic.heading[i]!
+      place[k] = traffic.x[i]!; place[k + 1] = traffic.y[i]!; place[k + 2] = traffic.z[i]!; place[k + 3] = traffic.heading[i]!
       state[k] = traffic.steer[i]!; state[k + 1] = traffic.roll[i]! % 6.2831853; state[k + 2] = this.burnt[i]! < 0 ? traffic.heat[i]! : -1 - Math.exp((this.burnt[i]! - time) / 70); state[k + 3] = (traffic.braking[i] ? 1 : 0) + (traffic.speed[i]! > 0.05 || traffic.heat[i]! > 0.9 ? 2 : 0)
       look[k] = colour >> 16; look[k + 1] = (colour >> 8) & 255; look[k + 2] = colour & 255; look[k + 3] = id * 255
       if (level === FAR) b.data.aSize.array.set(kind.size, k)
-      triangles += b.triangles
     }
     for (const b of all) {
-      b.mesh.visible = b.count > 0; b.geometry.instanceCount = b.count
+      for (const m of b.meshes) { m.visible = b.count > 0; m.geometry.instanceCount = b.count }
       if (b.count) for (const k of ['aPlace', 'aState', 'aLook', 'aSize'] as const) { if (k === 'aSize' && b !== this.far) continue; const a = b.data[k]; a.clearUpdateRanges(); a.addUpdateRange(0, b.count * 4); a.needsUpdate = true }
     }
-    // too many triangles: from the next picture on the simpler levels come sooner; with room to spare they come later again
-    if (triangles > this.budget) this.stretch = Math.min(this.stretch * 1.12, 4); else if (triangles < this.budget * 0.7) this.stretch = Math.max(this.stretch / 1.04, 1)
   }
 }

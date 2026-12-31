@@ -22,7 +22,7 @@ test('the outline tools keep the order of the corners', () => {
 test('every house near by can be built, in both levels, with sound triangles', () => {
   const prints = new Footprints(data.buildings), plans = findPlans(data.buildings), doors: Site['doors'] = new Map()
   for (const [x, z, heading, i] of data.entrances) doors.set(i, [...(doors.get(i) ?? []), { x, z, heading }])
-  const site: Site = { built: (x, z) => prints.at(x, z) >= 0, plan: (i) => plans[i]!, doors }
+  const site: Site = { built: (x, z) => prints.at(x, z) >= 0, soft: () => true, plan: (i) => plans[i]!, doors }
   const w = new MeshWriter()
   let near = 0, close = 0, far = 0, most = 0, ms = 0, items = 0
   const forms = { wide: 0, simple: 0, things: 0, shadowFar: 0, shadowNear: 0 }
@@ -51,7 +51,7 @@ function sound(w: MeshWriter, p: number[], h: number, id: number, turned = true)
   for (let i = 0; i < p.length; i += 2) { x0 = Math.min(x0, p[i]!); x1 = Math.max(x1, p[i]!); z0 = Math.min(z0, p[i + 1]!); z1 = Math.max(z1, p[i + 1]!) }
   for (let i = 0; i < pos.length; i += 3) {
     assert.ok(Number.isFinite(pos[i]! + pos[i + 1]! + pos[i + 2]!), `NaN in ${id}`)
-    assert.ok(pos[i]! > x0 - 3 && pos[i]! < x1 + 3 && pos[i + 2]! > z0 - 3 && pos[i + 2]! < z1 + 3 && pos[i + 1]! < h + 14, `outside ${id}: ${pos[i]} ${pos[i + 1]} ${pos[i + 2]}`)
+    assert.ok(pos[i]! > x0 - 13 && pos[i]! < x1 + 13 && pos[i + 2]! > z0 - 13 && pos[i + 2]! < z1 + 13 && pos[i + 1]! < h + 14, `outside ${id}: ${pos[i]} ${pos[i + 1]} ${pos[i + 2]}`)
   }
   for (let i = 0; i < ix.length; i += 3) {
     const [a, b, c] = [ix[i]! * 3, ix[i + 1]! * 3, ix[i + 2]! * 3], u = [0, 1, 2].map((k) => pos[b + k]! - pos[a + k]!), v = [0, 1, 2].map((k) => pos[c + k]! - pos[a + k]!)

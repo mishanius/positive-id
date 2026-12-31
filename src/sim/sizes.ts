@@ -5,8 +5,8 @@ export interface VehicleSize { length: number; width: number; height: number; /*
 
 /** What the simulation has to know about the models: how long the clips are, how big the cars, where people sit. */
 export interface Sizes {
-  /** per avatar: may it appear as an armed man */
-  avatars: boolean[]
+  /** per avatar: may it appear as an armed man, and does it wear things that nobody wears without a weapon */
+  avatars: { armed: boolean; geared: boolean }[]
   /** in the order of CLIPS */
   clips: { speed: number; seconds: number }[]
   /** in the order of VEHICLES */
@@ -31,7 +31,9 @@ const VEHICLE: Record<VehicleKind, VehicleSize> = {
 /** The true numbers from people.json and vehicles.json; sensible ones where a file is missing. */
 export function sizes(people?: PeopleData | null, vehicles?: VehiclesData | null): Sizes {
   return {
-    avatars: people ? people.avatars.map((a) => a.armed) : Array.from({ length: 14 }, (_, i) => i >= 10),
+    avatars: people
+      ? people.avatars.map((a: PeopleData['avatars'][number] & { rig?: boolean; wardrobe?: { lower?: string } }) => ({ armed: a.armed, geared: a.rig ?? a.wardrobe?.lower === 'plain' }))
+      : Array.from({ length: 14 }, (_, i) => ({ armed: i >= 10, geared: i >= 12 })),
     clips: CLIPS.map((name) => {
       const clip = people?.clips[name]
       return { speed: clip?.speed || CLIP_SPEED[name] || 0, seconds: clip ? clip.frames / people!.fps : name === 'fall' ? 1.2 : 2 }

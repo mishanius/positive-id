@@ -129,7 +129,7 @@ export class Armed {
   }
 
   private arm(x: number, z: number): Person {
-    const p = this.crowd.add(x, z, true)
+    const p = this.crowd.add(x, z, true, this.rng.chance(this.band.skill ? 0.35 : 0.7))
     p.prop = [PROP.rifle, PROP.launcher, PROP.machinegun][this.rng.weighted([78, 11, 11])]
     this.men.push(p)
     this.hidden.set(p.id, 0)
@@ -373,13 +373,4 @@ export class Armed {
     }
     if (this.band.skill) for (const r of this.rides) if (flat(r.car.x - x, r.car.z - z) < 150) { r.car.halt = Math.min(r.car.halt, this.time); r.car.keen = 1.2; r.stop = this.time + rng.range(40, 60) }
   }
-
-  /** His car is gone: he stays on foot. */
-  onFoot(p: Person): void { if (p.alive && p.car < 0 && p.goal === CAR) this.patrol(p) }
-
-  /** Can he be seen well from this side: in the open, not under leaves, not from behind a wall? */
-  static seen(world: World, p: Person, from: Vec3): boolean {
-    return p.alive && p.visible && !world.between(p.x, p.y + 1.2, p.z, from[0], from[1], from[2], true)
-  }
 }
-

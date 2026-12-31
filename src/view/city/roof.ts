@@ -15,7 +15,7 @@ export interface RoofPlan { heads: Head[]; items: RoofItem[]; pipes: Pipe[]; per
 const plans = new WeakMap<Design, RoofPlan>()
 export function roofPlan(d: Design): RoofPlan {
   let plan = plans.get(d)
-  if (!plan) plans.set(d, (plan = d.b.roof === 'tiled' ? tiledPlan(d) : flatPlan(d)))
+  if (!plan) plans.set(d, (plan = d.tiled ? tiledPlan(d) : flatPlan(d)))
   return plan
 }
 
@@ -167,11 +167,13 @@ export function sound(p: number[], d: number): number[] | null {
 }
 
 export function roof(w: MeshWriter, d: Design, close: boolean): void {
-  if (d.b.roof === 'tiled') { tiledRoof(w, d, close); return }
+  if (d.tiled) { tiledRoof(w, d, close); return }
   const { p, style: s } = d, plan = roofPlan(d), y = d.deck, top = d.b.h, n = p.length, c = Math.cos(plan.axis), k = Math.sin(plan.axis), o = boxAround(p, plan.axis)
   const lie = (x: number, h: number, z: number, dirt: number): number => w.add(x, h, z, 0, 1, 0, (x - o.x) * c + (z - o.z) * k, -(x - o.x) * k + (z - o.z) * c, dirt)
   w.dirt = 0; w.ao = 1; w.warm = 0
 
+  // the shader paints every section of a long roof in its own way: it needs the half length and their number
+  w.e2 = Math.min(1, o.a / 64); w.e3 = d.sections / 8
   const inner = sound(p, 0.2), edge = inner && sound(p, 0.95)
   const deck = (): void => { w.paint(MAT.deck, [0.7, 0.7, 0.7], s.deck, d.seed) }
   deck()
@@ -183,6 +185,16 @@ export function roof(w: MeshWriter, d: Design, close: boolean): void {
     const j = (i + 2) % n
     w.ao = 0.8; const a = lie(inner[i]!, y, inner[i + 1]!, 1); lie(inner[j]!, y, inner[j + 1]!, 1); w.ao = 1
     lie(edge[j]!, y, edge[j + 1]!, 0); lie(edge[i]!, y, edge[i + 1]!, 0); w.quad(a)
+  }
+  w.e2 = 0; w.e3 = 0
+  // low walls between the sections
+  if (d.sections > 1 && edge) for (let i = 1; i < d.sections; i++) {
+    const u = -o.a + (2 * o.a * i) / d.sections, f = new Frame(w, o.x + c * u, o.z + k * u, -k, c, y)
+    let v0 = -o.b, v1 = o.b
+    while (v0 < v1 && !inside(edge, o.x + c * u - k * v0, o.z + k * u + c * v0)) v0 += 0.3
+    while (v1 > v0 && !inside(edge, o.x + c * u - k * v1, o.z + k * u + c * v1)) v1 -= 0.3
+    const high = 0.22 + 0.5 * part(hash(d.seed, 40 + i), 0)
+    if (v1 - v0 > 2) { w.paint(MAT.plaster, s.wall, 1, d.seed); w.dirt = 0.6; f.block(v0 - 0.7, v1 + 0.7, 0, high, -0.09, 0.09); w.paint(MAT.coping, s.trim); w.dirt = 0.3; f.top(v0 - 0.7, v1 + 0.7, -0.12, 0.12, high + 0.015); w.dirt = 0 }
   }
   if (inner) {
     // the wall round the roof, its inside usually painted like the roof
@@ -199,13 +211,7 @@ export function roof(w: MeshWriter, d: Design, close: boolean): void {
     }
   }
   for (const h of plan.heads) head(w, d, h, close)
-  for (const q of plan.pergolas) {
-    const f = new Frame(w, q.x, q.z, q.tx, q.tz, y), n = close ? 9 : 5
-    w.paint(MAT.floor, [0.72, 0.62, 0.5], 0, d.seed & 0xffff); f.top(-q.a, q.a, -q.b, q.b, 0.02)
-    w.paint(MAT.wood, q.wood ? [0.52, 0.4, 0.28] : [0.88, 0.87, 0.84])
-    for (let i = 0; i < n; i++) { const u = -q.a + (2 * q.a * i) / (n - 1), t = close ? 0.05 : 0.09; f.front(u - t, 2.32, u + t, 2.5, q.b); f.top(u - t, u + t, -q.b, q.b, 2.5); f.right(u + t, -q.b, q.b, 2.32, 2.5); f.left(u - t, -q.b, q.b, 2.32, 2.5) }
-    for (const [u, e] of [[-q.a, q.b - 0.1], [q.a, q.b - 0.1], [-q.a, -q.b + 0.1], [q.a, -q.b + 0.1]] as const) f.block(u - 0.06, u + 0.06, 0, 2.32, e - 0.06, e + 0.06)
-  }
+  beams(w, d, plan, close)
   if (close) clutter(w, d, plan)
   if (close) for (const q of plan.pipes) pipe(w, q, y)
 }
@@ -303,46 +309,144 @@ function rectangles(p: number[], angle: number): Rect[] | null {
   return Math.abs(covered / signedArea(p) - 1) < 0.12 && out.length <= 6 ? out : null
 }
 
-function tiledRects(d: Design): { rects: Rect[]; axis: number } {
-  const axis = mainAxis(d.p)
-  return { rects: rectangles(d.p, axis) ?? [boxAround(d.p, axis)], axis }
+/** hip: slopes on all sides, gable: two slopes between upright ends, flat: a terrace */
+interface Part extends Rect { kind: 'hip' | 'gable' | 'flat' }
+
+function tiledRects(d: Design): { rects: Part[]; axis: number } {
+  const axis = mainAxis(d.p), r = new Rand(hash(d.seed, 303)), found = rectangles(d.p, axis) ?? [boxAround(d.p, axis)], pitched = r.chance(0.3) ? 'gable' : 'hip'
+  const rects: Part[] = found.map((q, i) => ({ ...q, kind: i > 0 && r.chance(0.5) ? 'flat' : pitched }))
+  const q = rects[0]!, long = Math.max(q.a, q.b)
+  if (rects.length === 1 && long > 5 && r.chance(0.55)) {
+    // one end of the house is a terrace
+    const share = r.range(0.24, 0.42), end = r.chance(0.5) ? 1 : -1, along = q.a >= q.b, ang = along ? axis : axis + Math.PI / 2, c = Math.cos(ang), s = Math.sin(ang), cut = long * share
+    const main = { x: q.x - c * end * cut, z: q.z - s * end * cut }, side = { x: q.x + c * end * (long - cut), z: q.z + s * end * (long - cut) }
+    rects.length = 0
+    rects.push(along ? { ...main, a: q.a - cut, b: q.b, kind: pitched } : { ...main, a: q.a, b: q.b - cut, kind: pitched }, along ? { ...side, a: cut, b: q.b, kind: 'flat' } : { ...side, a: q.a, b: cut, kind: 'flat' })
+  }
+  return { rects, axis }
 }
 
 function tiledPlan(d: Design): RoofPlan {
-  const { rects, axis } = tiledRects(d), r = new Rand(hash(d.seed, 77)), q = rects[0]!, items: RoofItem[] = []
-  // the heater stands on the slope that looks south
-  const wide = Math.min(q.a, q.b), south = nearSouth(axis), e = wide * 0.42
-  if (q.a * q.b > 12) items.push({ name: 'solar_heater', x: q.x + Math.sin(south) * e + r.range(-0.8, 0.8) * Math.cos(south), z: q.z + Math.cos(south) * e, y: d.deck + (wide + 0.45 - e) * SLOPE - 0.35, heading: south })
+  const { rects, axis } = tiledRects(d), r = new Rand(hash(d.seed, 77)), q = rects[0]!, items: RoofItem[] = [], pergolas: Pergola[] = []
+  const flat = rects.find((o) => o.kind === 'flat'), wide = Math.min(q.a, q.b), south = nearSouth(axis), e = wide * 0.42
+  if (flat && flat.a * flat.b > 3) {
+    items.push({ name: 'solar_heater', x: flat.x + r.range(-0.4, 0.4), z: flat.z + r.range(-0.4, 0.4), y: d.deck, heading: south })
+    if (r.chance(0.5) && Math.min(flat.a, flat.b) > 2.2) pergolas.push({ x: flat.x, z: flat.z, tx: Math.cos(axis), tz: Math.sin(axis), a: flat.a - 0.35, b: flat.b - 0.35, wood: r.chance(0.5) })
+  } else if (q.a * q.b > 12) items.push({ name: 'solar_heater', x: q.x + Math.sin(south) * e + r.range(-0.8, 0.8) * Math.cos(south), z: q.z + Math.cos(south) * e, y: d.deck + (wide + 0.45 - e) * SLOPE - 0.35, heading: south })
   if (r.chance(0.5)) items.push({ name: 'satellite_dish', x: q.x - Math.cos(axis) * q.a * 0.5, z: q.z - Math.sin(axis) * q.a * 0.5, y: d.deck + wide * SLOPE * 0.9, heading: 0.6 })
-  return { heads: [], items, pipes: [], pergolas: [], axis }
+  return { heads: [], items, pipes: [], pergolas, axis }
 }
 
 const SLOPE = 0.52
+/** from pale orange to dark brown, as they come out of thirty years of sun; in the shader each roof gets its own patches */
+const CLAY: RGB[] = [[0.80, 0.66, 0.53], [0.72, 0.52, 0.39], [0.66, 0.41, 0.28], [0.52, 0.32, 0.24], [0.40, 0.28, 0.23], [0.63, 0.54, 0.46], [0.74, 0.47, 0.37], [0.47, 0.38, 0.32], [0.70, 0.58, 0.44], [0.58, 0.36, 0.26]]
 
 function tiledRoof(w: MeshWriter, d: Design, close: boolean): void {
-  const { rects, axis } = tiledRects(d), eave = 0.5, y0 = d.deck
-  const red = ([[0.7, 0.49, 0.37], [0.68, 0.45, 0.33], [0.66, 0.42, 0.31], [0.62, 0.43, 0.35], [0.71, 0.53, 0.42]] as RGB[])[d.seed % 5]!
+  const { rects, axis } = tiledRects(d), eave = 0.45, y0 = d.deck, s = d.style, plan = roofPlan(d)
+  const red = CLAY[(d.seed >>> 8) % CLAY.length]!
   for (const q of rects) {
     // u along the longer side
-    const long = q.a >= q.b, ang = long ? axis : axis + Math.PI / 2, a = Math.max(q.a, q.b) + eave, b = Math.min(q.a, q.b) + eave
-    const f = new Frame(w, q.x, q.z, Math.cos(ang), Math.sin(ang), y0), h = b * SLOPE, ridge = a - b
+    const long = q.a >= q.b, ang = long ? axis : axis + Math.PI / 2, half = Math.max(q.a, q.b), deep = Math.min(q.a, q.b)
+    const f = new Frame(w, q.x, q.z, Math.cos(ang), Math.sin(ang), y0)
+    if (q.kind === 'flat') {
+      w.paint(MAT.deck, [0.7, 0.7, 0.7], (d.seed >>> 12) % 3 === 0 ? 3 : 0, d.seed); w.dirt = 0.15; w.ao = 1; f.top(-half + 0.1, half - 0.1, -deep + 0.1, deep - 0.1, 0.02)
+      w.paint(MAT.plaster, s.wall, 1, d.seed); w.dirt = 0.5
+      for (const [u0, u1, d0, d1] of [[-half, half, deep - 0.18, deep], [-half, half, -deep, -deep + 0.18], [-half, -half + 0.18, -deep + 0.18, deep - 0.18], [half - 0.18, half, -deep + 0.18, deep - 0.18]] as const) f.block(u0, u1, 0, 0.88, d0, d1)
+      w.paint(MAT.coping, s.trim); w.dirt = 0.2
+      for (const [u0, u1, d0, d1] of [[-half, half, deep - 0.2, deep + 0.03], [-half, half, -deep - 0.03, -deep + 0.2], [-half - 0.03, -half + 0.2, -deep, deep], [half - 0.2, half + 0.03, -deep, deep]] as const) f.top(u0, u1, d0, d1, 0.9)
+      w.dirt = 0
+      continue
+    }
+    const a = half + (q.kind === 'gable' ? 0.25 : eave), b = deep + eave, h = b * SLOPE, ridge = q.kind === 'gable' ? a : a - b
     w.dirt = 0.2
     w.paint(MAT.tiles, red, 0, d.seed)
     slope(f, [-a, 0, b], [a, 0, b], [ridge, h, 0], [-ridge, h, 0])
     slope(f, [a, 0, -b], [-a, 0, -b], [-ridge, h, 0], [ridge, h, 0])
-    slope(f, [a, 0, b], [a, 0, -b], [ridge, h, 0])
-    slope(f, [-a, 0, -b], [-a, 0, b], [-ridge, h, 0])
+    if (q.kind === 'hip') { slope(f, [a, 0, b], [a, 0, -b], [ridge, h, 0]); slope(f, [-a, 0, -b], [-a, 0, b], [-ridge, h, 0]) }
+    else {
+      // upright ends under the ridge
+      w.paint(MAT.plaster, s.wall, 0, d.seed); w.dirt = 0.4
+      for (const k of [1, -1]) {
+        const x = half * k, i = w.add(f.x(x, k * deep), y0, f.z(x, k * deep), f.tx * k, 0, f.tz * k, 0, 0); w.add(f.x(x, -k * deep), y0, f.z(x, -k * deep), f.tx * k, 0, f.tz * k, 2 * deep, 0); w.add(f.x(x, 0), y0 + deep * SLOPE + 0.2, f.z(x, 0), f.tx * k, 0, f.tz * k, deep, deep * SLOPE)
+        w.tri(i, i + 1, i + 2)
+      }
+      w.dirt = 0.2
+    }
     // the board and the gutter along the eaves
     w.paint(MAT.metal, [0.85, 0.83, 0.78])
-    f.front(-a, -0.2, a, 0.02, b); f.back(-a, -0.2, a, 0.02, -b); f.left(-a, -b, b, -0.2, 0.02); f.right(a, -b, b, -0.2, 0.02)
+    f.front(-a, -0.2, a, 0.02, b); f.back(-a, -0.2, a, 0.02, -b)
+    if (q.kind === 'hip') { f.left(-a, -b, b, -0.2, 0.02); f.right(a, -b, b, -0.2, 0.02) }
     w.ao = 0.5; w.paint(MAT.wood, [0.6, 0.5, 0.4]); f.under(-a, a, -b, b, -0.02); w.ao = 1
     if (close) {
       w.paint(MAT.tiles, [red[0] * 0.95, red[1] * 0.95, red[2] * 0.95], 1, d.seed)
       ridgeCap(f, [-ridge, h, 0], [ridge, h, 0])
-      for (const [x, z, k] of [[-a, b, -ridge], [a, b, ridge], [a, -b, ridge], [-a, -b, -ridge]] as const) ridgeCap(f, [x, 0, z], [k, h, 0])
+      if (q.kind === 'hip') for (const [x, z, k] of [[-a, b, -ridge], [a, b, ridge], [a, -b, ridge], [-a, -b, -ridge]] as const) ridgeCap(f, [x, 0, z], [k, h, 0])
     }
   }
   w.dirt = 0
+  beams(w, d, plan, close)
+}
+
+function beams(w: MeshWriter, d: Design, plan: RoofPlan, close: boolean): void {
+  for (const q of plan.pergolas) {
+    const f = new Frame(w, q.x, q.z, q.tx, q.tz, d.deck), n = close ? 9 : 5
+    w.paint(MAT.floor, [0.72, 0.62, 0.5], 0, d.seed & 0xffff); f.top(-q.a, q.a, -q.b, q.b, 0.03)
+    pergola(f, -q.a, q.a, -q.b, q.b, 2.5, n, q.wood)
+  }
+}
+/** beams on four posts */
+export function pergola(f: Frame, u0: number, u1: number, d0: number, d1: number, high: number, n: number, wood: boolean): void {
+  f.w.paint(MAT.wood, wood ? [0.52, 0.4, 0.28] : [0.88, 0.87, 0.84])
+  for (let i = 0; i < n; i++) { const u = u0 + ((u1 - u0) * i) / (n - 1), t = n > 6 ? 0.05 : 0.09; f.front(u - t, high - 0.18, u + t, high, d1); f.top(u - t, u + t, d0, d1, high); f.right(u + t, d0, d1, high - 0.18, high); f.left(u - t, d0, d1, high - 0.18, high) }
+  for (const [u, e] of [[u0, d1 - 0.1], [u1, d1 - 0.1], [u0, d0 + 0.1], [u1, d0 + 0.1]] as const) f.block(u - 0.06, u + 0.06, 0, high - 0.18, e - 0.06, e + 0.06)
+}
+
+/** The yard of a villa: walls with a gate, a paved place by the house, sometimes a pool or a roof of beams. */
+export function yard(w: MeshWriter, d: Design, level: 'near' | 'far' | 'shadow'): void {
+  const g = d.garden
+  if (!g) return
+  const r = new Rand(hash(d.seed, 808)), f = new Frame(w, g.x, g.z, Math.cos(g.axis), Math.sin(g.axis), 0.14), t = 0.1, h = g.high, s = d.style, stone = r.chance(0.4)
+  const hedge = r.chance(0.35)
+  w.dirt = 0.5; w.ao = 1
+  const piece = (u0: number, u1: number, d0: number, d1: number): void => {
+    if (u1 - u0 < 0.1 || d1 - d0 < 0.1) return
+    w.paint(stone ? MAT.stone : MAT.plaster, stone ? s.stone : s.wall, 0, d.seed)
+    if (level === 'far') { f.front(u0, 0, u1, h, d1); f.back(u0, 0, u1, h, d0); f.left(u0, d0, d1, 0, h); f.right(u1, d0, d1, 0, h) } else f.block(u0, u1, 0, h, d0, d1)
+    w.paint(MAT.coping, s.trim); f.top(u0 - 0.02, u1 + 0.02, d0 - 0.02, d1 + 0.02, h + 0.02)
+    if (!hedge || level === 'shadow' || Math.max(u1 - u0, d1 - d0) < 1) return
+    // a hedge on the inner side of the wall
+    const e = 0.55, lower = (a0: number, a1: number): [number, number] => (a0 < 0 ? [a1, a1 + e] : [a0 - e, a0])
+    w.paint(MAT.plant, [0.24, 0.32, 0.16], 0, d.seed & 0xffff); w.dirt = 0
+    if (u1 - u0 > d1 - d0) f.block(u0 + 0.25, u1 - 0.25, 0, h + 0.45, ...lower(d0, d1)); else f.block(...lower(u0, u1), 0, h + 0.45, d0 + 0.25, d1 - 0.25)
+    w.dirt = 0.5
+  }
+  const gate = r.range(0.25, 0.6), wide = r.chance(0.5) ? 3.1 : 1.2
+  const run = (k: number, a0: number, a1: number, draw: (x0: number, x1: number) => void): void => {
+    if (!g.walls[k]) return
+    if (k !== g.street) { draw(a0, a1); return }
+    const m = a0 + (a1 - a0) * gate; draw(a0, m); draw(m + wide, a1)
+    if (level !== 'shadow') { w.paint(MAT.metal, [0.4, 0.42, 0.43]) }
+  }
+  run(2, g.u0, g.u1, (a, b) => piece(a, b, g.v0 - t, g.v0 + t)); run(3, g.u0, g.u1, (a, b) => piece(a, b, g.v1 - t, g.v1 + t))
+  // the frame's d axis runs against v for these two: draw them as short thick pieces
+  run(0, g.v0, g.v1, (a, b) => piece(g.u0 - t, g.u0 + t, a, b)); run(1, g.v0, g.v1, (a, b) => piece(g.u1 - t, g.u1 + t, a, b))
+  if (level === 'shadow') { w.dirt = 0; return }
+  w.dirt = 0
+  // the widest side is where people sit
+  const room = [-g.a - g.u0, g.u1 - g.a, -g.b - g.v0, g.v1 - g.b], best = room.indexOf(Math.max(...room)), space = room[best]!
+  if (space > 2.2) {
+    const deep = Math.min(space - 0.4, 3.4), side = best < 2, reach = side ? g.b * 0.7 : g.a * 0.7, sign = best % 2 ? 1 : -1, near = side ? g.a : g.b
+    const span = (a0: number, a1: number): [number, number] => (sign > 0 ? [near + a0, near + a1] : [-near - a1, -near - a0])
+    const [p0, p1] = span(0, deep)
+    w.paint(MAT.floor, r.chance(0.5) ? [0.72, 0.6, 0.47] : [0.76, 0.74, 0.69], 0, d.seed & 0xffff)
+    if (side) f.top(p0, p1, -reach, reach, 0.03); else f.top(-reach, reach, p0, p1, 0.03)
+    if (r.chance(0.5)) { const [q0, q1] = span(0.05, Math.min(deep - 0.2, 2.9)); if (side) pergola(f, q0, q1, -reach * 0.8, reach * 0.4, 2.6, level === 'near' ? 8 : 4, r.chance(0.5)); else pergola(f, -reach * 0.8, reach * 0.4, q0, q1, 2.6, level === 'near' ? 8 : 4, r.chance(0.5)) }
+    if (space > 5.4 && r.chance(0.4)) {
+      const [q0, q1] = span(space - 3.6, space - 0.8), l = Math.min(reach, 3.6)
+      w.paint(MAT.coping, [0.8, 0.78, 0.72]); if (side) f.top(q0 - 0.35, q1 + 0.35, -l - 0.35, l + 0.35, 0.05); else f.top(-l - 0.35, l + 0.35, q0 - 0.35, q1 + 0.35, 0.05)
+      w.paint(MAT.pool, [0.3, 0.7, 0.75]); if (side) f.top(q0, q1, -l, l, 0.07); else f.top(-l, l, q0, q1, 0.07)
+    }
+  }
 }
 
 type P3 = readonly [u: number, v: number, d: number]

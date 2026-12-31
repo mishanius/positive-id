@@ -108,6 +108,8 @@ export class Game {
     if (h.phase === 'paused') return
     if (h.phase !== 'playing') { settle(control); control.circle = 0 }
     if (h.phase === 'menu') this.wander()
+    // while the player reads, the camera comes closer
+    if (h.phase === 'brief' && sim.drone.short > 6) control.pinch = 1 + 0.22 * STEP
     const before = sim.events.length
     if (control.fire) { h.missiles.left--; this.shots++ }
     sim.step(control)

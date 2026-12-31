@@ -72,16 +72,17 @@ def on_streets(net, street, drives_line, walls, crossings, islands) -> list[Bay]
     return keep
 
 
-def in_lots(net, lots, street, walls, pavement) -> list[Bay]:
-    """Rows on both sides of the mapped aisles, and rows of our own where no aisle is mapped."""
+def in_lots(net, lots, street, walls, pavement) -> tuple[list[Bay], list[Bay]]:
+    """Rows on both sides of the mapped aisles, and rows of our own where no aisle is mapped. Every twelfth place is a bed with a tree."""
     out: list[Bay] = []
+    beds: list[Bay] = []
     solid = union([street, pavement, walls.buffer(0.7)])
     shapely.prepare(solid)
     drives = union([LineString(r.line.coords).buffer(r.width / 2 - 0.1, cap_style='flat') for r in net.roads if r.rank == 1])
     shapely.prepare(drives)
     cells: dict[tuple, list] = {}
 
-    def add(bay: Bay, home) -> bool:
+    def add(bay: Bay, home, bed=False) -> bool:
         if bay.rect.intersects(solid) or bay.rect.intersection(drives).area > 0.3 or (home is not None and bay.rect.difference(home).area > 0.8):
             return False
         key = (int(bay.x // 6), int(bay.y // 6))
@@ -91,7 +92,7 @@ def in_lots(net, lots, street, walls, pavement) -> list[Bay]:
                     if bay.rect.intersection(other).area > 0.15:
                         return False
         cells.setdefault(key, []).append(bay.rect)
-        out.append(bay)
+        (beds if bed else out).append(bay)
         return True
 
     roomy = lots.buffer(1.2)
@@ -113,7 +114,7 @@ def in_lots(net, lots, street, walls, pavement) -> list[Bay]:
                     if not CLOSE.contains(Point(x, y)):
                         continue
                     f = 1 if seed_of(x, y, 3) < 0.8 else -1    # most drive in forwards
-                    add(Bay(x, y, n[0] * f, n[1] * f, LONG, WIDE, False), roomy if lots.distance(Point(x, y)) < 8 else None)
+                    add(Bay(x, y, n[0] * f, n[1] * f, LONG, WIDE, False), roomy if lots.distance(Point(x, y)) < 8 else None, k % 12 == 5)
     ways_in = union([r.line for r in aisles])
     for lot in polygons(lots):
         if lot.area < 180 or ways_in.distance(lot.representative_point()) < 14 and ways_in.intersection(lot).length > 15:
@@ -132,5 +133,5 @@ def in_lots(net, lots, street, walls, pavement) -> list[Bay]:
         for off, f in rows:
             for i in range(int((long - 1.0) / WIDE)):
                 q = a + u * (0.5 + (i + 0.5) * WIDE) + v * off
-                add(Bay(q[0], q[1], v[0] * f, v[1] * f, LONG, WIDE, False), lot.buffer(0.4))
-    return out
+                add(Bay(q[0], q[1], v[0] * f, v[1] * f, LONG, WIDE, False), lot.buffer(0.4), i % 12 == 5)
+    return out, beds

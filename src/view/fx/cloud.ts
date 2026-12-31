@@ -31,6 +31,8 @@ export class Cloud {
   /** for `fire`: how hard it burns, 0..1, and where */
   burn = 0
   readonly source = new THREE.Vector3()
+  /** a wall that was hit: the cloud rolls along it and not through it */
+  private readonly off = new THREE.Vector3()
 
   private readonly p = new Float32Array(MOST * F)
   private count = 0
@@ -66,6 +68,7 @@ export class Cloud {
     this.source.copy(at); this.burn = kind === 'fire' ? 1 : 0
     if (kind === 'fire') return
     const n = normal, r = () => this.rnd(), wall = kind === 'wall'
+    this.off.set(wall ? n.x : 0, 0, wall ? n.z : 0).normalize()
     const dir = (spread: number): [number, number, number] => {
       // a direction around the normal of what was hit
       const a = r() * 6.2832, c = 1 - r() * spread, s = Math.sqrt(Math.max(0, 1 - c * c)), side = Math.abs(n.y) > 0.7 ? [1, 0, 0] : [0, 1, 0]
@@ -80,12 +83,12 @@ export class Cloud {
     // the ring of dust that runs along the ground
     if (!wall) for (let i = 0; i < 96; i++) { const a = (i + r()) / 96 * 6.2832, v = 11 + 10 * r(); this.puff(at.x + Math.cos(a) * 1.5, at.y + 0.35 + r() * 0.4, at.z + Math.sin(a) * 1.5, Math.cos(a) * v, 0.8 + r() * 1.6, Math.sin(a) * v, 0.5 + r() * 0.4, 0.7 + r() * 0.6, 0.8 + r() * 1.2, 0, 4 + r() * 5, 2 + r() * 0.7, 0, 1) }
     // the slow heavy dust that makes the column
-    for (let i = 0; i < 62; i++) { const [x, y, z] = dir(0.9), v = 4 + 12 * r(); this.puff(at.x + x * r() * 2, at.y + 0.5 + y * r() * 2, at.z + z * r() * 2, x * v * 0.42, y * v + (wall ? 1 : 4 + 9 * r()), z * v * 0.42, 1.2 + r(), 0.22 + r() * 0.26, 30 + r() * 26, 0.26 * r(), 30 + r() * 18, 1.25 + r() * 0.5, 3.4, 1.3) }
+    for (let i = 0; i < 62; i++) { const [x, y, z] = dir(0.9), v = 4 + 12 * r(); this.puff(at.x + x * r() * 2, at.y + 0.5 + y * r() * 2, at.z + z * r() * 2, x * v * 0.42, y * v + (wall ? 2 + 6 * r() : 4 + 9 * r()), z * v * 0.42, 1.2 + r(), 0.22 + r() * 0.26, 30 + r() * 26, 0.26 * r(), 30 + r() * 18, 1.25 + r() * 0.5, 3.4, 1.3) }
   }
 
-  /** `turn`: the light's right, up and towards-the-sun */
-  step(dt: number, wind: THREE.Vector3, turn: THREE.Matrix3, floor: number): void {
-    if (!this.alive) return
+  /** `turn`: the light's right, up and towards-the-sun; `may`: there is time to fill the grid now. True when that was done */
+  step(dt: number, wind: THREE.Vector3, turn: THREE.Matrix3, floor: number, may: boolean): boolean {
+    if (!this.alive) return false
     this.age += dt
     const p = this.p, t = this.age
     if (this.kind === 'fire' && this.burn > 0.02) {
@@ -109,6 +112,14 @@ export class Cloud {
       p[o + VZ] = (p[o + VZ]! - wind.z * blow - cz * w) * k + wind.z * blow + cz * w
       p[o + X] = px + p[o + VX]! * dt; p[o + Z] = pz + p[o + VZ]! * dt
       p[o + Y] = Math.max(py + p[o + VY]! * dt, floor + p[o + R]! * 0.3)
+      if (this.kind === 'wall') {
+        const w = this.off, s = this.source, d = p[o + R]! * 0.62 - (p[o + X]! - s.x) * w.x - (p[o + Z]! - s.z) * w.z
+        if (d > 0) {
+          p[o + X] = p[o + X]! + w.x * d; p[o + Z] = p[o + Z]! + w.z * d
+          const into = Math.min(p[o + VX]! * w.x + p[o + VZ]! * w.z, 0)
+          p[o + VX] = p[o + VX]! - w.x * into; p[o + VZ] = p[o + VZ]! - w.z * into
+        }
+      }
       p[o + R] = p[o + R]! + (p[o + GROW]! + 5.5 * Math.exp(-age * 6) * (p[o + MASS]! > 5 ? 1 : 0.2)) * dt
       p[o + HEAT] = h * Math.exp(-p[o + COOL]! * dt)
       this.hottest = Math.max(this.hottest, p[o + HEAT]!)
@@ -116,12 +127,13 @@ export class Cloud {
       this.lowest.x = Math.min(this.lowest.x, p[o + X]! - r); this.lowest.y = Math.min(this.lowest.y, p[o + Y]! - r); this.lowest.z = Math.min(this.lowest.z, p[o + Z]! - r)
       this.highest.x = Math.max(this.highest.x, p[o + X]! + r); this.highest.y = Math.max(this.highest.y, p[o + Y]! + r); this.highest.z = Math.max(this.highest.z, p[o + Z]! + r)
     }
-    if (this.count === 0) { if (this.kind !== 'fire' || this.burn <= 0.02) this.alive = false; return }
+    if (this.count === 0) { if (this.kind !== 'fire' || this.burn <= 0.02) this.alive = false; return false }
     this.due -= dt
-    if (this.due > 0) return
+    if (this.due > 0 || !may) return false
     // a young cloud changes fast, an old one hardly
     this.due = this.kind === 'fire' ? 0.05 : t < 1.5 ? 0 : t < 8 ? 0.04 : 0.09
     this.pour(turn, floor)
+    return true
   }
 
   private pour(turn: THREE.Matrix3, floor: number): void {

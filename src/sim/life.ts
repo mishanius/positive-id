@@ -327,11 +327,17 @@ export class Life {
     }
   }
 
-  /** Two who meet stop and talk. */
+  /** Two who meet stop and talk, and sometimes somebody joins two who stand there already. */
   private greet(p: Person): void {
     let other: Person | null = null, near = 3
-    this.crowd.around(p.x, p.z, 3, (o, d) => { if (o !== p && !o.armed && o.doing === 'walk' && o.kind !== 1 && o.zebra < 0 && o.mate < 0 && d < near && this.time - o.rested > 20) { other = o; near = d } })
-    if (other) { const o = other as Person; this.gather([p, o], (p.x + o.x) / 2, (p.z + o.z) / 2, this.rng.range(10, 45)) }
+    const talking: Person[] = []
+    this.crowd.around(p.x, p.z, 3.5, (o, d) => {
+      if (o === p || o.armed) return
+      if (o.doing === 'talk' && o.until - this.time > 5) talking.push(o)
+      else if (o.doing === 'walk' && o.kind !== 1 && o.zebra < 0 && o.mate < 0 && d < near && this.time - o.rested > 20) { other = o; near = d }
+    })
+    if (talking.length === 2) this.gather([...talking, p], (talking[0].endX + talking[1].endX) / 2, (talking[0].endZ + talking[1].endZ) / 2, this.rng.range(12, 40))
+    else if (other) { const o = other as Person; this.gather([p, o], (p.x + o.x) / 2, (p.z + o.z) / 2, this.rng.range(10, 45)) }
   }
 
   private arrive(p: Person): void {

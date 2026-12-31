@@ -14,10 +14,11 @@ from shapely.geometry import LineString, Point, Polygon, box
 
 from geo import CLOSE, GRID, NEAR, lines, polygons
 
-LAYERS = ['asphalt', 'parking', 'pavement', 'plaza', 'path', 'grass', 'soil', 'sand', 'court', 'playground', 'water']
+# 'lake' is written as a second mesh of the layer 'water', after the sea: whoever looks for the shore takes the first one
+LAYERS = ['asphalt', 'parking', 'pavement', 'plaza', 'path', 'grass', 'soil', 'sand', 'court', 'playground', 'water', 'lake']
 # everything beside the road lies at one height: a step of two centimetres would only cost corners and let light through
 HEIGHT = {'asphalt': 0.0, 'parking': 0.0, 'pavement': 0.14, 'plaza': 0.14, 'path': 0.14, 'grass': 0.14, 'soil': 0.14, 'sand': 0.14,
-          'court': 0.14, 'playground': 0.14, 'water': -0.35}
+          'court': 0.14, 'playground': 0.14, 'water': -0.35, 'lake': -0.35}
 NEAR_TOLERANCE, FAR_TOLERANCE = 0.28, 3.2     # roots of the small triangles that may be cut off (about 5 cm, and 1 to 2 m)
 ROAD = ('asphalt', 'parking')
 BLOCK = 100.0
@@ -128,7 +129,7 @@ class Ground:
     def kerb_edges(self) -> list[LineString]:
         """Between road and raised ground, directed so that the raised side is on the left."""
         road = {LAYERS.index(n) for n in ROAD}
-        low = road | {LAYERS.index('water')}
+        low = road | {LAYERS.index('water'), LAYERS.index('lake')}
         out = []
         for (a, b), i in self.left.items():
             j = self.left.get((b, a))

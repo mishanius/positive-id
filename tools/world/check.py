@@ -76,7 +76,10 @@ def main() -> int:
         tris.append(v[t].astype(float))
         layer_of += [g['layer']] * len(t)
     want(ends == len(blob), 'the file ends where the table says')
-    want(len({g['layer'] for g in city['ground']}) == len(city['ground']), 'one mesh for each layer')
+    names = [g['layer'] for g in city['ground']]
+    want(len(set(names)) == len(names) - 1 and names.count('water') == 2, 'one mesh for each layer, and lakes in a second one of the water')
+    sea = min(np.frombuffer(blob, np.float32, g['vertices'] * 3, g['vertexByte']).reshape(-1, 3)[:, 0].min() for g in [city['ground'][names.index('water')]])
+    want(sea < -10000, 'the first water is the sea')
     T, layer_of = np.concatenate(tris), np.array(layer_of)
     e1, e2 = T[:, 1] - T[:, 0], T[:, 2] - T[:, 0]
     n = np.cross(e1, e2)

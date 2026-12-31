@@ -1,6 +1,6 @@
 import type { HudState, SensorMode } from '../contracts.ts'
 import { clamp, clock, draw, el, flag, press, put } from './dom.ts'
-import { bars, plane } from './glyphs.ts'
+import { arrow, bars } from './glyphs.ts'
 import type { HudActions } from './hud.ts'
 
 /** The widest and the narrowest view, across the short side of the screen, in degrees; a small screen may look closer (the same rule as in the simulation). */
@@ -41,7 +41,7 @@ export class Panel {
     const stop = el('button.pause', bars())
     stop.setAttribute('aria-label', 'Pause')
     press(stop, pause)
-    const left = el('button', plane(-1)), right = el('button', plane(1))
+    const left = el('button', arrow(-1), 'FLY'), right = el('button', 'FLY', arrow(1))
     left.setAttribute('aria-label', 'Fly left'); right.setAttribute('aria-label', 'Fly right')
     press(left, () => on.circle(-1), () => on.circle(0))
     press(right, () => on.circle(1), () => on.circle(0))

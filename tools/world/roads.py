@@ -31,7 +31,7 @@ class Road:
         lanes = float(t['lanes']) if str(t.get('lanes', '')).replace('.', '').isdigit() else None
         big = self.rank >= 5
         if self.oneway:
-            self.ahead = max(1, int(lanes)) if lanes else (2 if big and not self.ring else 1)
+            self.ahead = max(1, int(lanes)) if lanes else (2 if big and not self.ring and not self.cls.endswith('_link') else 1)
             self.back = 0
         else:
             n = int(lanes) if lanes else (4 if self.rank == 7 else 2)
@@ -39,9 +39,10 @@ class Road:
         if self.ring:
             self.width = {7: 9.0, 5: 8.4}.get(self.rank, 6.5)
         elif self.oneway:
-            self.width = {1: 5.0 if self.rank > 2 else 3.8}.get(self.ahead, 0.6 + 3.3 * self.ahead)
+            lane = 2.95 if self.rank <= 5 else 3.3        # measured from the air: 6.4 m for two lanes, 7.2 m on the boulevards
+            self.width = {1: 5.0 if self.rank > 2 else 3.8}.get(self.ahead, 0.5 + lane * self.ahead)
         elif self.rank >= 5:
-            self.width = 9.0 if self.ahead + self.back == 2 else 0.6 + 3.3 * (self.ahead + self.back)
+            self.width = 7.2 if self.ahead + self.back == 2 else 0.6 + 3.3 * (self.ahead + self.back)
         else:
             self.width = {'service': 4.6, 'living_street': 5.5}.get(self.cls, 6.2)
         if self.aisle:
@@ -165,10 +166,20 @@ def asphalt(net: Net, reach: float, streets: bool):
         legs, disc = [], Point(x, y).buffer(26)
         for a, at in legs_here:
             piece = shapely.ops.substring(a.line, max(at - 26, 0), min(at + 26, a.line.length))
-            legs.append(piece.buffer(a.road.width / 2, quad_segs=6, cap_style='flat'))
-        r = 7.0 if max(a.road.rank for a, _ in legs_here) >= 5 else 5.5 if streets else 3.0
-        whole = union(legs + [Point(x, y).buffer(min(a.road.width for a, _ in legs_here) / 2)])
-        parts.append(whole.buffer(r, quad_segs=8).buffer(-r, quad_segs=8).intersection(disc))
+            to = piece.interpolate(min(9.0, piece.length) if at == 0 else max(piece.length - 9.0, 0.0))
+            legs.append((math.atan2(to.y - y, to.x - x), piece.buffer(a.road.width / 2, quad_segs=6, cap_style='flat')))
+        legs.sort(key=lambda q: q[0])
+        full = 7.0 if max(a.road.rank for a, _ in legs_here) >= 5 else 5.5 if streets else 3.0
+        middle = Point(x, y).buffer(min(a.road.width for a, _ in legs_here) / 2)
+        parts.append(middle)
+        # corner by corner: between streets that part at a sharp angle a wide curve would drown the island
+        for (u, one), (v, two) in zip(legs, legs[1:] + legs[:1]):
+            gap = math.degrees((v - u) % (2 * math.pi))
+            if gap > 170:
+                continue
+            r = full * (1.0 if gap > 72 else 0.6 if gap > 48 else 0.25 if gap > 26 else 0.09)
+            both = union([one, two, middle])
+            parts.append(both.buffer(r, quad_segs=8).buffer(-r, quad_segs=8).intersection(disc))
     # crumbs between carriageways are not islands
     return union([Polygon(p.exterior, [h for h in p.interiors if Polygon(h).area > 3.0 and Polygon(h).buffer(-0.35).area > 0.4])
                   for p in polygons(union(parts))])

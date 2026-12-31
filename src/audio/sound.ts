@@ -5,6 +5,8 @@ import { TABLE, VERSION, type SoundName } from './table.ts'
 /** How loud the effects are against the voices, which are at 1. */
 const LEVEL: Partial<Record<SoundName, number>> = { lock: 0.16, laser: 0.2, film: 0.24, press: 0.2, launch: 0.42, impact: 0.85 }
 const ENGINE = 0.16
+/** everything together: enough for the small speaker of a phone */
+const MASTER = 1.5
 
 /**
  * Radio voices and effects. Everything comes out of one file.
@@ -40,29 +42,33 @@ export class Sound {
   get enabled(): boolean { return this.on }
   set enabled(on: boolean) {
     this.on = on
-    if (!this.context) return
-    this.out.gain.setTargetAtTime(on ? 1 : 0, this.context.currentTime, 0.03)
-    if (on) this.unlock()
+    if (on && (this.context || navigator.userActivation?.hasBeenActive)) this.unlock()
+    const c = this.context
+    if (!c) return
+    this.out.gain.setTargetAtTime(on ? MASTER : 0, c.currentTime, 0.03)
+    // nobody listens: the phone need not mix it
+    if (!on) setTimeout(() => { if (!this.on) void c.suspend().catch(() => {}) }, 300)
   }
 
   unlock(): void {
+    if (!this.on) return
     if (!this.context) {
       // an iPhone with the silent switch on stays silent for pages; as "playback" it would not. Games are asked to respect the switch
       const c = this.context = new AudioContext({ latencyHint: 'interactive' })
       const limit = c.createDynamicsCompressor()
       limit.threshold.value = -8; limit.ratio.value = 12; limit.attack.value = 0.002; limit.release.value = 0.2
-      this.out = c.createGain(); this.out.gain.value = this.on ? 1 : 0
+      this.out = c.createGain(); this.out.gain.value = MASTER
       this.voice = c.createGain(); this.room = c.createGain()
       this.voice.connect(this.out); this.room.connect(this.out); this.out.connect(limit).connect(c.destination)
       void this.file.then((f) => f && c.decodeAudioData(f)).then((b) => { this.buffer = b ?? null }, () => { /* no sound is better than no game */ })
     }
-    if (this.on && this.context.state !== 'running' && !document.hidden) void this.context.resume().catch(() => {})
+    if (this.context.state !== 'running' && !document.hidden) void this.context.resume().catch(() => {})
   }
 
   update(state: HudState, events: GameEvent[], dt: number): void {
     const { say, play } = this.radio.listen(state, events, dt)
     const c = this.context
-    if (!c || !this.buffer) return
+    if (!c || !this.buffer || !this.on) { this.waiting.length = 0; this.talking = null; return }
     for (const name of play) this.play(name)
     for (const q of say) this.waiting.push({ ...q, late: -q.after })
     if (state.phase === 'menu' || state.phase === 'brief') this.waiting.length = 0

@@ -31,7 +31,7 @@ export const HOURS: Record<TimeOfDay, Hour> = {
   morning: { height: 19, azimuth: 121, haze: 0.07, clouds: 0.15, shade: 0.25, air: 9.0e-5, thermalAir: 0.8, warm: 0.2, kept: 0.1, sky: -42, night: 0, gain: [0.5, 4.5], white: 0.76, key: 0.175 },
   noon: { height: 52, azimuth: 188, haze: 0.12, clouds: 0.25, shade: 0.3, air: 8.0e-5, thermalAir: 0.8, warm: 0.36, kept: 0, sky: -38, night: 0, gain: [0.45, 1.8], white: 0.97, key: 0.2 },
   afternoon: { height: 30, azimuth: 238, haze: 0.1, clouds: 0.3, shade: 0.35, air: 9.5e-5, thermalAir: 0.8, warm: 0.42, kept: 0.08, sky: -38, night: 0, gain: [0.45, 2.6], white: 0.86, key: 0.19 },
-  dusk: { height: 7, azimuth: 258, haze: 0.07, clouds: 0.35, shade: 0, air: 1.0e-4, thermalAir: 0.8, warm: 0.08, kept: 0.45, sky: -41, night: 0.45, gain: [1, 14], white: 0.5, key: 0.13 },
+  dusk: { height: 11, azimuth: 256, haze: 0.1, clouds: 0.35, shade: 0, air: 1.0e-4, thermalAir: 0.8, warm: 0.08, kept: 0.45, sky: -41, night: 0.45, gain: [1, 14], white: 0.34, key: 0.115 },
   night: { height: 40, azimuth: 146, haze: 0.16, clouds: 0.1, shade: 0, air: 6.0e-5, thermalAir: 0.8, warm: 0, kept: 0.7, sky: -45, night: 1, gain: [8, 26], white: 0.3, key: 0.2 },
   dust: { height: 40, azimuth: 212, haze: 1.5, clouds: 0, shade: 0, air: 7.5e-4, thermalAir: 0.3, warm: 0.18, kept: 0.2, sky: -14, night: 0, gain: [0.6, 2.4], white: 0.55, key: 0.24 },
 }
@@ -123,6 +123,8 @@ export class Sky {
     const power = time === 'night' ? MOON : SUN, sun = shared.sfSunColor.value.copy(sunLeft(h.height, h.haze)).multiplyScalar(power)
     if (time === 'night') sun.multiply(new THREE.Vector3(0.82, 0.93, 1.1))
     if (time === 'dust') sun.set(0.3, 0.23, 0.14)
+    // the evening as one remembers it: a little more of the low sun than the air would leave
+    if (time === 'dusk') sun.multiplyScalar(1.6)
     u.uHaze!.value = h.haze; u.uClouds!.value = h.clouds; u.uPower!.value = power; u.uNight!.value = h.night; u.uDust!.value = time === 'dust' ? 0.93 : 0
     // the city seen from above mirrors about a quarter of what falls on it
     const ground = u.uGround!.value as THREE.Vector3
