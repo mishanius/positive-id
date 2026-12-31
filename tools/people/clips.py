@@ -117,20 +117,21 @@ def weapon(s, at, yaw, pitch, roll, right=(-0.75, -0.55, -0.35), left=(0.55, -0.
     hold_weapon(s, r, g, right, left)
 
 
-def hold_weapon(s, r, g, right=(-0.75, -0.55, -0.35), left=(0.55, -0.8, -0.1), fore=RIFLE_FORE):
+def hold_weapon(s, r, g, right=(-0.75, -0.55, -0.35), left=(0.55, -0.8, -0.1), fingers_to=(-0.9, 0.25, 0.25), fore=RIFLE_FORE):
     ax = lambda v: r @ np.asarray(v, float)
     # right hand round the pistol grip, which leans back a little; the fist lies under the receiver
     grip(s, 'R', g + ax((0.0, -0.045, -0.012)), ax((0.12, -0.12, 1.0)), ax((0, 1.0, 0.25)), right)
     # left hand under the wooden handguard, palm up
-    grip(s, 'L', g + ax((0.0, 0.012, fore)), ax((-0.9, 0.25, 0.25)), ax((0.1, 0.1, 1.0)), left, close=62)
+    grip(s, 'L', g + ax((0.0, 0.012, fore)), ax(fingers_to), ax((0.1, 0.1, 1.0)), left, close=62)
     s.hold['holdR'] = (r, g)
     s.hold['holdL'] = (r.copy(), fist(s, 'L'))
     back(s)
 
 
-def low_ready(s, pitch=-17, sway=0.0):
-    """across the front of the body, the muzzle a hand's breadth past the left arm: so it shows from behind as well"""
-    weapon(s, (-0.06, 1.125, 0.245), 71 + np.asarray(sway), pitch, -30)
+def low_ready(s, pitch=-10, high=1.285):
+    """Across the front of the chest, the muzzle a hand's breadth past the left arm. So high and so far to the side it shows
+    over the shoulders too, when the drone looks from behind and above."""
+    weapon(s, (-0.055, high, 0.285), 72, pitch, -32)
     return s
 
 
@@ -183,7 +184,7 @@ def at_shoulder(s, d):
     d = unit(np.broadcast_to(d, (len(s), 3)))
     r = basis(d, np.broadcast_to(Y, d.shape), 'zy')
     g = chest(s, np.multiply((-0.17, 1.405, 0.095), scale(s))) + d * 0.318 + r[:, :, 1] * 0.02
-    hold_weapon(s, r, g, right=(-0.8, -0.75, -0.2), left=(0.3, -1.0, 0.1))
+    hold_weapon(s, r, g, right=(-0.8, -0.75, -0.2), left=(0.3, -1.0, 0.1), fingers_to=(-0.75, 0.3, 0.75))
     return s
 
 
@@ -212,7 +213,7 @@ def in_bed(rest, source):
     scan = 26 * wave(n, 1, 0.15)
     bend(s, lean=5, yaw=0.35 * scan)
     face(s, scan, 9)
-    weapon(s, (-0.15, 1.13, 0.21), 26, 5, -18)
+    weapon(s, (-0.075, 1.285, 0.285), 60, 3, -28)
     return s
 
 
@@ -316,10 +317,10 @@ def fall(rest, source):
         fingers(s, side, 14)
     carry_frames(s, 0.0)
     # the thing in the hand flies a little and comes to rest flat on the ground: its x axis points up
-    ready = about(Y, deg(71)) @ about(X, deg(17)) @ about(Z, deg(-30))
+    ready = about(Y, deg(72)) @ about(X, deg(10)) @ about(Z, deg(-32))
     flat = basis(np.array([-0.5, 0, -0.86]), Y, 'zx')
     s.hold['holdR'] = (mix(np.broadcast_to(ready, (n, 3, 3)), np.broadcast_to(flat, (n, 3, 3)), smooth(t / 0.85)),
-                       keys(t, (0, np.multiply((-0.06, 1.125, 0.245), k)), (0.2, (-0.2, 1.2 * k, 0.28)), (0.45, (-0.42, 0.95 * k, 0.1)), (0.7, (-0.66, 0.42, -0.35)),
+                       keys(t, (0, np.multiply((-0.055, 1.285, 0.285), k)), (0.2, (-0.2, 1.2 * k, 0.28)), (0.45, (-0.42, 0.95 * k, 0.1)), (0.7, (-0.66, 0.42, -0.35)),
                             (0.85, (-0.76, 0.06, -0.62)), (0.95, (-0.78, 0.09, -0.69)), (1.05, (-0.78, 0.035, -0.72)), (1.2, (-0.78, 0.035, -0.72))))
     return s
 
@@ -350,14 +351,14 @@ def build(rest, gender):
     s = run.copy()
     calm(s, TRUNK, 0.4)
     bend(s, lean=5)
-    out['runRifle'] = low_ready(s, pitch=-8)
+    out['runRifle'] = low_ready(s, pitch=-5, high=1.27)
 
     s = loop(rest, src['idle'], 120)
     calm(s, ('L Clavicle', 'R Clavicle'), 0.3)
     scan = 34 * wave(120) + 14 * wave(120, 2, 0.2)
     bend(s, lean=2, yaw=0.22 * scan)
     face(s, scan, 9)
-    out['idleRifle'] = low_ready(s, pitch=-22)
+    out['idleRifle'] = low_ready(s, pitch=-14, high=1.275)
 
     out['aimRifle'] = aim(rest, src['idle'])
     out['standBed'] = in_bed(rest, src['idle'])

@@ -3,13 +3,14 @@
     uv venv --python 3.12 .venv
     uv pip install --python .venv/bin/python --index-url https://pypi.org/simple shapely numpy scipy pyproj mapbox_earcut pillow
     .venv/bin/python fetch.py            # once: OpenStreetMap data into cache/
-    .venv/bin/python build.py            # about 45 seconds
+    .venv/bin/python build.py            # about a minute; build.py FOLDER writes there instead
     .venv/bin/python check.py            # asserts everything, reads only the finished files
     .venv/bin/python plan.py             # draws them as a plan: cache/plan.png
 """
 import json
 import math
 import pathlib
+import sys
 import time
 
 import numpy as np
@@ -25,7 +26,7 @@ import things
 import walks
 from geo import CLOSE, HALF, HERE, NEAR, ORIGIN, heading, polygons, seed_of, union
 
-OUT = HERE.parent.parent / 'public' / 'world'
+OUT = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else HERE.parent.parent / 'public' / 'world'
 
 
 def flat(pts, digits=2) -> list[float]:

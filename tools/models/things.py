@@ -359,6 +359,11 @@ THINGS = {
 }
 
 
+def strict(path, data):
+    """json that every browser reads (no NaN), beside its place and then moved"""
+    text = json.dumps(data, indent=1, allow_nan=False); open(path + '.tmp', 'w').write(text); os.replace(path + '.tmp', path)
+
+
 def build():
     head, data, at, info = {'meshes': []}, [], 0, {}
     for name, (f, roof) in THINGS.items():
@@ -368,7 +373,7 @@ def build():
             b = t.astype(np.uint32).tobytes(); head['meshes'].append(dict(name=f'{name}_{level}', vertices=len(p), triangles=len(t), attributes=a, index=at)); data.append(b); at += len(b); size = p.max(0) - p.min(0)
             if level == 0: lo, hi = p.min(0), p.max(0); info[name] = dict(file='props/things.glb', size=np.round(size, 2).tolist(), meshes=[f'{name}_0', f'{name}_1'], middle=round(float((lo[1] + hi[1]) / 2), 2), radius=round(float(np.linalg.norm(p - (0, (lo[1] + hi[1]) / 2, 0), axis=1).max()), 2), **({'roof': True} if roof else {}))
             info[name].setdefault('triangles', []).append(len(t)); print(f'{name + " " + str(level):24s} {len(t):5d} triangles  size {np.round(size, 2).tolist()}' + (f'  {wrong:.0%} INSIDE OUT' if wrong > 0 else '')) if level == 0 or wrong > 0 or len(t) > 60 else None
-    os.makedirs(f'{CACHE}/raw', exist_ok=True); json.dump(head, open(f'{CACHE}/raw/things.json', 'w')); open(f'{CACHE}/raw/things.bin', 'wb').write(b''.join(data)); subprocess.run(['node', f'{HERE}/pack.mjs', f'{CACHE}/raw/things.json', f'{OUT}/things.glb'], check=True, capture_output=True, cwd=ROOT); json.dump(info, open(f'{OUT}/props.json', 'w'), indent=1); print('things.glb', os.path.getsize(f'{OUT}/things.glb') // 1000, 'kB')
+    os.makedirs(f'{CACHE}/raw', exist_ok=True); json.dump(head, open(f'{CACHE}/raw/things.json', 'w')); open(f'{CACHE}/raw/things.bin', 'wb').write(b''.join(data)); subprocess.run(['node', f'{HERE}/pack.mjs', f'{CACHE}/raw/things.json', f'{OUT}/things.glb'], check=True, capture_output=True, cwd=ROOT); strict(f'{OUT}/props.json', info); print('things.glb', os.path.getsize(f'{OUT}/things.glb') // 1000, 'kB')
 
 
 if __name__ == '__main__':

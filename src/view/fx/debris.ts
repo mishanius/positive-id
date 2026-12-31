@@ -37,18 +37,22 @@ export class Debris {
     withShadow(this.lumps, stone)
     M.makeScale(0, 0, 0)
     for (let i = 0; i < MOST; i++) this.lumps.setMatrixAt(i, M)
+    // nothing lies there yet, so nothing is drawn
+    this.lumps.count = 0
     this.object.add(this.lumps)
 
+    // one shader for three things, told apart by the green of the vertices: torn earth, the missile, the flame behind it
     const earth = surfaceMaterial({
-      name: 'crater', surface: `float n = sfFbm(vWorld.xz * 3.1), f = sfFbm(vWorld.xz * 11.); s.albedo = mix(vec3(.05, .045, .04), vec3(.2, .165, .125), smoothstep(.35, .75, n) * vColor.r) * (.6 + .8 * f); s.normal = normalize(vNormal + vec3(f - .5, 0., n - .5) * .9); s.roughness = .97; s.ao = .55 + .45 * vColor.r; s.sunWarm = 8.;`,
+      name: 'crater', surface: `if (vColor.g > .75) { float k = clamp(-vUv.y + 1., 0., 1.); s.albedo = vec3(0.); s.emission = mix(vec3(1., .5, .16), vec3(1., .9, .7), k * k) * (6. + 20. * k * k); s.heat = 300. + 500. * k; }
+        else if (vColor.g > .25) { s.albedo = vec3(.09, .095, .085); s.roughness = .45; s.heat = 22.; s.sunWarm = 4.; }
+        else { float n = sfFbm(vWorld.xz * 3.1), f = sfFbm(vWorld.xz * 11.); s.albedo = mix(vec3(.05, .045, .04), vec3(.2, .165, .125), smoothstep(.35, .75, n) * vColor.r) * (.6 + .8 * f); s.normal = normalize(vNormal + vec3(f - .5, 0., n - .5) * .9); s.roughness = .97; s.ao = .55 + .45 * vColor.r; s.sunWarm = 8.; }`,
     })
     for (let i = 0; i < HOLES; i++) { const h = new THREE.Mesh(Debris.crater(i + 1)); withShadow(h, earth); h.visible = false; this.holes.push(h); this.object.add(h) }
 
     const body = new THREE.CylinderGeometry(0.09, 0.09, 1.3, 14).rotateX(Math.PI / 2), nose = new THREE.SphereGeometry(0.09, 14, 8, 0, 6.3, 0, 1.58).rotateX(Math.PI / 2).translate(0, 0, 0.65)
-    const metal = surfaceMaterial({ name: 'missile', surface: 's.albedo = vec3(.09, .095, .085); s.roughness = .45; s.heat = 22.; s.sunWarm = 4.;' })
-    const flame = surfaceMaterial({ name: 'plume', surface: 'float k = clamp(-vUv.y + 1., 0., 1.); s.albedo = vec3(0.); s.emission = mix(vec3(1., .5, .16), vec3(1., .9, .7), k * k) * (6. + 20. * k * k); s.heat = 300. + 500. * k;' })
-    const b = new THREE.Mesh(mergeGeometries([body, nose].map((g) => g.toNonIndexed()))!), f = new THREE.Mesh(new THREE.ConeGeometry(0.075, 1.5, 12, 4, true).rotateX(-Math.PI / 2).translate(0, 0, -1.4), flame.material)
-    withShadow(b, metal); f.frustumCulled = false
+    const green = (g: THREE.BufferGeometry, v: number) => g.setAttribute('color', new THREE.Float32BufferAttribute(Array.from({ length: g.attributes.position!.count * 3 }, (_, k) => (k % 3 === 1 ? v : 0)), 3))
+    const b = new THREE.Mesh(green(mergeGeometries([body, nose].map((g) => g.toNonIndexed()))!, 0.5)), f = new THREE.Mesh(green(new THREE.ConeGeometry(0.075, 1.5, 12, 4, true).rotateX(-Math.PI / 2).translate(0, 0, -1.4), 1), earth.material)
+    withShadow(b, earth); f.frustumCulled = false
     this.missile.add(b, f); this.missile.visible = false
     this.object.add(this.missile)
   }
@@ -71,7 +75,7 @@ export class Debris {
   clear(): void {
     M.makeScale(0, 0, 0)
     for (let i = 0; i < MOST; i++) { this.lumps.setMatrixAt(i, M); this.m[i * 14 + 10] = 0 }
-    this.lumps.instanceMatrix.needsUpdate = true; this.moving = 0
+    this.lumps.instanceMatrix.needsUpdate = true; this.moving = 0; this.lumps.count = 0; this.next = 0
     for (const h of this.holes) h.visible = false
     this.missile.visible = false
   }
@@ -83,6 +87,7 @@ export class Debris {
       const x = Math.cos(a) * side + n.x * (flat ? 0 : 0.8), z = Math.sin(a) * side + n.z * (flat ? 0 : 0.8)
       this.m.set([at.x + n.x * 0.2, at.y + n.y * 0.2 + 0.1, at.z + n.z * 0.2, x * v, up * v, z * v, rnd() * 6, rnd() * 6, (rnd() - 0.5) * 26, (rnd() - 0.5) * 26, size, flat ? at.y : 0.05, 0, rnd()], o)
       this.about.setXYZW(this.next, shared.sfTime.value, i % 3 === 0 ? 240 + 700 * rnd() : 20 + 90 * rnd(), 2.5 + 5 * rnd() + size * 22, 0.45 + 0.9 * rnd())
+      this.lumps.count = Math.max(this.lumps.count, this.next + 1)
       this.next = (this.next + 1) % MOST
     }
     this.about.needsUpdate = true; this.moving = 6

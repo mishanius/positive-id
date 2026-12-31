@@ -20,7 +20,7 @@ const FADE = 0.28
 /** height in real pixels from which a person gets the full and the middle mesh */
 const FINE = 80, MIDDLE = 24
 /** triangles for all people in one picture */
-const BUDGET = { phone: 140_000, computer: 500_000 }
+const BUDGET = { phone: 120_000, computer: 450_000 }
 
 interface Table { file: string; strip: number; width: number; height: number }
 /** first strip and number of strips */

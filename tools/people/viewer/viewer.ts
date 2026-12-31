@@ -1,6 +1,7 @@
 /**
  * Shows people as the drone sees them. One finished picture for each address:
  *   ?who=walk:rifle:0,idle:umbrella:2   clip : thing : avatar : seed : seconds, from left to right (everything after the clip may be left out)
+ *   ?sheet=clips | things    every movement, or every carried thing, instead of `who`
  *   &px=130     height of a standing person in pixels     &gap=1.6  metres between them   &row=8  people in one row
  *   &down=45    how steeply the camera looks down          &turn=30  which way they face, degrees; `each` turns them all round
  *   &mode=day|whot|bhot   &time=noon|morning|…   &phone=1   &many=300  a crowd to measure the speed
@@ -18,8 +19,15 @@ const N = 512, f32 = () => new Float32Array(N), u8 = () => new Uint8Array(N)
 const crowd: CrowdState = { count: 0, x: f32(), y: f32(), z: f32(), heading: f32(), clip: u8(), phase: f32(), avatar: u8(), seed: f32(), prop: u8(), visible: u8().fill(1), alive: u8().fill(1) }
 const traffic: TrafficState = { count: 0, x: f32(), y: f32(), z: f32(), heading: f32(), kind: u8(), colour: new Uint32Array(N), speed: f32(), steer: f32(), roll: f32(), heat: f32(), braking: u8(), wrecked: u8() }
 
+/** what somebody typically has in his hands in this movement */
+const TYPICAL: Partial<Record<Clip, Carried>> = { walkRifle: 'rifle', idleRifle: 'rifle', runRifle: 'rifle', aimRifle: 'rifle', walkShoulder: 'tube', walkUmbrella: 'umbrella', standBed: 'machinegun', leanWindow: 'rifle', fall: 'rifle', lie: 'rifle' }
+const sheet = (): string[] =>
+  q.get('sheet') === 'clips' ? CLIPS.map((c, i) => `${c}:${TYPICAL[c] ?? 'none'}:${TYPICAL[c] ? 5 + (i % 2) * 3 : i % 10}`)
+    : q.get('sheet') === 'things' ? CARRIED.map((c, i) => `walk:${c}:${i > 0 && i < 4 ? 5 : i % 10}`)
+      : (q.get('who') ?? 'walk').split(',')
+
 function people(from: number): void {
-  const list = (q.get('who') ?? 'walk').split(','), row = num('row', 8), gap = num('gap', 1.6), rows = Math.ceil(list.length / row), turn = q.get('turn') ?? '0'
+  const list = sheet(), row = num('row', 8), gap = num('gap', 1.6), rows = Math.ceil(list.length / row), turn = q.get('turn') ?? '0'
   // the camera stands in the south for from=0, so "right" on the picture is east
   const right = [Math.cos(from), -Math.sin(from)] as const, away = [-Math.sin(from), -Math.cos(from)] as const
   list.forEach((text, i) => {

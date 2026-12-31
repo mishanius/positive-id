@@ -47,6 +47,11 @@ BUDGET = {'c': 250_000, 'n': 250_000, 'r': 60_000}
 BEST = {'c': 82, 'n': 86, 'r': 82}
 
 
+def strict(path, data):
+    """json that every browser reads (no NaN), beside its place and then moved"""
+    text = json.dumps(data, indent=1, allow_nan=False); open(path + '.tmp', 'w').write(text); os.replace(path + '.tmp', path)
+
+
 def get(url):
     for i in range(5):
         try: return urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': 'texture-fetch/1.0'}), timeout=40).read()
@@ -148,7 +153,7 @@ def skies():
         write_hdr(p + '.tmp', f); os.replace(p + '.tmp', p); assert np.abs(read_hdr(p) - f).max() <= f.max() / 128
         info[name] = {'file': f'sky/{name}.hdr', **sun(f)}
         print('sky', name, os.path.getsize(p) // 1000, 'kB', info[name])
-    json.dump(info, open(f'{OUT}/sky/sky.json', 'w'), indent=1)
+    strict(f'{OUT}/sky/sky.json', info)
 
 
 def read_hdr(path):
@@ -199,6 +204,6 @@ if __name__ == '__main__':
         jobs = {n: ex.submit(skies) if n == 'sky' else ex.submit(water) if n == 'water_n' else ex.submit(make, n, T[n]) for n in names}
         for n, j in jobs.items():
             if j.result(): table[n] = j.result()
-    json.dump({k: table[k] for k in [*T, 'water_n'] if k in table}, open(path + '.tmp', 'w'), indent=1); os.replace(path + '.tmp', path)
+    strict(path, {k: table[k] for k in [*T, 'water_n'] if k in table})
     total = sum(os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(OUT) for f in fs)
     print('total', round(total / 1e6, 2), 'MB'); assert total < 9e6, 'textures over 9 MB'

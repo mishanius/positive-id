@@ -16,6 +16,11 @@ HERE = os.path.dirname(os.path.abspath(__file__)); OUT = os.path.join(HERE, '..'
 AZ, EL, PX, EDGE = 9, (36, 57), 80, 3
 
 
+def strict(path, data):
+    """json that every browser reads (no NaN), beside its place and then moved"""
+    text = json.dumps(data, indent=1, allow_nan=False); open(path + '.tmp', 'w').write(text); os.replace(path + '.tmp', path)
+
+
 def read():
     j = json.load(open(f'{RAW}/trees.json')); b = open(f'{RAW}/trees.bin', 'rb').read(); out = {}
     for m in j['meshes']:
@@ -73,7 +78,7 @@ def main():
         cover = np.where((cover <= .02) & (w[..., 0] > 1e-3), .0201, cover)
     cover = a[..., 3]; full[1][..., 1] = cover
     for n, v, q in (('far_a', full[0], 82), ('far_b', full[1], 86)): Image.fromarray((np.clip(v, 0, 1) * 255 + .5).astype(np.uint8)).save(f'{OUT}/{n}.webp.tmp', 'WEBP', quality=q, method=6, use_sharp_yuv=True); os.replace(f'{OUT}/{n}.webp.tmp', f'{OUT}/{n}.webp'); print(n, os.path.getsize(f'{OUT}/{n}.webp') // 1000, 'kB')
-    json.dump({'az': AZ, 'el': EL, 'px': PX, 'edge': EDGE, 'shapes': info}, open(f'{OUT}/far.json', 'w')); hit = cover > .5
+    strict(f'{OUT}/far.json', {'az': AZ, 'el': EL, 'px': PX, 'edge': EDGE, 'shapes': info}); hit = cover > .5
     print('cover', round(float(cover.mean()), 3), 'tone', round(float(full[0][..., 0][hit].mean() * 1.2), 3), 'shade', round(float(full[0][..., 1][hit].mean()), 3)); print({k: v[0] for k, v in info.items()})
 
 

@@ -106,7 +106,7 @@ export class DayCamera {
   private readonly down = new Pass('down', downShader, { tIn: { value: null } })
   private readonly up = new Pass('up', upShader, { tIn: { value: null } }, { blending: THREE.AdditiveBlending, transparent: true })
   private readonly out = new Pass('day', dayShader, {
-    tIn: { value: null }, tGlow: { value: null }, uWhite: { value: new THREE.Vector3(1, 1, 1) }, uExposure: { value: 1 }, uSoft: { value: 0.5 }, uSharp: { value: 1.15 }, uVeil: { value: 0 }, uTime: { value: 0 },
+    tIn: { value: null }, tGlow: { value: null }, uWhite: { value: new THREE.Vector3(1, 1, 1) }, uExposure: { value: 1 }, uSoft: { value: 0.62 }, uSharp: { value: 1.1 }, uVeil: { value: 0 }, uTime: { value: 0 },
     uNoise: { value: 0.012 }, uGlow: { value: 0.05 }, uColour: { value: 0.93 }, uBlack: { value: 0.012 }, uShimmer: { value: 0 }, uClock: { value: 0 },
   })
   /** stops of light, and the light that lies over everything and is taken off as black */
@@ -125,7 +125,7 @@ export class DayCamera {
     this.probe.look(renderer, picture.texture, still)
     if (this.probe.fresh) {
       let sum = 0, n = 0
-      const v = this.probe.values, veil = Math.min(2 ** this.probe.at(0.006) * 0.62, 2 ** this.probe.at(0.5) * 0.5)
+      const v = this.probe.values, veil = Math.min(2 ** this.probe.at(0.006) * 0.48, 2 ** this.probe.at(0.5) * 0.5)
       for (let i = Math.floor(v.length * 0.08); i < v.length * 0.95; i++) { sum += Math.log2(Math.max(2 ** v[i]! - veil, 1e-7)); n++ }
       // the middle of the picture goes to a video grey, but bright walls and sand must keep their drawing
       const middle = Math.log2(key) - sum / n, top = Math.log2(1.02) - Math.log2(2 ** this.probe.at(0.985) - veil)
@@ -145,7 +145,7 @@ export class DayCamera {
     } else u.uGlow!.value = 0
     u.tIn!.value = picture.texture; (u.uWhite!.value as THREE.Vector3).copy(white); u.uExposure!.value = exposure; u.uVeil!.value = this.veil; u.uTime!.value = time
     const high = THREE.MathUtils.clamp(Math.log2(exposure / 2) / 3.5, 0, 1)
-    u.uNoise!.value = 0.011 + 0.085 * high * high; u.uColour!.value = 0.93 - 0.5 * high; u.uBlack!.value = 0.012 + 0.03 * high
+    u.uNoise!.value = 0.016 + 0.085 * high * high; u.uColour!.value = 0.93 - 0.5 * high; u.uBlack!.value = 0.012 + 0.03 * high
     this.out.draw(renderer, to)
   }
   dispose(): void { for (const t of this.glow) t.dispose() }

@@ -21,10 +21,12 @@ export interface Parts {
 export type LoadParts = (city: CityData, onProgress: (p: number) => void, phone: boolean) => Promise<Parts>
 
 /** `wide`: the largest picture, in dots across. `slices`: directions of the contact shade, 0 for none. A phone stays within the limits below */
-const LEVELS: Record<Quality, { shadow: number; samples: number; slices: number; steps: number; wide: number }> = {
+const LEVELS: Record<Quality | 'safe', { shadow: number; samples: number; slices: number; steps: number; wide: number }> = {
   high: { shadow: 4096, samples: 4, slices: 3, steps: 5, wide: 2560 },
   medium: { shadow: 3072, samples: 4, slices: 2, steps: 4, wide: 1760 },
   low: { shadow: 1536, samples: 2, slices: 0, steps: 3, wide: 1040 },
+  // ?quality=safe: no shadows and nothing that a weak chip could stumble over
+  safe: { shadow: 0, samples: 0, slices: 0, steps: 3, wide: 844 },
 }
 
 export class GameView implements View {
@@ -55,6 +57,7 @@ export class GameView implements View {
   private last = ''
   private time = 0
   private readonly casters: THREE.Mesh[] = []
+  private near = true
   /** what is still to be done while the menu stands */
   private readonly chores: Chore[] = []
   private choring = false
@@ -83,6 +86,8 @@ export class GameView implements View {
     this.camera.matrixAutoUpdate = true
     this.shadow = new SunShadow(this.level.shadow)
     this.shadow.know(city.buildings ?? [])
+    this.shadow.single = this.phone
+    if (this.strict && this.phone) this.count()
     this.warmth = new Warmth(import.meta.env.BASE_URL, (city.half ?? 600) + 60, this.phone ? 1024 : 2048)
     // files count up to six sevenths, the rest is for the shaders
     this.parts = await this.load(city, onProgress, this.phone)
@@ -116,10 +121,10 @@ export class GameView implements View {
   }
 
   private get level(): (typeof LEVELS)[Quality] {
-    const q = LEVELS[this.quality], e = this.ease
+    const q = LEVELS[this.quality] ?? LEVELS.low, e = this.ease
     // more than this a phone cannot show, and it has no memory for it
     const l = this.phone ? { ...q, shadow: Math.min(q.shadow, 2048), slices: Math.min(q.slices, 1), wide: Math.min(q.wide, 1366) } : q
-    return e === 0 ? l : { ...l, shadow: Math.max(1024, l.shadow * (e === 1 ? 0.75 : 0.5)), slices: Math.min(l.slices, Math.max(1, l.slices - e)), steps: Math.max(3, l.steps - e) }
+    return e === 0 || !l.shadow ? l : { ...l, shadow: Math.max(1024, l.shadow * (e === 1 ? 0.75 : 0.5)), slices: Math.min(l.slices, Math.max(1, l.slices - e)), steps: Math.max(3, l.steps - e) }
   }
 
   private make(): void {
@@ -165,7 +170,8 @@ export class GameView implements View {
     this.casters.length = 0
     this.scene.traverseVisible((o) => {
       const m = o as THREE.Mesh
-      if (m.isMesh && m.castShadow && m.customDepthMaterial) { m.layers.enable(CASTS); this.casters.push(m) }
+      // the shadow of a kerb is seen only from near by
+      if (m.isMesh && m.castShadow && m.customDepthMaterial) { const near = this.near || (m.material as THREE.Material).name !== 'ground'; if (near) { m.layers.enable(CASTS); this.casters.push(m) } else m.layers.disable(CASTS) }
     })
     return this.casters
   }
@@ -188,6 +194,13 @@ export class GameView implements View {
     c.updateProjectionMatrix()
   }
 
+  /** in test runs: triangles of this picture for every material */
+  private drawn: Map<string, number> | null = null
+  private count(): void {
+    const drawn = (this.drawn = new Map<string, number>()), r = this.renderer, direct = r.renderBufferDirect.bind(r), now = r.info.render
+    r.renderBufferDirect = (...a) => { const before = now.triangles; direct(...a); drawn.set(a[3].name, (drawn.get(a[3].name) ?? 0) + now.triangles - before) }
+  }
+
   /** one small piece of what is left from loading, every few pictures */
   private chore(): void {
     if (this.choring || this.still || this.frame % 4 || !this.chores.length) return
@@ -206,7 +219,7 @@ export class GameView implements View {
     this.time = state.time
     const now = `${thermal} ${state.timeOfDay}`, fresh = now !== this.last
     this.last = now
-    r.info.reset()
+    r.info.reset(); this.drawn?.clear()
     this.sky.set(r, state.timeOfDay as TimeOfDay)
     this.aim(state)
     shared.sfClouds.value.y = -state.time * 6.5; shared.sfClouds.value.z = -state.time * 2.6
@@ -217,6 +230,7 @@ export class GameView implements View {
     this.parts.update(state, this.camera, this.pixelsPerMetre)
 
     if (this.without === 'shadow') for (const m of shared.sfShadowM.value) m.makeScale(0, 0, 0).setPosition(9, 9, 0)
+    this.near = this.pixelsPerMetre(this.camera.position.distanceTo(this.spot)) > 10
     this.shadow.draw(r, this.scene, this.collect())
 
     const veil = shared.sfAirColor.value
@@ -243,7 +257,7 @@ export class GameView implements View {
     if (thermal) this.thermal.draw(r, picture, null, state.camera.mode === 'bhot', dt, this.frame, settle, this.effects.blind, state.time, shimmer, hold)
     else this.day.draw(r, picture, null, this.sky.white, this.sky.hour.gain, dt, state.time + this.frame * 0.013, settle, shimmer, this.sky.hour.key, hold)
     if (!this.still) this.pace.measure(r.getContext() as WebGL2RenderingContext)
-    if (this.strict && this.phone && r.info.render.triangles > 900_000) console.warn(`a picture of ${r.info.render.triangles} triangles in ${r.info.render.calls} calls`)
+    if (this.drawn && r.info.render.triangles > 900_000) console.warn(`a picture of ${r.info.render.triangles} triangles in ${r.info.render.calls} calls: ${[...this.drawn].sort((a, b) => b[1] - a[1]).slice(0, 7).map(([k, n]) => `${k} ${Math.round(n / 1000)}k`).join(', ')}`)
   }
 
   /** the numbers behind the picture, for tests */

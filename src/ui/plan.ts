@@ -19,10 +19,10 @@ export class Plan {
       const far = Math.hypot(p[0], p[1])
       if (far < reach) this.parts.push({ far, draw })
     }
-    for (const b of city.buildings) add(b.p, (c) => { line(c, b.p); c.closePath(); c.fillStyle = 'rgb(255 255 255 / .13)'; c.fill() })
+    for (const b of city.buildings) add(b.p, (c) => { line(c, b.p); c.closePath(); c.fillStyle = 'rgb(255 255 255 / .2)'; c.fill() })
     for (const l of city.lanes) {
       const wide = l.speed > 9
-      add(l.p, (c) => { line(c, l.p); c.lineWidth = wide ? 2.6 : 1.4; c.strokeStyle = `rgb(255 255 255 / ${wide ? 0.42 : 0.24})`; c.stroke() })
+      add(l.p, (c) => { line(c, l.p); c.lineWidth = wide ? 2.6 : 1.4; c.strokeStyle = `rgb(255 255 255 / ${wide ? 0.6 : 0.36})`; c.stroke() })
     }
     this.parts.sort((a, b) => a.far - b.far)
     this.size()

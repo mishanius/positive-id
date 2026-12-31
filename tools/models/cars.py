@@ -41,6 +41,11 @@ LEVELS = (7000, 1800, 380, 90)
 
 # ------------------------------------------------------------------------------------------------ reading a source
 
+def strict(path, data):
+    """json that every browser reads (no NaN), beside its place and then moved"""
+    text = json.dumps(data, indent=1, allow_nan=False); open(path + '.tmp', 'w').write(text); os.replace(path + '.tmp', path)
+
+
 def fetch(i):
     p = f'{CACHE}/objaverse/glb/{i}.glb'
     if not os.path.exists(p):
@@ -224,6 +229,19 @@ def inside(soup, c):
     return s.done()
 
 
+def look_through(colour, fine, seats, plain):
+    """what somebody who looks down through a window sees: for every point of the picture that is glass one line into the car, onto the seats"""
+    tree = BVHTree.FromPolygons(seats.p.reshape(-1, 3).tolist(), np.arange(len(seats.p) * 3).reshape(-1, 3).tolist()); g = np.cross(seats.p[:, 1] - seats.p[:, 0], seats.p[:, 2] - seats.p[:, 0]); g /= np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-9); tint = np.array([plain[n] for n in seats.names])[seats.mat]; top = fine.p[fine.cls == GLASS][..., 1].max()
+    for i in np.flatnonzero(fine.cls == GLASS):
+        q = fine.uv[i] * (SIZE, -SIZE) + (0, SIZE); lo, hi = np.floor(q.min(0)).astype(int) - 3, np.ceil(q.max(0)).astype(int) + 3; x, y = np.meshgrid(np.arange(max(lo[0], 0), min(hi[0], SIZE)), np.arange(max(lo[1], 0), min(hi[1], SIZE))); T = np.array([q[1] - q[0], q[2] - q[0]]).T
+        if abs(np.linalg.det(T)) < 1e-6: continue
+        w = np.linalg.solve(T, np.stack([x.ravel() + .5 - q[0, 0], y.ravel() + .5 - q[0, 1]])); ok = (w[0] > -.12) & (w[1] > -.12) & (w.sum(0) < 1.12); w = np.stack([1 - w.sum(0), w[0], w[1]], 1)[ok]; P, N = w @ fine.p[i], w @ fine.n[i]
+        for px, py, o, n in zip(x.ravel()[ok], y.ravel()[ok], P, N):
+            d = -n / max(np.linalg.norm(n), 1e-6) * .75 + (0, -.55, 0); d /= np.linalg.norm(d); hit = tree.ray_cast(Vector(o + d * .02), Vector(d)); light = .012
+            if hit[0] is None: colour[py, px] = light; continue
+            m = g[hit[2]]; m = m * -np.sign(m @ d); deep = top - hit[0].y; colour[py, px] = .008 + tint[hit[2]] * (.3 + .7 * max(m[1], 0)) * math.exp(-1.6 * max(deep - .25, 0)) * .75
+
+
 def surface(tree, tri, x, y, front):
     """where a line along z at x, y meets the body from outside"""
     o = Vector((x, -(9 if front else -9), y)); hit = tree.ray_cast(o, Vector((0, 1 if front else -1, 0))); return None if hit[0] is None else -hit[0].y
@@ -269,19 +287,16 @@ def visible(soup, tree):
     return out
 
 
-def bake(o, pictures, kind, image, extra=None):
+def bake(o, pictures, kind, image):
     """one bake of object `o` into `image`; `pictures`: material -> linear picture for an emission bake"""
     for i, m in enumerate(o.data.materials):
         m.use_nodes = True; t = m.node_tree; t.nodes.clear(); out = t.nodes.new('ShaderNodeOutputMaterial')
-        if kind == 'EMIT' or kind == 'COMBINED':
-            sh = t.nodes.new('ShaderNodeEmission' if kind == 'EMIT' else 'ShaderNodeBsdfTransparent' if extra and extra[i] else 'ShaderNodeBsdfDiffuse')
-            if not (kind == 'COMBINED' and extra and extra[i]):
-                n = t.nodes.new('ShaderNodeTexImage'); n.image = pictures[i]; uv = t.nodes.new('ShaderNodeUVMap'); uv.uv_map = 'source'; t.links.new(uv.outputs[0], n.inputs[0]); t.links.new(n.outputs[0], sh.inputs[0])
+        if kind == 'EMIT': sh = t.nodes.new('ShaderNodeEmission'); n = t.nodes.new('ShaderNodeTexImage'); n.image = pictures[i]; uv = t.nodes.new('ShaderNodeUVMap'); uv.uv_map = 'source'; t.links.new(uv.outputs[0], n.inputs[0]); t.links.new(n.outputs[0], sh.inputs[0])
         else: sh = t.nodes.new('ShaderNodeBsdfDiffuse')
         t.links.new(sh.outputs[0], out.inputs[0]); n = t.nodes.new('ShaderNodeTexImage'); n.image = image; t.nodes.active = n
     for x in bpy.context.selected_objects: x.select_set(False)
     o.select_set(True); bpy.context.view_layer.objects.active = o; o.data.uv_layers.active = o.data.uv_layers['atlas']
-    bpy.context.scene.cycles.samples = dict(EMIT=1, AO=40, COMBINED=48)[kind]; bpy.ops.object.bake(type=kind, margin=5, use_clear=True)
+    bpy.context.scene.cycles.samples = dict(EMIT=1, AO=40)[kind]; bpy.ops.object.bake(type=kind, margin=5, use_clear=True)
     a = np.zeros(SIZE * SIZE * 4, np.float32); image.pixels.foreach_get(a); return a.reshape(SIZE, SIZE, 4)[::-1, :, :3].copy()
 
 
@@ -371,13 +386,14 @@ def make(name, c):
     if name not in ('scooter', 'bus'):
         body = BVHTree.FromPolygons(to_blender(soup.p).reshape(-1, 3).tolist(), np.arange(len(soup.p) * 3).reshape(-1, 3).tolist())
         down = lambda x, z: (lambda h: None if h[0] is None else np.array([h[0].x, h[0].z, -h[0].y]))(body.ray_cast(Vector((x, -z, 6)), Vector((0, 0, -1))))
-        pane = soup.p[(soup.cls == GLASS) & (soup.n[..., 2].mean(1) > .25)].reshape(-1, 3); foot, head = pane[:, 2].max(), pane[pane[:, 1] > np.percentile(pane[:, 1], 97)][:, 2].mean()
+        pane = soup.p[(soup.cls == GLASS) & (soup.n[..., 2].mean(1) > .25)].reshape(-1, 3); foot, head = pane[:, 2].max(), pane[pane[:, 1] >= np.percentile(pane[:, 1], 97)][:, 2].mean()
         for x0, x1 in ((.62, .1), (-.02, -.54)):                  # lying on the foot of the windscreen
             line = [down(x0 + (x1 - x0) * t, foot - (.05 + .13 * t) * (1 if c['kind'] not in ('van', 'truck') else .5)) for t in np.linspace(0, 1, 5)]
             for a, b in zip(line, line[1:]):
                 if a is not None and b is not None and abs(a[1] - b[1]) < .12: p, n = tube(a + (0, .014, .004), b + (0, .014, .004), .011, 4); soup_add(soup, p, n, 'wiper', PIPE + 2)
         rear = soup.p[(soup.cls == GLASS) & (soup.n[..., 2].mean(1) < -.2)].reshape(-1, 3); top = soup.p[np.abs(soup.p[..., 0]).max(1) < .3][..., 1].max()
-        if c['kind'] in ('hatchback', 'sedan', 'suv', 'taxi') and len(rear): back = rear[rear[:, 1] > np.percentile(rear[:, 1], 95)][:, 2].mean(); roof = [round(float(back) + .22, 2), round(float(head) - .12, 2), .46, round(float(top) - .16, 2)]
+        if c['kind'] in ('hatchback', 'sedan', 'suv', 'taxi') and len(rear): back = rear[rear[:, 1] >= np.percentile(rear[:, 1], 95)][:, 2].mean(); roof = [round(float(back) + .22, 2), round(float(head) - .12, 2), .46, round(float(top) - .16, 2)]
+        if roof and roof[1] - roof[0] < .5: roof = None
         if c['kind'] in ('hatchback', 'sedan', 'suv') and roof:
             q = down(0, roof[0] - .1)
             if q is not None: z = q[2]; y = q[1]; f = np.array([[(-.022, y - .01, z + .09), (.022, y - .01, z + .09), (0, y + .062, z - .07)], [(.022, y - .01, z + .09), (.018, y - .01, z - .085), (0, y + .062, z - .07)], [(-.018, y - .01, z - .085), (-.022, y - .01, z + .09), (0, y + .062, z - .07)], [(.018, y - .01, z - .085), (-.018, y - .01, z - .085), (0, y + .062, z - .07)]]); g = np.cross(f[:, 1] - f[:, 0], f[:, 2] - f[:, 0]); g /= np.linalg.norm(g, axis=1, keepdims=True); soup_add(soup, f, np.repeat(g[:, None], 3, 1), 'fin', PIPE + 2)
@@ -411,19 +427,14 @@ def make(name, c):
     o.data.uv_layers.new(name='atlas'); o.data.uv_layers.active = o.data.uv_layers['atlas']; o.select_set(True); bpy.context.view_layer.objects.active = o
     bpy.ops.object.mode_set(mode='EDIT'); bpy.ops.mesh.select_all(action='SELECT'); bpy.ops.uv.smart_project(angle_limit=math.radians(62), island_margin=.0025, correct_aspect=False, scale_to_bounds=False); bpy.ops.uv.average_islands_scale(); bpy.ops.uv.pack_islands(rotate=True, margin=.0025, shape_method='CONCAVE'); bpy.ops.object.mode_set(mode='OBJECT')
     fine = soup_of(o, every.names)
-    plain = {'plate': (.78, .55, .03), 'pipe': (.12, .11, .1), 'sign': (.85, .62, .03), 'seat': (.2, .19, .175), 'rest': (.15, .145, .135), 'dash': (.045, .045, .048), 'floor': (.03, .03, .03), 'wiper': (.012, .012, .012), 'fin': (.03, .03, .032)}
+    plain = {'plate': (.78, .55, .03), 'pipe': (.12, .11, .1), 'sign': (.85, .62, .03), 'seat': (.22, .21, .19), 'rest': (.17, .165, .15), 'dash': (.045, .045, .048), 'floor': (.03, .03, .03), 'wiper': (.012, .012, .012), 'fin': (.03, .03, .032)}
     ready = prepare(mats, [m for m in every.names if m not in plain], c); ready.update({k: (np.ones((4, 4, 3), np.float32) * np.array(v, np.float32), np.zeros((4, 4), np.float32)) for k, v in plain.items()})
     target = bpy.data.images.new('t', SIZE, SIZE, float_buffer=True, is_data=True); pics = {m: picture(m, ready[m][0]) for m in ready}; masks = {m: picture(m + ' mask', ready[m][1]) for m in ready}
     colour = bake(o, [pics[m] for m in every.names], 'EMIT', target); mask = bake(o, [masks[m] for m in every.names], 'EMIT', target)[..., 0]
     is_glass = [1. if any((every.cls == GLASS) & (every.mat == i)) else 0. for i in range(len(every.names))]; ones = [picture(f'g{i}', np.full((2, 2, 3), v)) for i, v in enumerate(is_glass)]; window = bake(o, ones, 'EMIT', target)[..., :1]
     rest = mesh_of('rest', every, ~keep); rest.data.materials.append(bpy.data.materials.new('r')); rest.data.polygons.foreach_set('material_index', np.zeros(len(rest.data.polygons), np.int32)); bpy.ops.mesh.primitive_plane_add(size=60); ground = bpy.context.object
     shade = bake(o, None, 'AO', target).mean(2, keepdims=True)
-    if any(is_glass) and name != 'scooter':
-        seats = inside(soup, c); so = mesh_of('seats', seats)
-        for m in seats.names:
-            b = bpy.data.materials.new('in ' + m); b.use_nodes = True; b.node_tree.nodes['Principled BSDF'].inputs['Base Color'].default_value = (*plain[m], 1); b.node_tree.nodes['Principled BSDF'].inputs['Roughness'].default_value = .9; so.data.materials.append(b)
-        rest.hide_render = True; sc.world.node_tree.nodes['Background'].inputs[1].default_value = 1.0; seen = bake(o, [pics[m] for m in every.names], 'COMBINED', target, is_glass)
-        colour = np.where(window > .5, .010 + .75 * np.clip(seen, 0, .3), colour)
+    if any(is_glass) and name != 'scooter': look_through(colour, fine, inside(soup, c), plain)
     final = colour * np.where(window > .5, 1, .22 + .78 * shade); Image.fromarray((np.clip(srgb(final), 0, 1) * 255 + .5).astype(np.uint8)).save(f'{OUT}/{name}.webp.tmp', 'WEBP', quality=80, method=6); os.replace(f'{OUT}/{name}.webp.tmp', f'{OUT}/{name}.webp')
     # ---- levels
     names = every.names; is_wheel = fine.cls == WHEEL; hood = None
@@ -496,5 +507,5 @@ if __name__ == '__main__':
             d = json.load(open(f)); k = d.pop('kind')
             if k in kinds: kinds[k].setdefault('variants', []).append(d)
             else: kinds[k] = d
-        json.dump({'kinds': kinds}, open(f'{OUT}/vehicles.json.tmp', 'w'), indent=1); os.replace(f'{OUT}/vehicles.json.tmp', f'{OUT}/vehicles.json'); print('vehicles.json', list(kinds), round(sum(os.path.getsize(f'{OUT}/{f}') for f in os.listdir(OUT)) / 1e6, 2), 'MB')
-    else: json.dump(make(args[0], CARS[args[0]]), open(f'{CACHE}/car_{args[0]}.json', 'w'))
+        strict(f'{OUT}/vehicles.json', {'kinds': kinds}); print('vehicles.json', list(kinds), round(sum(os.path.getsize(f'{OUT}/{f}') for f in os.listdir(OUT)) / 1e6, 2), 'MB')
+    else: strict(f'{CACHE}/car_{args[0]}.json', make(args[0], CARS[args[0]]))

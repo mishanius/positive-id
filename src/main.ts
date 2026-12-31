@@ -47,8 +47,8 @@ const page = document.querySelector<HTMLElement>('#hud')!, hud = new Hud(page, {
 
 // ------------------------------------------------------------------------------------------ quality and the size of the picture
 
-/** the picture for a phone that closed the page: nothing that costs memory */
-const LIGHT: Quality = 'low'
+/** the picture for a phone that closed the page: no shadows, no extra passes, fewer dots. It is not in the settings, so the contract does not know it */
+const LIGHT = 'safe' as Quality
 let greeted = false
 function choose(q: Quality | 'auto'): void {
   const quality = query.get('quality') as Quality | null ?? (guard.safe ? LIGHT : q === 'auto' ? (phone ? 'low' : 'high') : q)

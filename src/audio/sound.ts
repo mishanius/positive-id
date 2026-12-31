@@ -32,8 +32,8 @@ export class Sound {
     // Safari before 18.4 cannot read Ogg
     const kind = new Audio().canPlayType('audio/ogg; codecs=opus') ? 'ogg' : 'mp3'
     this.file = fetch(`${import.meta.env.BASE_URL}sounds/sounds.${kind}?${VERSION}`).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null)
-    // a soft click for every button; the capture phase sees them all, whatever they do with the event
-    addEventListener('click', (e) => { this.unlock(); if ((e.target as Element | null)?.closest?.('button, label')) this.play('press') }, true)
+    // a soft click for every button of the menus; the capture phase sees them all, whatever they do with the event
+    addEventListener('click', (e) => { this.unlock(); if ((e.target as Element | null)?.closest?.('.menu button, .menu label')) this.play('press') }, true)
     // after a call or in another tab the system stops the sound: the next touch brings it back
     addEventListener('touchend', () => this.unlock(), true)
     document.addEventListener('visibilitychange', () => { const c = this.context; if (c && document.hidden) void c.suspend().catch(() => {}); else if (c && this.on) void c.resume().catch(() => {}) })

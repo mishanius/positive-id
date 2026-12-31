@@ -42,6 +42,8 @@ export function fingers(own: HTMLElement, playing: () => boolean, on: HudActions
   }, { passive: false })
 
   const up = (e: TouchEvent): void => {
+    // in full screen Chrome sends the start of a touch as "cannot be cancelled": then the click after it is stopped here
+    if (playing() && e.cancelable) e.preventDefault()
     let last: { x: number; y: number } | undefined
     for (const t of e.changedTouches) if (down.has(t.identifier)) { last = { x: t.clientX, y: t.clientY }; down.delete(t.identifier) }
     if (last && !down.size && tap && e.type === 'touchend' && playing() && e.timeStamp - since < 350) {
@@ -50,6 +52,6 @@ export function fingers(own: HTMLElement, playing: () => boolean, on: HudActions
     }
     if (!down.size) tap = false
   }
-  addEventListener('touchend', up)
+  addEventListener('touchend', up, { passive: false })
   addEventListener('touchcancel', up)
 }

@@ -65,6 +65,8 @@ export class SunShadow {
 
   /** the fine map is good enough for everything in the picture */
   private alone = false
+  /** a phone has no memory for a second one and takes it as it is */
+  single = false
 
   /** nothing in the city is higher */
   roof = 150
@@ -99,10 +101,14 @@ export class SunShadow {
     return top
   }
 
-  constructor(size: number) { this.fine = new Map(size); this.wide = new Map(size / 2) }
+  /** no shadows at all: the last way for a machine that can do nothing else */
+  private off = false
+
+  constructor(size: number) { this.off = size === 0; this.fine = new Map(size || 256); this.wide = new Map((size || 256) / 2) }
 
   setSize(size: number): void {
-    if (size === this.fine.size) return
+    this.off = size === 0
+    if (!size || size === this.fine.size) return
     for (const m of [this.fine, this.wide]) { m.target.depthTexture?.dispose(); m.target.dispose() }
     this.fine = new Map(size); this.wide = new Map(size / 2)
   }
@@ -143,7 +149,7 @@ export class SunShadow {
     }
     const top = this.highest()
     this.bounds(camera, -2, top, b)
-    this.alone = field > 260 || Math.max(b[1]! - b[0]!, b[3]! - b[2]!) / this.fine.size < (1.5 * field * steep) / lines
+    this.alone = this.single || field > 260 || Math.max(b[1]! - b[0]!, b[3]! - b[2]!) / this.fine.size < (1.5 * field * steep) / lines
     if (this.alone) span(-2, top, this.fine)
     else {
       span(Math.max(y - Math.min(3 + field * 0.1, 40), -2), Math.min(y + Math.max(5, field * 0.3), this.roof), this.fine)
@@ -152,6 +158,7 @@ export class SunShadow {
     }
     this.fine.aim(right, up, sun, shared.sfShadowM.value[0]!, shared.sfShadowP.value[0]!)
     if (this.alone) shared.sfShadowM.value[1]!.makeScale(0, 0, 0).setPosition(9, 9, 0)
+    if (this.off) shared.sfShadowM.value[0]!.copy(shared.sfShadowM.value[1]!.makeScale(0, 0, 0).setPosition(9, 9, 0))
     shared.sfShadowAxes.value.set(right.x, right.y, right.z, up.x, up.y, up.z, sun.x, sun.y, sun.z)
     shared.sfShadowA.value = this.fine.target.depthTexture
     shared.sfShadowB.value = (this.alone ? this.fine : this.wide).target.depthTexture
@@ -163,6 +170,7 @@ export class SunShadow {
 
   /** `casters`: every mesh that throws a shadow; they wear their shadow material while they are drawn from the sun */
   draw(renderer: THREE.WebGLRenderer, scene: THREE.Scene, casters: THREE.Mesh[]): void {
+    if (this.off) return
     const worn = casters.map((m) => m.material)
     for (const m of casters) m.material = m.customDepthMaterial!
     for (const m of this.alone ? [this.fine] : [this.fine, this.wide]) {

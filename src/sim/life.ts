@@ -106,7 +106,7 @@ export class Life {
     while (crowd.list.length < mood.people) {
       const home = this.hearts.length && rng.chance(0.35 + 0.6 * mood.gathered) ? rng.int(this.hearts.length) : -1, node = this.somewhere(home)
       const x = walks.x[node], z = walks.z[node], p = this.create(x, z, home), left = mood.people - crowd.list.length, r = rng.next()
-      if (r < 0.13 && left >= 2) {
+      if (r < 0.13 && left >= 2 && this.calm(x, z)) {
         // people who already stand and talk
         const more = rng.chance(0.35) ? 2 : 1, group = [p]
         for (let i = 0; i < more; i++) group.push(this.create(x + rng.range(-1, 1), z + rng.range(-1, 1), home))
@@ -116,13 +116,19 @@ export class Life {
       }
       if (r < 0.21 && !mood.night && !BULKY.has(p.prop) && this.sitDown(p)) continue
       if (r < 0.31) { this.goInside(p); p.until = rng.range(0, 50); continue }
-      if (r < 0.37) { this.pause(p, rng.range(3, 25)); continue }
+      if (r < 0.37 && this.calm(x, z)) { this.pause(p, rng.range(3, 25)); continue }
       if (r < 0.55 && left >= 1) this.pair(p, this.create(x + 0.7, z, home))
       this.choose(p)
       this.along(p)
       const m = crowd.list[p.mate]
       if (m) { m.x = p.x + 0.4; m.z = p.z + 0.4; m.heading = p.heading; m.leg = p.leg; this.copyLeg(p, m) }
     }
+  }
+
+  /** A place where one can stand and talk: no street within two steps. */
+  private calm(x: number, z: number): boolean {
+    for (const [a, b] of [[0, 0], [1.2, 0], [-1.2, 0], [0, 1.2], [0, -1.2]]) if (this.world.ground.layer(x + a, z + b) === 'asphalt') return false
+    return true
   }
 
   private copyLeg(p: Person, m: Person): void { m.ax = p.ax; m.az = p.az; m.bx = p.bx; m.bz = p.bz; m.kind = p.kind }
@@ -337,7 +343,10 @@ export class Life {
       else if (o.doing === 'walk' && o.kind !== 1 && o.zebra < 0 && o.mate < 0 && d < near && this.time - o.rested > 20) { other = o; near = d }
     })
     if (talking.length === 2) this.gather([...talking, p], (talking[0].endX + talking[1].endX) / 2, (talking[0].endZ + talking[1].endZ) / 2, this.rng.range(12, 40))
-    else if (other) { const o = other as Person; this.gather([p, o], (p.x + o.x) / 2, (p.z + o.z) / 2, this.rng.range(10, 45)) }
+    else if (other) {
+      const o = other as Person, x = (p.x + o.x) / 2, z = (p.z + o.z) / 2
+      if (this.calm(x, z)) this.gather([p, o], x, z, this.rng.range(10, 45))
+    }
   }
 
   private arrive(p: Person): void {
@@ -347,7 +356,7 @@ export class Life {
     else if (p.goal === BUS) { p.doing = rng.chance(0.4) ? 'phone' : 'stand'; p.want = 0; p.until = this.time + rng.range(20, 70); p.face = (this.stops[p.goalIndex]?.heading ?? p.heading) + rng.range(-0.6, 0.6) }
     else if (p.goal === CAR) this.board(p)
     else if (p.goal === SPOT) this.pause(p, rng.range(5, 35))
-    else if (rng.chance(0.3)) this.pause(p, rng.range(4, 15))
+    else if (rng.chance(0.3) && this.calm(p.x, p.z)) this.pause(p, rng.range(4, 15))
     else this.choose(p)
   }
 

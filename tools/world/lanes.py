@@ -19,10 +19,12 @@ from roads import Arm, Net
 EDGE = HALF + 67.0       # where the lanes turn back: still on the detailed ground
 SPEED = {9: 22.0, 8: 18.0, 7: 13.9, 6: 11.0, 5: 12.5, 4: 9.7, 3: 8.6, 2: 5.5, 1: 4.2}
 STEP = math.radians(8)
+ROOM = 2.2               # two cars need this much between the middle of their ways
+SHORT = 7.0              # a piece of street shorter than this holds no waiting car
 
 
 class Lane:
-    __slots__ = ('pts', 'width', 'speed', 'next', 'kind', 'gives', 'arm', 'index', 'rank', 'id', 'node', 'source', 'target', 'uturn')
+    __slots__ = ('pts', 'width', 'speed', 'next', 'kind', 'gives', 'arm', 'index', 'rank', 'id', 'node', 'source', 'target', 'uturn', 'full', 'cut')
 
     def __init__(self, pts, width, speed, kind, arm=None, index=0, rank=0, node=None):
         self.pts, self.width, self.speed, self.kind = np.asarray(pts, float), width, speed, kind
@@ -290,7 +292,8 @@ def build(net: Net, allowed, walls, crossings=()) -> list[Lane]:
                 need = max(need, 3.0)
         return min(max(min(need, 22.0), zebra(arm, start)), 0.42 * arm.line.length)
 
-    lanes: list[Lane] = []
+    plain: list[Lane] = []      # the lanes of the streets; the ways through the junctions are laid between them
+    ways: list[Lane] = []
     of: dict[int, list[Lane]] = {}
     for a in live:
         r = a.road
@@ -303,15 +306,24 @@ def build(net: Net, allowed, walls, crossings=()) -> list[Lane]:
         for i in range(n):  # 0 is the lane next to the middle of the road
             right = (i + 0.5) * w if not r.oneway else (i + 0.5 - n / 2) * w
             line = LineString(beside(centre, right))
-            line = substring(line, min(t0, 0.45 * line.length), max(line.length - t1, 0.55 * line.length))
-            kind = 'roundabout' if r.ring else 'lane'
             top = SPEED[r.rank] if not r.ring else min(8.0, SPEED[r.rank])
-            pts = shapely.get_coordinates(shapely.simplify(line, 0.03))
-            lane = Lane(pts, round(w, 2), top, kind, a, i, r.rank + (0.5 if r.ring else 0))
-            if r.ring:
-                lane.speed = turn_speed(pts, top)
+            lane = Lane(line.coords, round(w, 2), top, 'roundabout' if r.ring else 'lane', a, i, r.rank + (0.5 if r.ring else 0))
+            lane.full, lane.cut = line, (min(t0, 0.45 * line.length), min(t1, 0.45 * line.length))
             of[id(a)].append(lane)
-            lanes.append(lane)
+            plain.append(lane)
+    more = {id(a): [0.0, 0.0] for a in live}        # what all lanes of an arm lose in addition, at the start and at the end
+
+    def lay() -> None:
+        for l in plain:
+            size, (c0, c1), (m0, m1) = l.full.length, l.cut, more[id(l.arm)]
+            left = size - c0 - c1
+            spare = left - min(3.0, left)
+            if m0 + m1 > spare:
+                m0, m1 = m0 * spare / (m0 + m1), m1 * spare / (m0 + m1)
+            l.pts = shapely.get_coordinates(shapely.simplify(substring(l.full, c0 + m0, size - c1 - m1), 0.03))
+            l.next = []
+            if l.kind == 'roundabout':
+                l.speed = turn_speed(l.pts, l.speed)
 
     def join(x: Lane, y: Lane, node, around_edge=False):
         d0, d1 = x.pts[-1] - x.pts[-2], y.pts[1] - y.pts[0]
@@ -327,19 +339,34 @@ def build(net: Net, allowed, walls, crossings=()) -> list[Lane]:
         pts = smooth(pts)
         both_ring = x.kind == 'roundabout' and y.kind == 'roundabout'
         t = Lane(pts, min(x.width, y.width), turn_speed(pts, max(x.speed, y.speed) if both_ring else min(max(x.speed, y.speed), 12.5)),
-                 'roundabout' if both_ring else 'turn', None, x.index, x.rank, node)
+                 'roundabout' if both_ring else 'turn', None, x.index, x.rank, frozenset() if node is None else frozenset([node]))
         t.source, t.target, t.uturn = x, y, around_edge
         x.next.append(t)
         t.next.append(y)
-        lanes.append(t)
+        ways.append(t)
 
-    for a in live:
+    def connect() -> None:
+        ways.clear()
+        for a in live:
+            lead_on(a)
+        # every lane is reached from somewhere: a lane left out takes cars from where its neighbour gets them
+        fed = {id(l.target): l for l in ways}
+        for a in live:
+            for y in of[id(a)]:
+                if id(y) not in fed:
+                    sister = min((z for z in of[id(a)] if id(z) in fed), key=lambda z: abs(z.index - y.index), default=None)
+                    if sister is not None:
+                        t = fed[id(sister)]
+                        join(t.source, y, next(iter(t.node), None), t.uturn)
+                        fed[id(y)] = ways[-1]
+
+    def lead_on(a: Arm) -> None:
         mine = of[id(a)]
         if id(a) in back:
             other = of[id(back[id(a)])]
             for x in mine:
                 join(x, other[min(x.index, len(other) - 1)], a.b, True)
-            continue
+            return
         d = a.pts[-1] - a.pts[-2]
         ways_on = []
         for b in follow(a):
@@ -370,17 +397,72 @@ def build(net: Net, allowed, walls, crossings=()) -> list[Lane]:
             if not x.next:
                 near = min((y for y in mine if y.next), key=lambda y: abs(y.index - x.index))
                 join(x, near.next[0].target, a.b)
-    # every lane is reached from somewhere: a lane left out takes cars from where its neighbour gets them
-    fed = {id(l.target): l for l in lanes if l.target is not None}
-    for a in live:
-        mine = of[id(a)]
-        for y in mine:
-            if id(y) not in fed:
-                sister = min((z for z in mine if id(z) in fed), key=lambda z: abs(z.index - y.index), default=None)
-                if sister is not None:
-                    t = fed[id(sister)]
-                    join(t.source, y, t.node, t.uturn)
-                    fed[id(y)] = lanes[-1]
+    def melt() -> list[Lane]:
+        """A piece of street too short for a waiting car belongs to the junction: the ways into it and out of it become one.
+        Returns the lanes that stay."""
+        gone = set()
+        for l in plain:
+            a = l.arm
+            if (l.kind != 'lane' or l.line.length >= SHORT or a.a is None or a.b is None or id(a) in back or a.a in ends or a.b in ends
+                    or a.twin is not None and id(a.twin) in back):
+                continue
+            into, on = [w for w in ways if w.target is l], list(l.next)
+            fresh = []
+            for i in into:
+                made = []
+                for o in on:
+                    x, y = i.source, o.target
+                    pts = smooth(np.vstack([i.pts, l.pts[1:], o.pts[1:]]))
+                    t = Lane(pts, min(x.width, y.width), turn_speed(pts, min(max(x.speed, y.speed), 12.5)), 'turn', None, x.index, x.rank, i.node | o.node)
+                    t.source, t.target = x, y
+                    t.next.append(y)
+                    u, v = pts[1] - pts[0], pts[-1] - pts[-2]
+                    made.append((u @ v > -0.85 * np.hypot(*u) * np.hypot(*v), t))
+                good = [t for forward, t in made if forward] or [t for _, t in made]       # turning back only where nothing else is left
+                i.source.next = [w for w in i.source.next if w is not i] + good
+                fresh += good
+            ways[:] = [w for w in ways if w.target is not l and w.source is not l] + fresh
+            gone.add(id(l))
+        return [l for l in plain if id(l) not in gone]
+
+    def own(l: Lane, w: Lane) -> bool:
+        """Ways that may touch: neighbours in one street, and what begins or ends in it."""
+        return w.arm is l.arm if w.arm is not None else w.source.arm is l.arm or w.target.arm is l.arm
+
+    def make_room(stay: list[Lane]) -> bool:
+        """Lanes that lie in the way of others end farther from the junction. True when one has moved."""
+        everything, moved = stay + ways, False
+        shapes = [w.line for w in everything]
+        tree = shapely.STRtree(shapes)
+        want = {}
+        for i, l in enumerate(stay):
+            if l.kind == 'roundabout':      # the ring stays, the streets make room for it
+                continue
+            for j in tree.query(shapes[i], predicate='dwithin', distance=ROOM):
+                if j == i or own(l, everything[j]):
+                    continue
+                near = shapes[i].intersection(shapes[j].buffer(ROOM + 0.05))
+                s = [shapes[i].project(Point(q)) for q in shapely.get_coordinates(near)]
+                size, key = shapes[i].length, id(l.arm)
+                if not s:
+                    continue
+                if (min(s) + max(s)) / 2 < size / 2:
+                    want[key, 0] = max(want.get((key, 0), 0.0), max(s) + 0.2)
+                else:
+                    want[key, 1] = max(want.get((key, 1), 0.0), size - min(s) + 0.2)
+        for (key, end), length in want.items():
+            if more[key][end] < 60:
+                more[key][end] += length
+                moved = True
+        return moved
+
+    for _ in range(12):
+        lay()
+        connect()
+        stay = melt()
+        if not make_room(stay):
+            break
+    lanes = stay + ways
     give_way(lanes)
     for i, l in enumerate(lanes):
         l.id = i
@@ -396,14 +478,20 @@ def give_way(lanes: list[Lane]) -> None:
         return (-int(l.source.kind == 'roundabout'), -l.source.rank, bent, -l.source.index, round(l.pts[0][0], 1), round(l.pts[0][1], 1))
 
     ranked = sorted((l for l in lanes if l.source is not None), key=order)
+    rings = [l for l in lanes if l.source is None and l.kind == 'roundabout']
+    for l in ranked:      # whoever comes in from a street waits for the ring, also for the piece before
+        if l.source.kind != 'roundabout':
+            line = l.line
+            l.gives += [r for r in rings if r is not l.target and r.line.distance(line) < 2.4]
     tree = shapely.STRtree([l.line for l in ranked])
     for i, l in enumerate(ranked):
         for j in sorted(tree.query(l.line, predicate='dwithin', distance=2.4)):
             first = ranked[j]
             if j >= i or first.source is l.source or first.target is l.source or l.target is first.source:
                 continue
-            l.gives.append(first)
+            if first not in l.gives:
+                l.gives.append(first)
             ring = first.source.kind == 'roundabout' and l.source.kind != 'roundabout'
-            wider = first.source.rank > l.source.rank and first.kind != 'roundabout' and first.node == l.node
+            wider = first.source.rank > l.source.rank and first.kind != 'roundabout' and first.node & l.node
             if (ring or wider) and first.source not in l.gives:
                 l.gives.append(first.source)

@@ -1,4 +1,4 @@
-/** The sea: slow swell, foam where it breaks on the beach, the sun's glitter; a calm cool plain for the thermal camera. */
+/** The sea: slow swell, foam where it breaks on the beach, the sun's glitter; a calm cool plain for the thermal camera. And the still, murky water of lakes. */
 import * as THREE from 'three'
 import type { CityData } from '../contracts.ts'
 import { surfaceMaterial } from './surface.ts'
@@ -27,14 +27,19 @@ export class Water {
   private constructor(readonly object: THREE.Object3D) {}
 
   static async load(data: CityData, base: string): Promise<Water | null> {
-    const layer = data.ground?.find((g) => g.layer === 'water')
-    if (!layer) return null
+    // the first is the sea, the others are lakes and canals
+    const layers = data.ground?.filter((g) => g.layer === 'water') ?? []
+    if (!layers.length) return null
     const file = await (await fetch(`${base}world/ground.bin`)).arrayBuffer()
-    const position = new Float32Array(file, layer.vertexByte, layer.vertices * 3), index = new Uint32Array(file, layer.indexByte, layer.indices)
-    const geometry = new THREE.BufferGeometry()
-    geometry.setAttribute('position', new THREE.BufferAttribute(position, 3))
-    geometry.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(position.length).map((_, i) => (i % 3 === 1 ? 1 : 0)), 3))
-    geometry.setIndex(new THREE.BufferAttribute(index, 1))
+    // copies: otherwise the whole file would stay in memory because of these few numbers
+    const shapes = layers.map((g, k) => {
+      const position = new Float32Array(file, g.vertexByte, g.vertices * 3).slice(), geometry = new THREE.BufferGeometry()
+      geometry.setAttribute('position', new THREE.BufferAttribute(position, 3))
+      geometry.setAttribute('normal', new THREE.BufferAttribute(new Int8Array(position.length).map((_, i) => (i % 3 === 1 ? 127 : 0)), 3, true))
+      geometry.setAttribute('color', new THREE.BufferAttribute(new Uint8Array(position.length).fill(k ? 0 : 255), 3, true))
+      geometry.setIndex(new THREE.BufferAttribute(new Uint32Array(file, g.indexByte, g.indices).slice(), 1))
+      return geometry
+    }), sea = shapes[0]!, position = sea.attributes.position!.array as Float32Array, index = sea.index!.array as Uint32Array
     const { material } = surfaceMaterial({
       name: 'sea', world: true, uniforms: { tShore: { value: shoreOf(position, index) } },
       fragmentHead: /* glsl */ `
@@ -43,6 +48,11 @@ export class Water {
         /* slope of a train of waves: direction, length in metres, height in metres */
         vec2 wave(vec2 p, vec2 d, float l, float h, float bend) { float k = 6.2831853 / l, a = dot(p, d) * k - sqrt(9.81 * k) * sfTime + bend; return d * k * h * cos(a) * exp(sin(a) - 1.); }`,
       surface: /* glsl */ `
+        if (vColor.r < .5) {
+          vec2 q = vWorld.xz; float murk = sfFbm(q * .05), seen = smoothstep(.6, .12, sfPixel);
+          s.normal = normalize(vec3(sfNoise(q * .9 + sfTime * vec2(.35, .2)) - .5, 14. / max(seen, .02), sfNoise(q * 1.7 - sfTime * vec2(.4, .1)) - .5));
+          s.roughness = .06; s.albedo = mix(vec3(.03, .043, .02), vec3(.066, .07, .032), murk); s.sunWarm = 0.; s.mirror = .34; s.heat = -1. + .7 * murk;
+        } else {
         vec2 p = vWorld.xz; float shore = shoreX(p.y), slant = shoreX(p.y + 12.) - shoreX(p.y - 12.), off = (shore - p.x) / sqrt(1. + slant * slant / 576.); // metres from the beach
         vec2 bent = p + (vec2(sfNoise(p * .011), sfNoise(p * .011 + 50.)) - .5) * 46.; float deep = smoothstep(0., 190., off);
         // two long trains of swell from the west; everything shorter is irregular, or a pattern shows from above. What is finer than a pixel becomes roughness
@@ -70,10 +80,10 @@ export class Water {
         foam = max(foam, .5 * smoothstep(.8, .95, lace) * smoothstep(48., 6., off));
         foam *= .88; float bubbles = mix(1., .55 + .7 * sfNoise(p * 14.), smoothstep(.1, .02, sfPixel)); foam = clamp(foam * bubbles, 0., 1.);
         s.albedo = mix(s.albedo, vec3(.6, .63, .63), foam); s.roughness = mix(s.roughness, .8, foam); s.normal = normalize(mix(s.normal, vNormal, foam * .6));
-        s.sunWarm = 0.; s.mirror = mix(.34, .08, foam); s.heat = mix(-.5, -1.4, foam) + .5 * (cloud - .5) + .5 * smoothstep(80., 0., off);`,
+        s.sunWarm = 0.; s.mirror = mix(.34, .08, foam); s.heat = mix(-.5, -1.4, foam) + .5 * (cloud - .5) + .5 * smoothstep(80., 0., off); }`,
     })
-    const mesh = new THREE.Mesh(geometry, material)
-    mesh.frustumCulled = false
-    return new Water(mesh)
+    const all = new THREE.Group()
+    for (const shape of shapes) { const mesh = new THREE.Mesh(shape, material); mesh.frustumCulled = false; all.add(mesh) }
+    return new Water(all)
   }
 }

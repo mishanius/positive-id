@@ -151,12 +151,12 @@ def surfboard():
 
 
 def tube():
-    """a grey plastic pipe, 1.35 m long and 9 cm thick, on the shoulder; its ends are dark and open"""
-    n, r = 14, 0.045
+    """a pale grey plastic pipe, 1.5 m long and 11 cm thick, on the shoulder; its ends are dark and open"""
+    n, r = 16, 0.055
     ring = lambda z, q: [(np.cos(a) * q, np.sin(a) * q, z) for a in 2 * np.pi * np.arange(n) / n]
-    wall = part(ring(-0.95, r) + ring(0.40, r), ring_faces(2, n), srgb(168, 170, 172))
-    edge = part(ring(0.40, r) + ring(0.40, r * 0.88) + ring(-0.95, r) + ring(-0.95, r * 0.88), ring_faces(2, n) + [tuple(v + 2 * n for v in f) for f in ring_faces(2, n)], srgb(196, 198, 200))
-    hole = part(ring(0.392, r * 0.89) + [(0, 0, 0.392)] + ring(-0.942, r * 0.89) + [(0, 0, -0.942)],
+    wall = part(ring(-1.06, r) + ring(0.44, r), ring_faces(2, n), srgb(206, 208, 208))
+    edge = part(ring(0.44, r) + ring(0.44, r * 0.88) + ring(-1.06, r) + ring(-1.06, r * 0.88), ring_faces(2, n) + [tuple(v + 2 * n for v in f) for f in ring_faces(2, n)], srgb(226, 228, 228))
+    hole = part(ring(0.432, r * 0.89) + [(0, 0, 0.432)] + ring(-1.052, r * 0.89) + [(0, 0, -1.052)],
                 [(i, (i + 1) % n, n) for i in range(n)] + [(n + 1 + (i + 1) % n, n + 1 + i, 2 * n + 1) for i in range(n)], srgb(22, 22, 24))
     return assemble([of(wall, 0.55), of(edge, 0.6), of(hole, 0.9)])
 
@@ -211,7 +211,8 @@ def tilt(axis, degrees, at=(0, 0, 0)):
 # the frame it hangs on, and its place (x, y, z) and turn (quaternion) in that frame for each movement
 POSES = {
     'rifle': ('handR', {'*': HELD}),
-    'launcher': ('handR', {'*': HELD}),
+    # when he aims it lies on the shoulder, not against it
+    'launcher': ('handR', {'*': HELD, 'aimRifle': [-0.01, 0.07, -0.02, 0, 0, 0, 1], 'leanWindow': [-0.01, 0.07, -0.02, 0, 0, 0, 1]}),
     'machinegun': ('handR', {'*': HELD}),
     # on the ground it lies on the rim of its canopy
     'umbrella': ('handR', {'*': HELD, 'fall': [0.42, 0, 0, 0, 0, 0, 1], 'lie': [0.42, 0, 0, 0, 0, 0, 1]}),

@@ -34,7 +34,8 @@ export class WarmUp {
     for (const object of objects) object.traverse((o) => {
       const m = o as THREE.InstancedMesh, mixed = (o as THREE.BatchedMesh).isBatchedMesh === true
       if (!m.isMesh) return
-      for (const wear of [m.material].flat()) this.one(chores, m, wear, mixed, this.lit)
+      // what is seen by the sun only never needs its colours
+      if (m.layers.isEnabled(0)) for (const wear of [m.material].flat()) this.one(chores, m, wear, mixed, this.lit)
       if (m.customDepthMaterial && (m.castShadow || mixed)) this.one(chores, m, m.customDepthMaterial, mixed, this.dark)
     })
     return chores

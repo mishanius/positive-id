@@ -1,10 +1,11 @@
 """Checks the finished files public/world/city.json and ground.bin; knows nothing about how they were made.
 
-    .venv/bin/python check.py            # prints the counts, exit code 1 when something is wrong
+    .venv/bin/python check.py [FOLDER]   # prints the counts, exit code 1 when something is wrong
 """
 import collections
 import json
 import math
+import pathlib
 import random
 import sys
 
@@ -35,8 +36,8 @@ def xy(p) -> np.ndarray:
     return a * (1, -1)
 
 
-def main() -> int:
-    raw, blob = (WORLD / 'city.json').read_bytes(), (WORLD / 'ground.bin').read_bytes()
+def main(folder: pathlib.Path = WORLD) -> int:
+    raw, blob = (folder / 'city.json').read_bytes(), (folder / 'ground.bin').read_bytes()
     city = json.loads(raw)
     half = city['half']
     inside = lambda x, z, m=0.0: abs(x) <= half + m and abs(z) <= half + m
@@ -162,6 +163,23 @@ def main() -> int:
             u, v = ways[i][-1] - ways[i][-2], ways[k][1] - ways[k][0]
             joint.append((abs(math.degrees(math.atan2(u[0] * v[1] - u[1] * v[0], u @ v))), float(np.hypot(*(ways[i][-1] - ways[k][0]))), i, k))
     want(max(j[0] for j in joint) < 25 and max(j[1] for j in joint) < 0.05, f'lanes join smoothly (worst angle {max(j[0] for j in joint):.0f} degrees, widest gap {max(j[1] for j in joint):.2f} m)')
+    steps = [np.diff(w, axis=0) for w in ways]
+    back = [i for i, d in enumerate(steps) if len(d) > 1 and (d[1:] * d[:-1]).sum(1).min() <= 0]
+    want(not back, f'no way doubles back, not even in its last metre ({len(back)} do)')
+
+    # two ways that cross or come too close need an order, unless they belong to one stream of cars
+    before = [set() for _ in N]
+    for i, l in enumerate(N):
+        for k in l['next']:
+            before[k].add(i)
+    two = [{k for p in before[i] for k in before[p]} for i in range(len(N))]
+    stream = lambda i, j: bool(i in before[j] or j in before[i] or before[i] & before[j] or i in two[j] or j in two[i] or before[i] & two[j] or before[j] & two[i])
+    ordered = lambda i, j: j in N[i].get('yield', []) or i in N[j].get('yield', [])
+    pairs = [(int(i), int(j)) for i, j in zip(*shapely.STRtree(lines).query(lines, predicate='dwithin', distance=2.2)) if i < j]
+    loose = [(i, j) for i, j in pairs if not stream(i, j) and not ordered(i, j)]
+    want(not loose, f'ways that cross or come within 2.2 m have an order: {len(pairs)} pairs, {len(loose)} without one {loose[:8]}')
+    streets = [(i, j) for i, j in pairs if 'lane' in (N[i]['kind'], N[j]['kind']) and not stream(i, j)]
+    want(not streets, f'streets meet only in junctions ({len(streets)} lanes are crossed or touched elsewhere) {streets[:8]}')
     off = [1 - l.intersection(road).length / l.length for l in lines]
     want(max(off) < 0.12 and np.mean(off) < 0.003, f'lanes lie on the road (worst {max(off):.0%} beside it, lane {int(np.argmax(off))} at {N[int(np.argmax(off))]["p"][:2]})')
     ring = [i for i, l in enumerate(N) if l['kind'] == 'roundabout']
@@ -279,4 +297,4 @@ def main() -> int:
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    sys.exit(main(*map(pathlib.Path, sys.argv[1:2])))
