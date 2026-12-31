@@ -21,7 +21,7 @@ const SIZES = {
   tablet: { w: 768, h: 1024, dpr: 1, touch: true }, tabletside: { w: 1180, h: 820, dpr: 1, touch: true },
   laptop: { w: 1280, h: 720, dpr: 1 }, desk: { w: 1920, h: 1080, dpr: 1 }, big: { w: 2560, h: 1440, dpr: 1 },
 }
-const STATES = ['loading', 'menu', 'menu-how', 'menu-settings', 'menu-credits', 'brief', 'search', 'sure', 'locked', 'blocked', 'lost', 'flight', 'flightblocked', 'hit', 'killed', 'late', 'report', 'empty', 'paused', 'won', 'lostunarmed', 'lostfuel']
+const STATES = ['loading', 'waiting', 'menu', 'menu-how', 'menu-settings', 'menu-credits', 'brief', 'search', 'sure', 'locked', 'blocked', 'lost', 'flight', 'flightblocked', 'hit', 'killed', 'late', 'report', 'empty', 'paused', 'won', 'lostunarmed', 'lostfuel']
 const [sizes = 'upright', states = 'all', stills = 'bright'] = process.argv.slice(2)
 // what has to be seen: a state that hides something important is a fault, however tidy it looks
 const PLAY = ['.arm', '.pip', '.time', '.armed', '.count', '.killed i', '.film button', '.thumb', '.map', '.fire']
@@ -77,9 +77,9 @@ for (const size of pick(sizes, Object.keys(SIZES))) {
   page.on('pageerror', (e) => { bad++; console.log(size, 'ERROR', e.message.slice(0, 300)) })
   page.on('console', (m) => { if (m.type() === 'error') console.log(size, 'console:', m.text().slice(0, 200)) })
   for (const still of stills.split(',')) for (const state of pick(states, STATES)) {
-    await page.goto(`${url}?state=${state}&still=${still}${v.notch ? '&notch=1' : ''}${/won|menu/.test(state) ? '&played=some' : ''}`)
+    await page.goto(`${url}?state=${state === 'waiting' ? 'menu&waits=1' : state}&still=${still}${v.notch ? '&notch=1' : ''}${/won|menu/.test(state) ? '&played=some' : ''}`)
     await page.evaluate(() => document.fonts.ready)
-    await page.waitForTimeout(state === 'killed' ? 700 : 650)
+    await page.waitForTimeout(state === 'waiting' ? 3600 : 650)
     const m = await page.evaluate(measure, { notch: !!v.notch, touch: !!v.touch, must: MUST[state] ? [...PLAY, ...MUST[state]] : [] })
     if (m.faults.length) { bad++; console.log(`${size} ${state} ${still}: ${m.faults.join(' | ')}`) }
     await page.screenshot({ path: `${process.env.OUT}/${size}-${state}-${still}.png` })

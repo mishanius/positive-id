@@ -235,7 +235,10 @@ void cSand(inout Surface s, vec2 p) {
 void cPlay(inout Surface s, vec2 p, bool court) {
   vec4 rnd = cParts(cHash(cSeed, 7u)), a = cN(p, 31.), c = cN(p, 5.3);
   vec3 col;
-  if (court) col = rnd.x < .4 ? vec3(.085, .165, .105) : rnd.x < .7 ? vec3(.075, .135, .235) : rnd.x < .85 ? vec3(.25, .105, .07) : vec3(.17, .165, .155);
+  // the running track beside the boulevard: brick red, its lanes are drawn as marks
+  bool track = court && p.x > -95. && p.x < 75. && p.y > -670. && p.y < -140.;
+  if (track) col = vec3(.30, .088, .055);
+  else if (court) col = rnd.x < .4 ? vec3(.085, .165, .105) : rnd.x < .7 ? vec3(.075, .135, .235) : rnd.x < .85 ? vec3(.25, .105, .07) : vec3(.17, .165, .155);
   else {
     // rubber in the colours of toys, poured in big round shapes
     vec3 one = vec3(.32, .12, .075), two = vec3(.09, .2, .36), three = vec3(.48, .33, .08), four = vec3(.14, .27, .11);

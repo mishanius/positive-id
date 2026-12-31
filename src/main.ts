@@ -91,6 +91,8 @@ async function file(name: string): Promise<ArrayBuffer> {
   return r.arrayBuffer()
 }
 const read = async <T>(name: string): Promise<T> => JSON.parse(new TextDecoder().decode(await file(name))) as T
+/** the sizes of the models: the game knows sensible ones itself, so a broken file must not stop it */
+const maybe = <T>(name: string): Promise<T | null> => read<T>(name).catch((e) => { console.error(name, e); return null })
 
 // the menu comes first and waits for the city: a phone never stands on an empty page
 hud.update(nothing(), 0)
@@ -109,7 +111,7 @@ async function load(): Promise<void> {
   const town = new Town(city, await file('world/ground.bin'))
   waiting.progress(0.08)
   await breathe()
-  const size = sizes(await read<PeopleData>('people/people.json'), await read<VehiclesData>('vehicles/vehicles.json'))
+  const size = sizes(await maybe<PeopleData>('people/people.json'), await maybe<VehiclesData>('vehicles/vehicles.json'))
   waiting.progress(0.1)
   await breathe()
   guard.step('picture')

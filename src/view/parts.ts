@@ -54,7 +54,8 @@ export async function loadParts(data: CityData, onProgress: (p: number) => void,
     if (m instanceof THREE.Material) o.renderOrder = m.name === 'trees' ? 1 : m.name === 'ground' || m.name === 'sea' ? 2 : o.renderOrder
   })
   const objects = [city, crowd, vehicles, trees, props, water].flatMap((p) => (p ? [p.object] : []))
-  release(objects)
+  // the city hands its own things over in portions and lets go of them itself
+  release(objects.filter((o) => o !== city?.object))
   return {
     objects,
     update(frame: FrameState, camera, scale) {

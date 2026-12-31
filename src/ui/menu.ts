@@ -1,9 +1,10 @@
-import type { HudState } from '../contracts.ts'
+import type { CityData, HudState } from '../contracts.ts'
 import { clock, draw, el, flag, put } from './dom.ts'
 import { sky } from './glyphs.ts'
 import type { HudActions } from './hud.ts'
 import { MISSIONS } from './missions.ts'
 import { credits, manual, settings } from './pages.ts'
+import { Plan } from './plan.ts'
 import type { Store } from './store.ts'
 
 const WHY = {
@@ -28,7 +29,9 @@ function cursor(rows: HTMLElement): (to: HTMLElement) => void {
 /** All screens over the living city: loading, title, brief, pause, result, and the pages behind them. */
 export class Menu {
   readonly root = el('div.menu')
-  private cover = el('div.cover')
+  /** hides the empty picture until the city is there, with the plan of the city on it */
+  private plan: Plan | null = new Plan()
+  private cover = el('div.cover', this.plan!.root)
   private bar = el('i'); private what = el('p.what')
   private state: HudState | null = null
   private chosen = 1
@@ -46,13 +49,23 @@ export class Menu {
     put(this.what, what)
   }
 
+  city(data: CityData): void { this.plan?.city(data) }
+
+  /** The game draws the city from now on. */
+  ready(): void {
+    const plan = this.plan
+    if (!plan) return
+    this.plan = null
+    this.cover.classList.add('gone')
+    setTimeout(() => { plan.end(); this.cover.remove() }, 1200)
+  }
+
   /** The window has another shape: the corners have to follow the rows. */
-  size(): void { this.place?.() }
+  size(): void { this.place?.(); this.plan?.size() }
 
   /** A new phase or mission. */
   show(s: HudState): void {
     this.state = s
-    flag(this.cover, 'gone', true)
     this.home()
   }
 

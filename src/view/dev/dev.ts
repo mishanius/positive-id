@@ -44,6 +44,9 @@ async function main(): Promise<void> {
   await view.init(canvas, city ?? ({} as CityData), () => { steps.push(Math.round(performance.now() - t0)) })
   const loaded = steps, programs = view.renderer.info.programs?.length, traffic = trafficOf(city), gl = view.renderer.getContext(), px = new Uint8Array(4)
   let time = 3
+  // who draws how much: triangles for each material, shadows apart
+  const by = new Map<string, number>(), direct = view.renderer.renderBufferDirect.bind(view.renderer), counted = view.renderer.info.render
+  view.renderer.renderBufferDirect = (...a) => { const before = counted.triangles; direct(...a); const name = a[3].name; if (counted.triangles - before > 1) by.set(name, (by.get(name) ?? 0) + counted.triangles - before) }
   const shoot = (query: string) => {
     const q = new URLSearchParams(query), [x, y, z, fov, down, from, range] = VIEWS[q.get('view') ?? 'corner']!, d = (num(q, 'down', down) * Math.PI) / 180, a = (num(q, 'from', from) * Math.PI) / 180, l = num(q, 'range', range)
     const at: Vec3 = [num(q, 'x', x), num(q, 'y', y), num(q, 'z', z)], crowd = crowdOf(city, at[0], at[2], num(q, 'people', 240), bodies)
@@ -78,10 +81,11 @@ async function main(): Promise<void> {
     }
     view.draw(frame, 0); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px)
     const t1 = performance.now(), n = num(q, 'n', 4)
-    for (let i = 0; i < n; i++) view.draw(frame, 0)
+    for (let i = 0; i < n; i++) { by.clear(); view.draw(frame, 0) }
     gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px)
     const { drawCalls, triangles } = view.stats(), { stops, black, heat } = view.light0()
-    return { ms: Math.round((performance.now() - t1) / n), drawCalls, triangles, stops: stops && +stops.toFixed(2), black, heat: heat.map((h) => h && +h.toFixed(1)), step, gl: gl.getError(), errors: errors.splice(0) }
+    const most = [...by].sort((a, b) => b[1] - a[1]).slice(0, 9).map(([k, v]) => `${k} ${Math.round(v / 1000)}k`).join(', ')
+    return { most, ms: Math.round((performance.now() - t1) / n), drawCalls, triangles, stops: stops && +stops.toFixed(2), black, heat: heat.map((h) => h && +h.toFixed(1)), step, gl: gl.getError(), errors: errors.splice(0) }
   }
   /** the map of the warm ground for one hour, as a picture: only what never moves throws a shade on it */
   const warm = (time: TimeOfDay) => {

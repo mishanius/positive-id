@@ -26,8 +26,11 @@ import { wallMaterial } from './walls.ts'
 const NEAR = 2.4, DETAILED = 13
 /** pixels a metre from which other code draws the things on the roofs */
 export const ROOF_ITEMS_FROM = 9
-/** triangles that are kept of the near and of the detailed form, 63 bytes each; and milliseconds to build new ones in one picture, usually and after a jump */
-const PHONE = { near: 110_000, detailed: 120_000, calm: 7, jump: 24 }, COMPUTER = { near: 500_000, detailed: 900_000, calm: 5, jump: 34 }
+/**
+ * triangles that are kept of the near and of the detailed form, 63 bytes each; milliseconds to build new ones in one picture, usually and after a
+ * jump; and how many houses may stand there in their near form and throw its shadow: each is a draw call, the nearest to the cross come first
+ */
+const PHONE = { near: 110_000, detailed: 120_000, calm: 7, jump: 24, most: 28, shadows: 12 }, COMPUTER = { near: 500_000, detailed: 900_000, calm: 5, jump: 34, most: 70, shadows: 30 }
 
 /** something that was built for the picture and may be put away again */
 interface Built { mesh: THREE.Mesh; shadow: THREE.Mesh | null; triangles: number; used: number; /** indices without the things on the roof */ plain: number }
@@ -75,7 +78,7 @@ export class City {
   }
 
   private async build(data: CityData, bin: ArrayBuffer, common: Record<string, THREE.IUniform>, phone: boolean, breathe: Breathe): Promise<void> {
-    this.data = data; this.limits = phone ? PHONE : COMPUTER; this.exact = phone ? 26 : DETAILED * 0.8
+    this.data = data; this.limits = phone ? PHONE : COMPUTER; this.exact = phone ? 45 : DETAILED * 0.8
     const ground = (this.ground = await buildGround(data, bin, common, phone, breathe))
     this.made = wallMaterial(common, phone)
 
@@ -139,13 +142,16 @@ export class City {
 
     // the nearest to the cross first; what is not ready is stood in for by the simpler form
     const until = performance.now() + (this.jump ? this.limits.jump : this.limits.calm), waiting: { h: House; part: number; d: number }[] = []
+    const close = this.closest(spot)
     for (let k = 0; k < this.houses.length; k++) {
       const h = this.houses[k]!, scale = pixelsPerMetre(Math.hypot(h.x - eye.x, h.y - eye.y, h.z - eye.z)), seen = scale > NEAR * 0.7 ? needed(h.x, h.y, h.z, h.r) : 0
       let form = 0
       if (seen === 2) {
         const d = Math.hypot(h.x - spot.x, h.z - spot.z)
-        if (!h.near) waiting.push({ h, part: -1, d })
-        else { h.near.used = this.tick; if (scale > NEAR * (h.form ? 0.9 : 1)) form = 1 }
+        if (d <= close.near) {
+          if (!h.near) waiting.push({ h, part: -1, d })
+          else { h.near.used = this.tick; if (scale > NEAR * (h.form ? 0.9 : 1)) form = 1 }
+        }
         if (scale > DETAILED * (h.form === 2 ? 0.85 : 0.94)) {
           let whole = true
           for (let p = 0; p < h.parts.length; p++) {
@@ -161,7 +167,7 @@ export class City {
       if (form !== 2) for (const p of h.parts) if (p?.mesh.visible) p.mesh.visible = false
       h.form = form
       // the shadow of balconies is worth its draw calls only when it is some pixels wide
-      const fine = form > 0 && scale > 5
+      const fine = form > 0 && scale > 5 && Math.hypot(h.x - spot.x, h.z - spot.z) <= close.shadows
       this.shown.show(k, form === 0); this.thrown.show(k, !fine)
       if (h.near) {
         const { mesh, shadow, plain } = h.near, items = !(this.taken && scale > ROOF_ITEMS_FROM)
@@ -177,6 +183,17 @@ export class City {
     if (this.kept.detailed > this.limits.detailed) this.forgetOld('detailed')
     this.settled = !!this.renderer && !this.portions.length && this.ground.pages.complete && !open && !waiting.length
     if (this.settled) this.jump = false
+  }
+
+  private readonly far: number[] = []
+  /** how far from the cross the near forms and their shadows reach, so that there are never too many of them */
+  private closest(spot: THREE.Vector3): { near: number; shadows: number } {
+    const d = this.far, { most, shadows } = this.limits
+    d.length = 0
+    for (const h of this.houses) if (needed(h.x, h.y, h.z, h.r) === 2) d.push(Math.hypot(h.x - spot.x, h.z - spot.z))
+    if (d.length <= shadows) return { near: Infinity, shadows: Infinity }
+    d.sort((a, b) => a - b)
+    return { near: d[most] ?? Infinity, shadows: d[shadows] ?? Infinity }
   }
 
   /** part -1: the near form */

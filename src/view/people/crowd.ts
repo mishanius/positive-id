@@ -103,7 +103,7 @@ vRest = q.xyz;
 q.xyz += n * shoe.a * wide * smoothstep(1.5, 1.35, q.y);
 vUv = vec2(c.z & 65535u, c.z >> 16) / 65535.;
 // the lower right corner of the picture belongs to worn things. 0: the hat stays at home, 1: a man wears it, 3: a woman, 2: a chest rig, always there
-float worn = floor(turn.z / 32. + .001), brow = worn > 2.5 ? 1.635 : 1.7;
+float worn = floor(turn.z / 32. + .001), brow = worn > 2.5 ? 1.65 : 1.718;
 bool gear = vUv.x > .6885 && vUv.y > .658;
 if (gear) { if (worn < .5) q.xyz = vec3(0., brow, 0.); }
 else if (worn != 0. && worn != 2. && q.y > brow - .01) q.xyz = mix(vec3(0., brow - .01, .004), q.xyz, .84); // a hat presses the hair down

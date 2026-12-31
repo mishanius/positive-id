@@ -54,6 +54,20 @@ def look(s, yaw, pitch=0.0):
         s.turn(bone, about(Y, yaw * part) @ about(X, pitch * part))
 
 
+def face(s, yaw, down=8.0):
+    """points the face exactly there, whatever the recorded head was doing: degrees to the left and down"""
+    yaw, down = np.broadcast_to(np.asarray(yaw, float), len(s)), np.broadcast_to(np.asarray(down, float), len(s))
+    for axis in 'yx':
+        h = s.since_rest('Head') @ Z
+        if axis == 'y':
+            q = np.radians(yaw) - np.arctan2(h[:, 0], h[:, 2])
+            q, a = (q + np.pi) % (2 * np.pi) - np.pi, np.broadcast_to(Y, h.shape)
+        else:
+            q, a = np.radians(down) - np.arcsin(-h[:, 1]), np.stack([np.cos(np.radians(yaw)), 0 * yaw, -np.sin(np.radians(yaw))], 1)
+        for bone, part in (('Neck', 0.4), ('Head', 0.6)):
+            s.turn(bone, about(a, q * part))
+
+
 def bend(s, lean=0.0, yaw=0.0, side=0.0):
     """bends the trunk over the pelvis by degrees: forward, to the left, sideways to the left"""
     for bone in ('Spine', 'Spine1', 'Spine2'):
@@ -182,7 +196,7 @@ def aim(rest, source):
     plant(s, 'L', 0.11, 0.26, 4)
     plant(s, 'R', -0.12, -0.21, -52)
     bend(s, lean=8, yaw=-4)
-    look(s, 46, 5)
+    face(s, 2, 6)
     s.turn('Head', about(Z, deg(9)))
     return at_shoulder(s, np.stack([0.02 * wave(n), -0.03 + 0.012 * wave(n, 2, 0.2), np.ones(n)], 1))
 
@@ -197,7 +211,7 @@ def in_bed(rest, source):
     plant(s, 'R', -0.2, -0.09, -22)
     scan = 26 * wave(n, 1, 0.15)
     bend(s, lean=5, yaw=0.35 * scan)
-    look(s, 0.7 * scan, 4)
+    face(s, scan, 9)
     weapon(s, (-0.15, 1.13, 0.21), 26, 5, -18)
     return s
 
@@ -217,7 +231,7 @@ def at_window(rest, source):
     # chest turned to the right: the left shoulder goes out first
     bend(s, lean=22, yaw=-42)
     scan = 13 * wave(n, 1, 0.1)
-    look(s, 38 + 0.6 * scan, -34)
+    face(s, scan, 7)
     return at_shoulder(s, np.stack([np.sin(deg(scan)), np.full(n, -0.05), np.cos(deg(scan))], 1))
 
 
@@ -342,7 +356,7 @@ def build(rest, gender):
     calm(s, ('L Clavicle', 'R Clavicle'), 0.3)
     scan = 34 * wave(120) + 14 * wave(120, 2, 0.2)
     bend(s, lean=2, yaw=0.22 * scan)
-    look(s, 0.8 * scan, 6)
+    face(s, scan, 9)
     out['idleRifle'] = low_ready(s, pitch=-22)
 
     out['aimRifle'] = aim(rest, src['idle'])

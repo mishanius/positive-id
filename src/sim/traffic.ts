@@ -497,7 +497,12 @@ export class Traffic {
     for (const m of ways[lane].meets) {
       // who has waited longest is next, except that a car inside the junction must get out first
       if (!inner) for (const q of this.queue) if (q !== c && q.still > c.still && q.wants.includes(m.lane)) return false
-      for (const o of this.taken[m.lane]) if (o !== c && !this.gone(o, m.lane, m.theirTo)) return false
+      for (const o of this.taken[m.lane]) {
+        if (o === c || this.gone(o, m.lane, m.theirTo)) continue
+        // it has taken the way but still stands outside, waiting for the one inside
+        if (inner && o.speed < 0.5 && ways[o.lane].kind === 'lane') continue
+        return false
+      }
       if (!m.first || c.still > (inner ? 6 : 28)) continue
       const way = distance + m.to + c.length, time = Math.max(way / 7, (-v + Math.sqrt(v * v + 3.6 * way)) / 1.8) + (c.still > 9 ? -0.6 : 0.7)
       for (const p of ways[m.lane].prev) if (this.comes(p, m.lane, ways[p].length, time, c, 0)) return false

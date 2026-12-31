@@ -59,7 +59,8 @@ const STATES: Record<string, () => Partial<HudState>> = {
   lostfuel: () => ({ phase: 'lost', lostBecause: 'fuel', armed: { left: 2, total: 3 }, result: result({ armedKilled: 1, hits: 1, grade: 'D', score: 420, seconds: 360 }) }),
 }
 
-let state = base(), live = q.has('live')
+let state = base()
+const live = q.has('live'), waits = q.has('waits')
 const calls: string[] = []
 const log = (name: string) => (...a: unknown[]): void => { calls.push(`${name}(${a.map((v) => (typeof v === 'number' ? +v.toFixed(3) : v)).join(', ')})`) }
 const hud = new Hud(root, {
@@ -73,7 +74,7 @@ function show(name: string, still?: string): void {
   if (name === 'loading') { hud.loading(0.42, 'Building the city'); return }
   const [first, page] = name.split('-')
   state = { ...base(), ...STATES[first]() }
-  hud.update(state, 0.05)
+  hud.update(state, waits ? 0 : 0.05)
   if (page) [...root.querySelectorAll<HTMLButtonElement>('.menu button')].find((b) => b.textContent?.toLowerCase().includes(page))?.click()
 }
 Object.assign(window, { __hud: hud, __show: show, __calls: calls, __state: () => state, __set: (o: Partial<HudState>) => { Object.assign(state, o) } })
@@ -93,7 +94,7 @@ const frame = (now: number): void => {
   const dt = Math.min(0.1, (now - last) / 1000)
   last = now
   if (live && state.missiles.inFlight) state.missiles.tgo = state.missiles.tgo > dt ? state.missiles.tgo - dt : 10
-  if (q.get('state') !== 'loading' || state.phase !== 'playing') hud.update(state, dt)
+  if (q.get('state') !== 'loading' || state.phase !== 'playing') hud.update(state, waits ? 0 : dt)
   requestAnimationFrame(frame)
 }
 requestAnimationFrame(frame)

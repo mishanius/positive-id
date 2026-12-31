@@ -127,7 +127,7 @@ def cap(full, level):
     """a plain cap with a peak"""
     body = Body(full, ('Head',))
     steps, rings, m = {0: (18, 5, 9), 1: (10, 3, 5), 2: (6, 2, 3)}[level]
-    brow = full['pos'][:, 1].max() - 0.105
+    brow = full['pos'][:, 1].max() - 0.086
     p, all_, t = crown(body, brow, steps, rings, 0.008, 0.01)
     parts = [finish(body, all_, t, 0.5, 0.75)]
     first = np.array(p[:steps])
@@ -136,7 +136,7 @@ def cap(full, level):
         way = np.array([np.sin(a), 0, np.cos(a)])
         edge = first[np.argmax(first @ way)] * [0, 1, 0] + way * np.max((first * [1, 0, 1]) @ way)
         inner.append(edge)
-        outer.append(edge + [np.sin(a) * 0.01, -0.016 * np.cos(a) - 0.004, 0.09 * np.cos(a) ** 0.5])
+        outer.append(edge + [np.sin(a) * 0.01, -0.006 * np.cos(a) - 0.002, 0.068 * np.cos(a) ** 0.5])
     p = np.array(inner + outer)
     parts.append(finish(body, p, [f for i in range(m - 1) for f in ((i, m + i, m + i + 1), (i, m + i + 1, i + 1))], 0.75, 0.75))
     return parts
@@ -146,7 +146,7 @@ def sunhat(full, level):
     """a cloth hat with a brim all round"""
     body = Body(full, ('Head',))
     steps, rings = {0: (20, 5), 1: (12, 3), 2: (7, 2)}[level]
-    brow = full['pos'][:, 1].max() - 0.1
+    brow = full['pos'][:, 1].max() - 0.086
     p, all_, t = crown(body, brow, steps, rings, 0.012, 0.004)
     first = np.array(p[:steps])
     out = first - [0, 0, 0.004]

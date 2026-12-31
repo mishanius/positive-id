@@ -28,6 +28,9 @@ const shot = async (name) => { await page.screenshot({ path: `${process.env.OUT}
 await page.goto(`http://127.0.0.1:${server.address().port}/?debug=1`)
 await page.waitForTimeout(700); await shot('0-loading')
 await page.waitForFunction(() => window.__pid && document.querySelector('.title'), null, { timeout: 100000 })
+await page.waitForTimeout(300); await shot('1-waiting')
+// the menu stands before the city is ready
+await page.evaluate(() => Promise.race([window.__pid.ready, new Promise((_, no) => setTimeout(() => no(new Error('not ready after 90 s')), 90000))]))
 await page.waitForTimeout(1500); await shot('1-menu')
 const cdp = await context.newCDPSession(page)
 const touch = (type, points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) })

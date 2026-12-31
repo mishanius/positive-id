@@ -15,7 +15,7 @@ import './menu.css'
  *
  *   const hud = new Hud(root, actions)    root: an empty element that fills the window, above the canvas
  *   hud.loading(0.4, 'Building the city') while loading; the first update() ends the loading screen
- *   hud.update(state, dt)                 every picture, in every phase
+ *   hud.update(state, dt)                 every picture, in every phase; with dt 0 before the city is there: then the menu stands over the plan of the city
  *
  * For the game to read or to call:
  *   hud.settings.mouseSpeed (1 is normal) and .invertZoom: for the mouse and the wheel only, never for pan() and zoom() from here
@@ -101,9 +101,11 @@ export class Hud {
 
   loading(progress: number, what: string): void { this.menu.loading(progress, what) }
 
-  city(data: CityData): void { this.mapped = true; this.map.load(data) }
+  city(data: CityData): void { this.mapped = true; this.map.load(data); this.menu.city(data) }
 
   update(s: HudState, dt: number): void {
+    // an update without time only shows the menu, while the city is still being loaded
+    if (dt > 0) this.menu.ready()
     if (s.phase !== this.phase || s.mission.number !== this.mission) this.enter(s)
     if (s.phase !== 'playing') return
     const near = nearness(s.fov, this.root.clientWidth, this.root.clientHeight)

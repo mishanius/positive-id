@@ -7,9 +7,9 @@ import { VEHICLES, type CityData, type TrafficState, type VehicleKind, type Vehi
 import { needed, surfaceMaterial } from '../surface.ts'
 import { Budget, few, join, loadPicture, loadShapes, type Shape } from './files.ts'
 
-type Kind = VehiclesData['kinds'][VehicleKind]
-/** vehicles.json holds a little more than the contract asks for: the picture, and more models of the same kind */
-type Entry = Kind & { picture: string; variants?: (Kind & { picture: string })[] }
+/** vehicles.json holds a little more than the contract asks for: the picture, the flat part of the roof (z from, z to, half width, height), and more models of the same kind */
+type Kind = VehiclesData['kinds'][VehicleKind] & { picture: string; roof?: [number, number, number, number] }
+type Entry = Kind & { variants?: Kind[] }
 
 /** pixels a metre from which level 0, 1, 2, 3 is drawn; below the last one two boxes do */
 const FROM = [60, 15, 4.6, 1.8]
@@ -60,7 +60,12 @@ s.albedo = mix(c, c * vLook.rgb, paint);
 s.albedo = mix(s.albedo, vec3(.36, .31, .24), dust * mix(.13, .09, glass));
 s.roughness = mix(.62, .38, paint); s.metal = paint * .55 * smoothstep(.12, .22, bright) * smoothstep(.62, .5, bright);
 s.clearcoat = paint * (1. - .6 * dust);
-if (glass > .5) { s.roughness = .05 + .5 * dust * dust; s.albedo *= .8; }
+// some have a glass roof, some a black one
+if (uRoof.w > 0. && paint > .5 && up > .8 && vOwn.y > uRoof.w && abs(id - .3) < .085) {
+  vec2 q = vec2(abs(vOwn.x) - uRoof.z, abs(vOwn.z - (uRoof.x + uRoof.y) * .5) - (uRoof.y - uRoof.x) * .5); float in_ = smoothstep(.012, -.012, length(max(q + .06, 0.)) - .06);
+  if (in_ > .5) { glass = id < .34 ? 1. : 0.; paint = 0.; s.albedo = mix(vec3(.012), vec3(.36, .31, .24), dust * .06); s.metal = 0.; s.clearcoat = glass < .5 ? .8 : 0.; }
+}
+if (glass > .5) { s.roughness = .05 + .5 * dust * dust; s.albedo *= .9; }
 // °C against the air
 s.sunWarm = mix(4., 16., up) * mix(1., .6, glass); s.mirror = .04; s.heat = .3 + 45. * vColor.b * warm;
 if (glass > .5) { s.mirror = .15; s.heat = -.5 + 3. * warm; }
@@ -72,8 +77,11 @@ if (vColor.a < .4) s.emission = vec3(1., .035, .02) * (brakes * 1.6 + lights * s
 else if (vColor.a < .7) { s.roughness = .12; s.emission = vec3(1., .9, .72) * lights * smoothstep(.2, .9, sfNight) * 7.; }
 if (vCar.z < -.5) { // a burnt wreck: soot, rust and grey ash, no glass any more, hot for minutes
   float fire = -vCar.z - 1., n = sfFbm(vOwn.xz * 3. + vOwn.y * 2. + id * 40.);
-  s.albedo = mix(vec3(.012, .011, .01), mix(vec3(.11, .06, .035), vec3(.2, .19, .18), smoothstep(.5, .8, n)), smoothstep(.35, .75, n) * .7) * (.5 + luminance(c)); s.roughness = .95; s.clearcoat = 0.; s.metal = 0.; s.mirror = .05; s.sunWarm = 10.;
-  s.heat = fire * (120. + 260. * smoothstep(.25, .7, n)); s.emission = vec3(1., .28, .05) * fire * fire * smoothstep(.5, .75, n) * 1.4;
+  float open_ = max(vColor.g, smoothstep(.5, 0., vOwn.y)), ash = smoothstep(.45, .8, n) * up, rust = smoothstep(.4, .7, sfNoise(vOwn * 4.3 + id * 20.));
+  s.albedo = mix(vec3(.011, .0105, .01), vec3(.085, .042, .024), rust * .5); s.albedo = mix(s.albedo, vec3(.2, .195, .185), ash * .45) * (.6 + .5 * luminance(c)); if (vColor.g > .5) s.albedo = vec3(.004);
+  s.roughness = .96; s.clearcoat = 0.; s.metal = 0.; s.mirror = .03; s.sunWarm = 9.;
+  // embers only where one looks inside; the shell is hot all over and cools in minutes
+  s.heat = fire * (110. + 190. * n + 120. * open_); s.emission = vec3(1., .24, .035) * pow(fire, 3.) * open_ * smoothstep(.45, .8, sfNoise(vOwn * 7. + sfTime * .4)) * .5;
 }
 `
 
@@ -115,7 +123,7 @@ export class Vehicles {
   private model(m: Kind, shapes: Record<string, Shape>, picture: THREE.Texture): Batch[] {
     const wheels = Array.from({ length: WHEELS }, () => new THREE.Vector4()), half = new THREE.Matrix4().makeRotationY(Math.PI)
     m.wheels.forEach((w, i) => wheels[i + 1]!.set(w.x, w.y, w.z, w.steer ? -w.radius : w.radius))
-    const { material, depth } = surfaceMaterial({ name: 'cars', world: true, uniforms: { tCar: { value: picture }, uWheel: { value: wheels } }, vertexHead, vertex, fragmentHead: `${HEAD} uniform sampler2D tCar;`, surface })
+    const { material, depth } = surfaceMaterial({ name: 'cars', world: true, uniforms: { tCar: { value: picture }, uWheel: { value: wheels }, uRoof: { value: new THREE.Vector4(...(m.roof ?? [0, 0, 0, -1])) } }, vertexHead, vertex, fragmentHead: `${HEAD} uniform sampler2D tCar; uniform vec4 uRoof;`, surface })
     const levels = [0, 1, 2, 3].map((level) => {
       const parts: Parameters<typeof join>[0] = [{ shape: shapes[`lod${level}`]! }]
       if (level < 3) m.wheels.forEach((w, i) => parts.push({ shape: shapes[w.mesh + (level || '')]!, part: i + 1, ...(w.x < -0.05 ? { move: half } : {}) }))
@@ -134,7 +142,7 @@ export class Vehicles {
       ;([[1, 0, 0, 0, -127], [3, 2, 0, 0, 127], [0, 3, -127, 0, 0], [2, 1, 127, 0, 0]] as const).forEach(([i, j, x, y, z]) => quad([a[i]!, a[j]!, b[j]!, b[i]!], [x, y + 30, z], false))
       return { count: p.length / 3, position: new Float32Array(p), normal: Int8Array.from(n), uv: new Uint16Array((p.length / 3) * 2), colour: Uint8Array.from(c), index: Uint32Array.from(index) }
     }
-    const { material, depth } = surfaceMaterial({ name: 'far cars', world: true, defines: { BOXES: 1 }, uniforms: { uWheel: { value: Array.from({ length: WHEELS }, () => new THREE.Vector4()) } }, vertexHead, vertex, fragmentHead: HEAD, surface })
+    const { material, depth } = surfaceMaterial({ name: 'far cars', world: true, defines: { BOXES: 1 }, uniforms: { uWheel: { value: Array.from({ length: WHEELS }, () => new THREE.Vector4()) }, uRoof: { value: new THREE.Vector4(0, 0, 0, -1) } }, vertexHead, vertex, fragmentHead: `${HEAD} uniform vec4 uRoof;`, surface })
     return this.batch(join([{ shape: make(0.5, 0.12, 0.6, -0.5, 0.5, 0.97, [255, 0], 0) }, { shape: make(0.45, 0.6, 1, -0.36, 0.2, 0.84, [0, 255], 1), part: 1 }]), material, depth, 256)
   }
 

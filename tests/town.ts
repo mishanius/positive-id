@@ -1,11 +1,12 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import type { CityData, PeopleData, VehiclesData } from '../src/contracts.ts'
 import { Town } from '../src/sim/simulation.ts'
 import { sizes } from '../src/sim/sizes.ts'
 import { makeCity } from './city.ts'
 
 const file = (name: string): URL => new URL(`../public/${name}`, import.meta.url)
-const json = <T>(name: string): T | null => (existsSync(file(name)) ? (JSON.parse(readFileSync(file(name), 'utf8')) as T) : null)
+/** a file that is missing, or just being written by somebody, is no reason to test nothing */
+const json = <T>(name: string): T | null => { try { return JSON.parse(readFileSync(file(name), 'utf8')) as T } catch { return null } }
 
 const city = json<CityData>('world/city.json'), bin = city ? readFileSync(file('world/ground.bin')) : null
 export const real = !!city

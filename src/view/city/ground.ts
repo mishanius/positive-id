@@ -97,7 +97,7 @@ export async function buildGround(data: CityData, bin: ArrayBuffer, common: Reco
   nearest.begin(2)
   for (const [i, b] of data.buildings.entries()) if (b.near) { nearest.polyline(b.p, true, 5, i, 0); if (!(i & 31)) await breathe() }
   const zone = await zoneMap(data, layerMap, nearest.best, phone, breathe)
-  const flat = await decals(data, layerAt, nearest, breathe)
+  const flat = await decals(data, bin, layerAt, nearest, breathe)
   const { near, line } = nearest.textures()
   const baking = bakeMaterial({ ...common, cNear: { value: near }, cLine: { value: line }, cZone: { value: zone }, cMap: { value: new THREE.Vector4(-HALF, -HALF, 1 / (2 * HALF), N) }, cShore: { value: shore(data, bin) } }, phone)
   await breathe()
@@ -352,7 +352,7 @@ function kerbs(data: CityData): { geometry: THREE.BufferGeometry; ranges: Range[
 
 // ---------------------------------------------------------------------------------------------- things on the ground
 
-async function decals(data: CityData, layerAt: (x: number, z: number) => number, nearest: Nearest, breathe: Breathe): Promise<{ geometry: THREE.BufferGeometry; ranges: Range[] }> {
+async function decals(data: CityData, bin: ArrayBuffer, layerAt: (x: number, z: number) => number, nearest: Nearest, breathe: Breathe): Promise<{ geometry: THREE.BufferGeometry; ranges: Range[] }> {
   const w = new MeshWriter(), r = new Rand(4711)
   let n = 0
   /** l along the heading, b across it; the later ones lie on the earlier ones */
@@ -436,6 +436,25 @@ async function decals(data: CityData, layerAt: (x: number, z: number) => number,
     if ((layer === LAYER.pavement || layer === LAYER.plaza) && name !== 'hedge' && name !== 'bush') { const s = r.range(1.05, 1.35) * Math.min(1.2, Math.max(0.9, scale)); put(DECAL.pit, x, z, nearest.heading(0, x, z) ?? 0, s, s, 0.012, layer) }
   }
   for (const c of data.areas) if (c.kind === 'court') lines(c.p, put)
+  // white lines along both edges of the running track and down its middle
+  const g = data.ground.find((q) => q.layer === 'court')
+  if (g) {
+    const v = new Float32Array(bin, g.vertexByte, g.vertices * 3), ix = new Uint32Array(bin, g.indexByte, g.indices), sides = new Map<string, [number, number, number] | null>(), at3 = (i: number): string => `${v[i * 3]!.toFixed(2)},${v[i * 3 + 2]!.toFixed(2)}`
+    for (let t = 0; t < ix.length; t += 3) for (let e = 0; e < 3; e++) {
+      const a = ix[t + e]!, b = ix[t + ((e + 1) % 3)]!, c = ix[t + ((e + 2) % 3)]!, x = v[a * 3]!, z = v[a * 3 + 2]!
+      if (x < -95 || x > 75 || z < -670 || z > -140) continue
+      const key = [at3(a), at3(b)].sort().join(' '); sides.set(key, sides.has(key) ? null : [a, b, c])
+    }
+    for (const side of sides.values()) {
+      if (!side) continue
+      const [a, b, c] = side.map((i) => [v[i * 3]!, v[i * 3 + 2]!] as const) as [readonly [number, number], readonly [number, number], readonly [number, number]]
+      const dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz)
+      // the short ends and the cuts at the lines of the 100 m grid are not edges of the track
+      if (l < 0.3 || (Math.abs(dz) < 0.02 && l > 2.5) || (Math.abs(dx) < 0.02 && Math.abs(a[0] % 100) < 0.02)) continue
+      const nx = -dz / l, nz = dx / l, inner = nx * (c[0] - a[0]) + nz * (c[1] - a[1]) > 0 ? 1 : -1
+      for (const o of inner * nx > 0 ? [0.14, 1.72] : [0.14]) put(DECAL.paint, (a[0] + b[0]) / 2 + nx * inner * o, (a[1] + b[1]) / 2 + nz * inner * o, Math.atan2(dx, dz), l + 0.03, 0.07, 0.01, LAYER.court)
+    }
+  }
   await breathe()
   return inBlocks(w.geometry('normal', 'aExt'))
 }

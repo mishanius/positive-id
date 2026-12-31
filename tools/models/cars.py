@@ -149,7 +149,9 @@ def find_wheels(soup, c):
 def paint_of(name, pic, mr, c):
     """where the picture shows paint (0..1), and the colour of that paint"""
     if c['src'] == TRUCK: return (np.ones(pic.shape[:2]), np.array([.73, .73, .73])) if name == 'BODY' else (None, None)
-    if c['src'] == SCOOTER or c.get('fixed') or not re.search('body|postvan', name, re.I) or mr is None: return None, None
+    if c['src'] == SCOOTER:
+        sat = (pic.max(2) - pic.min(2)) / np.maximum(pic.max(2), 1e-4); m = (sat > .6) & (pic[..., 0] > .12) & (pic[..., 0] > 3 * pic[..., 2]); return m.astype(float), np.median(pic[m], 0)
+    if c.get('fixed') or not re.search('body|postvan', name, re.I) or mr is None: return None, None
     lum = pic.mean(2); gloss = (mr[..., 1] < .25) & (mr[..., 2] < .2); sat = (pic.max(2) - pic.min(2)) / np.maximum(pic.max(2), 1e-4)
     if c.get('grey'):
         ref = np.array([.0116, .0116, .0116]); return ((lum > .0068) & gloss).astype(float), ref
@@ -332,10 +334,12 @@ def disc(radius, width, side, sides=10):
     p, n = np.array(p, float), np.array(n, float); g = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]); f = (g * n.sum(1)).sum(1) < 0; p[f] = p[f][:, ::-1]; n[f] = n[f][:, ::-1]; return p, n
 
 
-def colours(s, mask, c, hood):
+def colours(s, mask, c, hood, box_at=None):
     """vertex colours, see the top of the file"""
     out = np.zeros(s.p.shape[:2] + (4,), np.float32); out[..., 3] = 1; u = s.uv.mean(1); k = (np.clip((1 - u[:, 1]) * SIZE, 0, SIZE - 1).astype(int), np.clip(u[:, 0] * SIZE, 0, SIZE - 1).astype(int))
-    paint = (s.cls == BODY) & (mask[k] > .4); out[paint, :, 0] = 1; out[s.cls == GLASS, :, 1] = 1; lamp = s.cls == LAMP; ahead = s.p[..., 2].mean(1) > 0; out[lamp & ahead, :, 3] = .5; out[lamp & ~ahead, :, 3] = .25; out[s.cls == PIPE, :, 2] = 1
+    paint = (s.cls == BODY) & (mask[k] > .4)
+    if box_at is not None: paint &= s.p[..., 2].mean(1) > box_at      # the load box of a truck stays white
+    out[paint, :, 0] = 1; out[s.cls == GLASS, :, 1] = 1; lamp = s.cls == LAMP; ahead = s.p[..., 2].mean(1) > 0; out[lamp & ahead, :, 3] = .5; out[lamp & ~ahead, :, 3] = .25; out[s.cls == PIPE, :, 2] = 1
     if hood:
         z0, z1, w, y0 = hood; z, x = s.p[..., 2], s.p[..., 0]; b = np.clip((z - z0) / .25, 0, 1) * np.clip((z1 - z) / .3, 0, 1) * np.clip((w - np.abs(x)) / .3, 0, 1) * (s.p[..., 1] > y0) * np.clip(s.n[..., 1] * 1.6, .35, 1); out[..., 2] = np.maximum(out[..., 2], .62 * b * (s.cls == BODY)[:, None])
     return out
@@ -363,8 +367,24 @@ def make(name, c):
             z = [surface(body, None, x, h, front) for x in (-.2, 0, .2) for h in (y - .05, y + .05)]; z = [v for v in z if v is not None]
             if z: e = 1 if front else -1; z = max(z, key=lambda v: v * e) + e * .012; p, n = box((-.26, y - .056, z - .008), (.26, y + .056, z + .008)); soup_add(soup, p, n, 'plate', PLATE)
         back = soup.p[..., 2].min(); p, n = tube((-.48, .27, back + .3), (-.48, .26, back - .015), .032); soup_add(soup, p, n, 'pipe', PIPE)
+    roof = None
+    if name not in ('scooter', 'bus'):
+        body = BVHTree.FromPolygons(to_blender(soup.p).reshape(-1, 3).tolist(), np.arange(len(soup.p) * 3).reshape(-1, 3).tolist())
+        down = lambda x, z: (lambda h: None if h[0] is None else np.array([h[0].x, h[0].z, -h[0].y]))(body.ray_cast(Vector((x, -z, 6)), Vector((0, 0, -1))))
+        pane = soup.p[(soup.cls == GLASS) & (soup.n[..., 2].mean(1) > .25)].reshape(-1, 3); foot, head = pane[:, 2].max(), pane[pane[:, 1] > np.percentile(pane[:, 1], 97)][:, 2].mean()
+        for x0, x1 in ((.62, .1), (-.02, -.54)):                  # lying on the foot of the windscreen
+            line = [down(x0 + (x1 - x0) * t, foot - (.05 + .13 * t) * (1 if c['kind'] not in ('van', 'truck') else .5)) for t in np.linspace(0, 1, 5)]
+            for a, b in zip(line, line[1:]):
+                if a is not None and b is not None and abs(a[1] - b[1]) < .12: p, n = tube(a + (0, .014, .004), b + (0, .014, .004), .011, 4); soup_add(soup, p, n, 'wiper', PIPE + 2)
+        rear = soup.p[(soup.cls == GLASS) & (soup.n[..., 2].mean(1) < -.2)].reshape(-1, 3); top = soup.p[np.abs(soup.p[..., 0]).max(1) < .3][..., 1].max()
+        if c['kind'] in ('hatchback', 'sedan', 'suv', 'taxi') and len(rear): back = rear[rear[:, 1] > np.percentile(rear[:, 1], 95)][:, 2].mean(); roof = [round(float(back) + .22, 2), round(float(head) - .12, 2), .46, round(float(top) - .16, 2)]
+        if c['kind'] in ('hatchback', 'sedan', 'suv') and roof:
+            q = down(0, roof[0] - .1)
+            if q is not None: z = q[2]; y = q[1]; f = np.array([[(-.022, y - .01, z + .09), (.022, y - .01, z + .09), (0, y + .062, z - .07)], [(.022, y - .01, z + .09), (.018, y - .01, z - .085), (0, y + .062, z - .07)], [(-.018, y - .01, z - .085), (-.022, y - .01, z + .09), (0, y + .062, z - .07)], [(.018, y - .01, z - .085), (-.018, y - .01, z - .085), (0, y + .062, z - .07)]]); g = np.cross(f[:, 1] - f[:, 0], f[:, 2] - f[:, 0]); g /= np.linalg.norm(g, axis=1, keepdims=True); soup_add(soup, f, np.repeat(g[:, None], 3, 1), 'fin', PIPE + 2)
     if c.get('sign'):
-        top = soup.p[np.abs(soup.p[..., 0]).max(1) < .3][..., 1].max(); p, n = box((-.24, top - .02, -.32), (.24, top + .13, -.17)); soup_add(soup, p, n, 'sign', SIGN)
+        top = soup.p[np.abs(soup.p[..., 0]).max(1) < .3][..., 1].max(); z = -.2; p, n = box((-.2, top - .03, z - .06), (.2, top + .02, z + .06)); soup_add(soup, p, n, 'fin', PIPE + 2)
+        for y0, y1, w0, w1, d0, d1 in ((.02, .13, .27, .25, .085, .06), (.13, .15, .25, .2, .06, .03)):     # narrower upwards, rounded on top
+            p, n = box((-1, 0, -1), (1, 1, 1)); v = p[..., 1:2]; p = np.concatenate([p[..., :1] * (w0 + (w1 - w0) * v), top + y0 + (y1 - y0) * v, z + p[..., 2:] * (d0 + (d1 - d0) * v)], 2); soup_add(soup, p, n, 'sign', SIGN)
     # one wheel of every axle goes into the picture, standing in its place so that it gets its shade
     axles = {}
     for g in groups: axles.setdefault(round(g['at'][2], 1), g) if g['side'] > 0 else None
@@ -391,7 +411,7 @@ def make(name, c):
     o.data.uv_layers.new(name='atlas'); o.data.uv_layers.active = o.data.uv_layers['atlas']; o.select_set(True); bpy.context.view_layer.objects.active = o
     bpy.ops.object.mode_set(mode='EDIT'); bpy.ops.mesh.select_all(action='SELECT'); bpy.ops.uv.smart_project(angle_limit=math.radians(62), island_margin=.0025, correct_aspect=False, scale_to_bounds=False); bpy.ops.uv.average_islands_scale(); bpy.ops.uv.pack_islands(rotate=True, margin=.0025, shape_method='CONCAVE'); bpy.ops.object.mode_set(mode='OBJECT')
     fine = soup_of(o, every.names)
-    plain = {'plate': (.78, .55, .03), 'pipe': (.12, .11, .1), 'sign': (.85, .62, .03), 'seat': (.17, .165, .16), 'rest': (.12, .118, .115), 'dash': (.05, .05, .052), 'floor': (.03, .03, .03)}
+    plain = {'plate': (.78, .55, .03), 'pipe': (.12, .11, .1), 'sign': (.85, .62, .03), 'seat': (.2, .19, .175), 'rest': (.15, .145, .135), 'dash': (.045, .045, .048), 'floor': (.03, .03, .03), 'wiper': (.012, .012, .012), 'fin': (.03, .03, .032)}
     ready = prepare(mats, [m for m in every.names if m not in plain], c); ready.update({k: (np.ones((4, 4, 3), np.float32) * np.array(v, np.float32), np.zeros((4, 4), np.float32)) for k, v in plain.items()})
     target = bpy.data.images.new('t', SIZE, SIZE, float_buffer=True, is_data=True); pics = {m: picture(m, ready[m][0]) for m in ready}; masks = {m: picture(m + ' mask', ready[m][1]) for m in ready}
     colour = bake(o, [pics[m] for m in every.names], 'EMIT', target); mask = bake(o, [masks[m] for m in every.names], 'EMIT', target)[..., 0]
@@ -402,19 +422,20 @@ def make(name, c):
         seats = inside(soup, c); so = mesh_of('seats', seats)
         for m in seats.names:
             b = bpy.data.materials.new('in ' + m); b.use_nodes = True; b.node_tree.nodes['Principled BSDF'].inputs['Base Color'].default_value = (*plain[m], 1); b.node_tree.nodes['Principled BSDF'].inputs['Roughness'].default_value = .9; so.data.materials.append(b)
-        sc.world.node_tree.nodes['Background'].inputs[1].default_value = 1.0; seen = bake(o, [pics[m] for m in every.names], 'COMBINED', target, is_glass)
-        colour = np.where(window > .5, .012 + .9 * np.clip(seen, 0, .3), colour)
-    final = colour * np.where(window > .5, 1, .22 + .78 * shade); Image.fromarray((np.clip(srgb(final), 0, 1) * 255 + .5).astype(np.uint8)).save(f'{OUT}/{name}.webp', quality=80, method=6)
+        rest.hide_render = True; sc.world.node_tree.nodes['Background'].inputs[1].default_value = 1.0; seen = bake(o, [pics[m] for m in every.names], 'COMBINED', target, is_glass)
+        colour = np.where(window > .5, .010 + .75 * np.clip(seen, 0, .3), colour)
+    final = colour * np.where(window > .5, 1, .22 + .78 * shade); Image.fromarray((np.clip(srgb(final), 0, 1) * 255 + .5).astype(np.uint8)).save(f'{OUT}/{name}.webp.tmp', 'WEBP', quality=80, method=6); os.replace(f'{OUT}/{name}.webp.tmp', f'{OUT}/{name}.webp')
     # ---- levels
     names = every.names; is_wheel = fine.cls == WHEEL; hood = None
     if name not in ('scooter', 'bus') and c['kind'] != 'truck': g = glass[glass[:, 2] > glass[:, 2].max() - .5]; hood = (g[:, 2].max() - .05, soup.p[..., 2].max(), .8, .5)
     if c.get('rear_engine'): hood = (soup.p[..., 2].min() - .3, soup.p[..., 2].min() + 1.6, 1.3, .4)
     if c['kind'] == 'truck': hood = (glass[:, 2].max() - .3, soup.p[..., 2].max() + .4, 1.0, .3)
+    box_at = float(glass[:, 2].min()) - .25 if c['kind'] == 'truck' else None
     meshes, wheel_tris = {}, [int(is_wheel.sum() / len(models)), 90, 28, 0]; count = len(groups); extra = [min(w, 360) for w in wheel_tris]
     for level, limit in enumerate(LEVELS):
         b = mesh_of(f'b{level}', fine, ~is_wheel, fine.uv); reduce(b, max(60, limit - count * extra[level])); s = soup_of(b, names)
         if level: s = nearest(s, sub(fine, ~is_wheel))
-        meshes[f'lod{level}'] = (s.p, s.n, s.uv, colours(s, mask, c, hood)); bpy.data.objects.remove(b)
+        meshes[f'lod{level}'] = (s.p, s.n, s.uv, colours(s, mask, c, hood, box_at)); bpy.data.objects.remove(b)
     listed = []
     for i, g in enumerate(models):
         near = is_wheel & (np.abs(fine.p.mean(1) - g['at'])[:, 2] < g['radius'] * 1.2); label = 'wheel' if i == 0 else f'wheel_{i}'; w = sub(fine, near); w.p = w.p - g['at']
@@ -427,7 +448,7 @@ def make(name, c):
     for g in groups: m = models[0] if same or len(models) == 1 else min(models, key=lambda m: abs(m['at'][2] - g['at'][2])); front = g['at'][2] > 0; listed.append(dict(mesh=m['mesh'], x=round(float(g['at'][0]), 3), y=round(float(g['at'][1]), 3), z=round(float(g['at'][2]), 3), radius=round(g['radius'], 3), steer=bool(front)))
     write(name, meshes)
     wide = np.percentile(np.abs(soup.p[(soup.cls == BODY) & (soup.p[..., 1].mean(1) < .75)][..., 0]), 99.5) * 2 if name != 'scooter' else dims[0]
-    return dict(kind=c['kind'], file=f'vehicles/{name}.glb', picture=f'vehicles/{name}.webp', length=round(dims[2], 3), width=round(float(wide), 3), height=round(float(soup.p[..., 1].max()), 3), wheels=listed, places=places(c, soup, glass), triangles=[len(meshes[f'lod{i}'][0]) + count * [extra[0], extra[1], 28, 0][i] for i in range(4)])
+    return dict(kind=c['kind'], file=f'vehicles/{name}.glb', picture=f'vehicles/{name}.webp', length=round(dims[2], 3), width=round(float(wide), 3), height=round(float(soup.p[..., 1].max()), 3), wheels=listed, places=places(c, soup, glass), **({'roof': roof} if roof else {}), triangles=[len(meshes[f'lod{i}'][0]) + count * [extra[0], extra[1], 28, 0][i] for i in range(4)])
 
 
 def soup_add(s, p, n, name, cls):
