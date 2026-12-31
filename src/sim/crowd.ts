@@ -49,6 +49,8 @@ export interface Person {
   until: number
   /** chosen goal; its meaning belongs to life.ts and armed.ts */
   goal: number; goalIndex: number
+  /** the busy place he belongs to, -1: none */
+  home: number
   /** walks beside this person */
   mate: number
   /** the car he is in or on, and his place there (-1: just inside) */
@@ -101,7 +103,10 @@ export class Crowd {
     const cells: number[][] = []
     const put = (x: number, z: number, r: number) => { (cells[this.cell(x, z)] ??= []).push(x, z, r) }
     for (let i = 0; i < world.trunks.length; i += 3) put(world.trunks[i], world.trunks[i + 1], world.trunks[i + 2])
-    for (const [name, x, z, heading] of world.city.props) for (const [ahead, r] of BULKY[name] ?? []) put(x + Math.cos(heading) * ahead, z - Math.sin(heading) * ahead, r)
+    for (const [name, x, z, heading] of world.city.props) for (const [side, ahead, r] of BULKY[name] ?? []) {
+      const s = Math.sin(heading), c = Math.cos(heading)
+      put(x + c * side + s * ahead, z - s * side + c * ahead, r)
+    }
     cells.forEach((c, i) => { this.things[i] = Float64Array.from(c) })
   }
 
@@ -117,9 +122,9 @@ export class Crowd {
     const p: Person = {
       id, x, y: this.world.ground.height(x, z), z, heading: rng.range(-3.1, 3.1), speed: 0, seed: rng.next(), avatar: rng.pick(kinds.length ? kinds : [0]), prop: 0,
       armed, alive: true, visible: true, clip: CLIP.idle, phase: rng.range(0, 5),
-      tx: x, tz: z, want: 0, face: NaN, way: 0, pace: 0, sx: 0, sz: 0, floor: 0, wall: true, comfort: armed ? rng.range(1.15, 1.4) : clamp(1.32 + (rng.next() + rng.next() + rng.next() - 1.5) * 0.36, 1, 1.6), side: rng.range(0.25, 0.75),
+      tx: x, tz: z, want: 0, face: NaN, way: 0, pace: 0, sx: 0, sz: 0, floor: 0, wall: true, comfort: armed ? rng.range(1.18, 1.4) : clamp(1.32 + (rng.next() + rng.next() + rng.next() - 1.5) * 0.36, 1, 1.6), side: rng.range(0.25, 0.75),
       path: [], leg: 0, end: false, endX: 0, endZ: 0, ax: x, az: z, bx: x, bz: z, kind: 0, zebra: -1, crossing: false, waited: 0, road: false,
-      doing: 'stand', until: 0, goal: 0, goalIndex: -1, mate: -1, car: -1, place: -1, stuck: 0, rested: 0,
+      doing: 'stand', until: 0, goal: 0, goalIndex: -1, home: -1, mate: -1, car: -1, place: -1, stuck: 0, rested: 0,
     }
     this.list.push(p)
     return p
@@ -305,6 +310,13 @@ export class Crowd {
 
   /** Moves one person by dt, turns him smoothly, and picks the clip that fits what he does. */
   move(p: Person, dt: number): void {
+    if (p.doing === 'sit') {
+      // down onto the bench, without any steps
+      const k = ease(dt, 0.16)
+      p.x += (p.endX - p.x) * k; p.z += (p.endZ - p.z) * k; p.heading += turn(p.heading, p.face) * k; p.speed = 0
+      this.animate(p, dt)
+      return
+    }
     const off = p.pace > 0.05 ? turn(p.heading, p.way) : Number.isNaN(p.face) ? 0 : turn(p.heading, p.face)
     // on the spot people turn faster than while they walk, and nobody walks sideways
     p.heading += clamp(off * ease(dt, 0.16), -5 * dt, 5 * dt)
@@ -318,14 +330,13 @@ export class Crowd {
     this.animate(p, dt)
   }
 
+  /** What he carries does not matter here: the renderer knows how one walks with an umbrella or a broom. */
   animate(p: Person, dt: number): void {
     const walking = p.speed > (p.clip === CLIP.idle ? 0.35 : 0.22), running = p.speed > 2.1
     let clip: number
     if (p.armed) clip = running ? CLIP.runRifle : walking ? CLIP.walkRifle : p.doing === 'aim' ? CLIP.aimRifle : CLIP.idleRifle
     else if (running) clip = CLIP.run
-    else if (p.prop === PROP.umbrella) clip = CLIP.walkUmbrella
-    else if (SHOULDER.has(p.prop)) clip = CLIP.walkShoulder
-    else if (walking) clip = p.seed < 0.5 ? CLIP.walk : CLIP.walk2
+    else if (walking) clip = p.comfort < 1.14 ? CLIP.walk2 : CLIP.walk // the slow walk for slow people, so that feet do not hurry
     else if (p.doing === 'sit') clip = CLIP.sit
     else if (p.doing === 'phone') clip = CLIP.phone
     else if (p.doing === 'talk') clip = Math.sin(p.phase * 0.9 + p.id * 2.1) > -0.35 ? CLIP.talk : CLIP.idle
@@ -340,11 +351,11 @@ export class Crowd {
   }
 }
 
-/** carried on the right shoulder with the arm up */
-const SHOULDER = new Set([PROP.surfboard, PROP.tube, PROP.broom])
-
-/** Things of the street that people walk around: circles as [metres to the side of the middle, radius]. */
-const BULKY: Record<string, [number, number][]> = {
-  street_lamp: [[0, 0.12]], traffic_light: [[0, 0.12]], sign_post: [[0, 0.06]], bollard: [[0, 0.12]], litter_bin: [[0, 0.25]], planter: [[0, 0.5]],
-  bench: [[-0.6, 0.35], [0, 0.35], [0.6, 0.35]], bus_stop: [[-1.4, 0.3], [1.4, 0.3]], recycling_bin: [[-0.5, 0.65], [0.5, 0.65]],
+/** Things of the street that people walk around: circles as [metres to the side of the middle, metres in front of it, radius]. */
+const BULKY: Record<string, [number, number, number][]> = {
+  street_lamp: [[0, 0, 0.12]], traffic_light: [[0, 0, 0.12]], sign_post: [[0, 0, 0.06]], bollard: [[0, 0, 0.1]], litter_bin: [[0, 0, 0.25]], beach_umbrella: [[0, 0, 0.08]],
+  planter: [[-0.45, 0, 0.4], [0.45, 0, 0.4]], bench: [[-0.6, 0, 0.32], [0, 0, 0.32], [0.6, 0, 0.32]], recycling_bin: [[-0.4, 0, 0.55], [0.4, 0, 0.55]],
+  bus_stop: [[-2.2, -0.7, 0.3], [-1.1, -0.7, 0.3], [0, -0.7, 0.3], [1.1, -0.7, 0.3], [2.2, -0.7, 0.3]],
+  shade_sail: [[-4.8, -4.8, 0.12], [4.8, -4.8, 0.12], [-4.8, 4.8, 0.12], [4.8, 4.8, 0.12]], playground_set: [[-2.2, 0, 2.1], [2.2, 0, 2.1]],
+  scaffold: [-4.5, -3, -1.5, 0, 1.5, 3, 4.5].map((side): [number, number, number] => [side, 0, 0.5]),
 }

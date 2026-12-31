@@ -28,8 +28,11 @@ export const still = (): Control => ({
 /** Forgets what happens only once; what is held down stays. */
 export function settle(c: Control): void { c.panX = c.panY = c.fromX = c.fromY = c.toX = c.toY = c.pinchX = c.pinchY = 0; c.zoom = c.pinch = 1; c.drag = c.tap = c.lock = c.fire = false }
 
-/** Something the camera can follow: its middle, its speed, and whether anything of it can be seen past the buildings. */
-export interface Prey { x: number; y: number; z: number; vx: number; vz: number; alive: boolean; seen: boolean }
+/**
+ * Something the camera can follow: its middle, its speed, whether anything of it can be seen past the buildings, and how far
+ * from the middle that part is: when only a head looks over a roof edge, the cross has to lie on the head.
+ */
+export interface Prey { x: number; y: number; z: number; vx: number; vz: number; alive: boolean; seen: boolean; dx: number; dy: number; dz: number }
 export interface Mark { kind: 'person' | 'car'; id: number }
 
 /** field of view across the short side of the screen, in degrees; the narrow end is for a screen of 1080 lines */
@@ -72,6 +75,8 @@ export class Drone {
   private right0 = 0; private up0 = 0; private gliding = -1
   private zoom = 14
   private vx = 0; private vz = 0
+  /** from the middle of the target to the part of it that is in view */
+  private off: Vec3 = [0, 0, 0]
   private sinceLost = 0; private sinceDead = 0
   /** how much the player has pushed the mouse lately: a strong push takes the camera out of the lock */
   private push = 0
@@ -286,7 +291,8 @@ export class Drone {
 
   private take(m: Mark, p: Prey): void {
     this.mark = m; this.state = 'locked'; this.blockedFor = this.sinceDead = this.push = 0; this.vx = p.vx; this.vz = p.vz
-    this.glideTo(p.x, p.y, p.z)
+    this.off[0] = p.dx; this.off[1] = p.dy; this.off[2] = p.dz
+    this.glideTo(p.x + p.dx, p.y + p.dy, p.z + p.dz)
   }
 
   /** Lets go of the target: the cross stays where it is. */
@@ -302,8 +308,11 @@ export class Drone {
   private follow(dt: number, p: Prey): void {
     if (!p.alive && (this.sinceDead += dt) > 1.2) { this.mark = null; this.state = 'off'; this.hold(); return }
     // the hand of the tracker is never perfectly still
-    const j = 0.02, t = this.time, jx = j * (Math.sin(t * 5.1) + Math.sin(t * 8.7 + 1)), jy = j * Math.sin(t * 6.3 + 2), jz = j * (Math.sin(t * 4.7 + 3) + Math.sin(t * 9.1))
+    const j = 0.02, t = this.time, { off } = this
     if (p.seen || !p.alive) {
+      const e = ease(dt, 0.08)
+      off[0] += (p.dx - off[0]) * e; off[1] += (p.dy - off[1]) * e; off[2] += (p.dz - off[2]) * e
+      const jx = off[0] + j * (Math.sin(t * 5.1) + Math.sin(t * 8.7 + 1)), jy = off[1] + j * Math.sin(t * 6.3 + 2), jz = off[2] + j * (Math.sin(t * 4.7 + 3) + Math.sin(t * 9.1))
       // back in view after a while: glide to where it really is
       if (this.blockedFor > 0.1) this.glideTo(p.x + jx, p.y + jy, p.z + jz)
       this.goal[0] = p.x + jx; this.goal[1] = p.y + jy; this.goal[2] = p.z + jz

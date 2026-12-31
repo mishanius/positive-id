@@ -1,7 +1,10 @@
-/** Colours of clothes. The pictures of the people hold only folds and shade in grey; the colour comes from here, by the person's seed. */
+/**
+ * Colours of people. Their pictures hold only folds, strands and shade in grey, and the colour of the skin; the rest comes from
+ * here, by the person's seed.
+ */
 
-/** which rails a person dresses from: upper garment, lower garment */
-export interface Wardrobe { upper: keyof typeof RAILS; lower: keyof typeof RAILS }
+/** which rails a person dresses from, the hair, and how much heavier the heaviest are (metres round the trunk) */
+export interface Wardrobe { upper: keyof typeof RAILS; lower: keyof typeof RAILS; hair: keyof typeof HAIR; girth: number }
 
 /** sRGB colours as they are worn on a warm coast: much white, grey, blue and black, some of everything else; repeated ones are common */
 const RAILS = {
@@ -10,20 +13,39 @@ const RAILS = {
   denim: [0x2b3a55, 0x34486b, 0x48618a, 0x6a83a6, 0x26282d, 0x1f2126, 0x4d5157, 0x8b97a6],
   trousers: [0x25272c, 0x25272c, 0x2c3444, 0x4a4c50, 0x6f7072, 0xb7a684, 0xa39373, 0x8a7a5e, 0x5b5240, 0x5d6350, 0xcfc7b4],
   skirts: [0x24262b, 0x3b4c6c, 0x55708f, 0xb9a988, 0xdedad0, 0x7a3b3f, 0x5f6358, 0x8c7f94],
-  /** plain dark and khaki; the men who may be armed wear it, and so do many others */
-  plain: [0x5b5742, 0x6d664c, 0x7a7055, 0x4a4b3e, 0x3a3c3a, 0x2b2d31, 0x33363c, 0x55524a],
+  /** plain khaki, olive and grey, light enough for a dark weapon to stand out; the men who may be armed wear it, and so do many others */
+  plain: [0x6d664c, 0x7a7055, 0x8a7d60, 0x9a8c6c, 0x6b6f50, 0x5f6448, 0x6a6c6c, 0x5a6470, 0x75705f],
 } as const
+const HAIR = {
+  dark: [0x1a1512, 0x1f1813, 0x2a1e16, 0x35261b, 0x4a3323, 0x161413],
+  any: [0x1f1813, 0x2f2118, 0x4a3323, 0x6b4a2e, 0x8a6a42, 0xb39360, 0x6a3520, 0x2a1e16],
+  old: [0x8d8a86, 0xb5b2ae, 0x6b6660, 0x4a423b, 0xc9c7c4],
+  /** a knitted mask */
+  mask: [0x1d1e20, 0x24261f, 0x2e2f33],
+} as const
+const SHOES = [0x1c1c1e, 0x1c1c1e, 0x3a2a20, 0x5a4030, 0x6e6f72, 0xc9c8c4, 0xdedddA, 0x2a3346] as const
+/** open umbrellas, closed ones, backpacks, bags */
+const THINGS = [0x1f2126, 0x1f2126, 0x27344d, 0x8f2f30, 0x3d5a86, 0x4b5240, 0xc8a24a, 0x9aa0a6, 0x6a3f6b, 0xd8d5cc] as const
 
 const linear = (v: number) => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4 }
+const part = (seed: number, k: number) => (seed * k + k * 0.0731) % 1
 
-function pick(rail: readonly number[], at: number, light: number, out: Float32Array, o: number): void {
+/** no two shirts have faded alike; cloth is never blacker than 1.6% or whiter than 78% */
+function pick(rail: readonly number[], at: number, light: number, low: number, out: Float32Array, o: number): void {
   const c = rail[Math.floor(at * rail.length) % rail.length]!
-  // no two shirts have faded alike; cloth is never blacker than 1.6% or whiter than 78%
-  for (let k = 0; k < 3; k++) out[o + k] = Math.min(Math.max(linear((c >> (16 - 8 * k)) & 255) * light, 0.016), 0.78)
+  for (let k = 0; k < 3; k++) out[o + k] = Math.min(Math.max(linear((c >> (16 - 8 * k)) & 255) * light, low), 0.78)
 }
 
-/** writes the two colours at `o` and `o + 4` */
+/** writes upper, lower, hair, shoes and thing at `o`, `o + 4` …, and in the free fourth places of the last three: skin tone, girth */
 export function clothes(w: Wardrobe, seed: number, out: Float32Array, o: number): void {
-  pick(RAILS[w.upper], (seed * 13.7 + 0.31) % 1, 0.85 + 0.3 * ((seed * 71.3) % 1), out, o)
-  pick(RAILS[w.lower], (seed * 29.3 + 0.77) % 1, 0.85 + 0.3 * ((seed * 37.9) % 1), out, o + 4)
+  pick(RAILS[w.upper], part(seed, 13.7), 0.85 + 0.3 * part(seed, 71.3), 0.016, out, o)
+  pick(RAILS[w.lower], part(seed, 29.3), 0.85 + 0.3 * part(seed, 37.9), 0.016, out, o + 4)
+  pick(HAIR[w.hair], part(seed, 47.1), 0.8 + 0.4 * part(seed, 53.9), 0.006, out, o + 8)
+  pick(SHOES, part(seed, 83.3), 0.9, 0.012, out, o + 12)
+  pick(THINGS, part(seed, 61.7), 0.9 + 0.2 * part(seed, 97.1), 0.012, out, o + 16)
+  // light skin is a little more common here; the pictures are of light skin, or dark where the person is
+  const tan = part(seed, 41.9)
+  out[o + 11] = 1 - 0.42 * tan * tan
+  const heavy = part(seed, 67.3)
+  out[o + 15] = w.girth * heavy * heavy * 1.25 - 0.004
 }

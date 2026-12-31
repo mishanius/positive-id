@@ -123,7 +123,8 @@ def gait(rest, name, frames, speed):
         a[:, 2] *= k
         reach(s, side, 'leg', a)
     s.stretch = k
-    return s
+    # the leg does not reach every corrected place at once: the second round takes the rest
+    return stand_still(stand_still(s))
 
 
 def loop(rest, name, frames, start=None, blend=18):
@@ -147,6 +148,50 @@ def loop(rest, name, frames, start=None, blend=18):
     a.spine = a.spine * (1 - w[:, None]) + c.spine * w[:, None]
     a.root[:, [0, 2]] -= a.root[:, [0, 2]].mean(0)
     return a
+
+
+def stand_still(s, near=0.012, off=0.036):
+    """Locks the feet of a gait: while a part of the sole carries weight, it keeps its place on the ground (as seen in the
+    world, where the body moves at s.speed) and lies on it. In the air the correction melts away."""
+    n = len(s)
+    p = s.places()
+    ahead = np.outer(np.arange(n + 1) * s.speed / FPS, [0, 0, 1])
+    for side in 'LR':
+        fo, to = ID[f'{side} Foot'], ID[f'{side} Toe']
+        ankle, joint = s.rest.P[fo], s.rest.P[to]
+        # four points of the sole: back edge of the heel, heel, ball, tip
+        points = []
+        for bone, at, z in ((fo, ankle, -0.072), (fo, ankle, -0.035), (to, joint, 0.0), (to, joint, 0.07)):
+            q = np.array([at[0], 0.0, at[2] + z])
+            points.append(p[:, bone] + np.einsum('tij,j->ti', s.r[:, bone] @ s.rest.R[bone].T, q - at))
+        points = np.stack(points, 1)
+        points = np.concatenate([points, points[:1]]) + ahead[:, None]
+        high = points[..., 1] - points[..., 1].min()
+        speed = np.linalg.norm(np.diff(points[..., [0, 2]], axis=0), axis=2) * FPS
+        # low and slow is loaded; a toe that swings through just over the ground is not
+        load = smooth((off - high) / (off - near))
+        both = np.minimum(load[:-1], load[1:]) * smooth((0.9 - speed) / 0.5)
+        total = both.sum(1)
+        step = ((points[1:] - points[:-1]) * both[..., None]).sum(1) / np.maximum(total, 1e-6)[:, None] * smooth(total / 0.25)[:, None]
+        step[:, 1] = 0
+        weight = np.maximum(both.max(1), np.roll(both.max(1), 1))
+        # begin in the middle of the air, where nothing is loaded
+        air = int(np.argmin(np.convolve(np.tile(weight, 3), np.ones(5), 'same')[n:2 * n]))
+        order = (air + np.arange(n)) % n
+        path = -np.concatenate([np.zeros((1, 3)), np.cumsum(step[order], 0)])[:n]
+        w = weight[order]
+        path -= (path * w[:, None]).sum(0) / w.sum()
+        path[:, 1] = -points[:-1, :, 1].min(1)[order]
+        held = np.nonzero(w > 0.4)[0]
+        first, last, t = held[0], held[-1], np.arange(n)
+        path[:first] = path[first] * smooth((t[:first] + 1) / (first + 1))[:, None]
+        path[last + 1:] = path[last] * smooth((n - t[last + 1:]) / (n - last))[:, None]
+        # and in the air the shoe clears the ground by a finger's breadth, as in real walking
+        path[:, 1] = np.maximum(path[:, 1], np.where(w > 0.4, 0, 0.017) - points[:-1, :, 1].min(1)[order])
+        shift = np.empty_like(path)
+        shift[order] = path
+        reach(s, side, 'leg', p[:, fo] + shift)
+    return s
 
 
 CHAIN = {'leg': ('Thigh', 'Calf', 'Foot'), 'arm': ('UpperArm', 'Forearm', 'Hand')}
@@ -179,6 +224,17 @@ def reach(s, side, limb, target, pole=None):
         s.r[:, i] = basis(way, -n, 'xz')
 
 
+def lean_in(s, side, target, most=20.0):
+    """the shoulder comes towards a place that the arm alone does not reach"""
+    p = s.places()
+    a, b = p[:, ID[f'{side} Clavicle']], p[:, ID[f'{side} UpperArm']]
+    arm = sum(np.linalg.norm(s.rest.offset[ID[f'{side} {x}']]) for x in ('Forearm', 'Hand'))
+    far = np.linalg.norm(target - b, axis=1)
+    angle = np.radians(most) * smooth((far - 0.93 * arm) / (0.12 * arm))
+    axis = np.cross(b - a, target - a)
+    s.turn(f'{side} Clavicle', about(axis, angle))
+
+
 def grip(s, side, at, f, k, pole, close=78, give=0.55):
     """Closes the hand round a bar through `at`. f: from the wrist to the knuckles, k: along the bar, from the little
     finger to the index finger."""
@@ -191,6 +247,7 @@ def grip(s, side, at, f, k, pole, close=78, give=0.55):
     own = h['frame']
     hand = m @ own.T @ s.rest.R[ID[f'{side} Hand']]
     wrist = at - np.einsum('tij,j->ti', m, h['fist'])
+    lean_in(s, side, wrist)
     reach(s, side, 'arm', wrist, pole)
     # the lower arm takes over a part of the turn of the hand, as the two bones in it do
     fo, ha = ID[f'{side} Forearm'], ID[f'{side} Hand']
@@ -217,14 +274,20 @@ def fist(s, side):
     return s.places()[:, i] + np.einsum('tij,j->ti', s.r[:, i] @ h['local'], h['fist'])
 
 
-def skin(s):
-    """what the game reads: for every picture and bone the top three rows of the matrix from rest pose to posed body"""
+def skin_of(s):
+    """the matrices of the body alone, before anything is in the hands"""
     p = s.places()
     out = np.zeros((len(s), len(BODY) + len(HOLD), 3, 4))
     for i in range(len(BODY)):
         q = s.r[:, i] @ s.rest.R[i].T
         out[:, i, :, :3] = q
         out[:, i, :, 3] = p[:, i] - q @ s.rest.P[i]
+    return out
+
+
+def skin(s):
+    """what the game reads: for every picture and bone the top three rows of the matrix from rest pose to posed body"""
+    out = skin_of(s)
     for i, b in enumerate(HOLD):
         out[:, len(BODY) + i, :, :3], out[:, len(BODY) + i, :, 3] = s.hold[b]
     return out

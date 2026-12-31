@@ -9,7 +9,7 @@ import { DayCamera, ThermalCamera } from './sensors.ts'
 import { ContactShade } from './shade.ts'
 import { CASTS, SunShadow } from './shadow.ts'
 import { Sky } from './sky.ts'
-import { shared } from './surface.ts'
+import { lean, shared } from './surface.ts'
 import { Warmth } from './warmth.ts'
 
 /** Everything that stands or moves in the city. */
@@ -17,13 +17,13 @@ export interface Parts {
   objects: THREE.Object3D[]
   update(frame: FrameState, camera: THREE.PerspectiveCamera, pixelsPerMetre: (distance: number) => number): void
 }
-export type LoadParts = (city: CityData, onProgress: (p: number) => void) => Promise<Parts>
+export type LoadParts = (city: CityData, onProgress: (p: number) => void, phone: boolean) => Promise<Parts>
 
-/** `wide`: the largest picture, in dots across */
+/** `wide`: the largest picture, in dots across. `low` is what a phone gets; its chip smooths edges almost for nothing */
 const LEVELS: Record<Quality, { shadow: number; samples: number; slices: number; steps: number; wide: number }> = {
   high: { shadow: 4096, samples: 4, slices: 3, steps: 5, wide: 2560 },
   medium: { shadow: 3072, samples: 4, slices: 2, steps: 4, wide: 1760 },
-  low: { shadow: 2048, samples: 2, slices: 1, steps: 4, wide: 1366 },
+  low: { shadow: 2048, samples: 4, slices: 1, steps: 4, wide: 1366 },
 }
 
 export class GameView implements View {
@@ -60,17 +60,21 @@ export class GameView implements View {
   private readonly ahead = new THREE.Vector3()
   private readonly pixelsPerMetre = (distance: number) => this.height / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * distance)
 
-  constructor(private readonly load: LoadParts) {}
+  /** held in the hand and touched: less memory, fewer triangles, and never more dots than such a screen can show */
+  private readonly phone = matchMedia('(pointer: coarse)').matches
+
+  constructor(private readonly load: LoadParts) { lean.on = this.phone }
 
   async init(canvas: HTMLCanvasElement, city: CityData, onProgress: (p: number) => void): Promise<void> {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance', preserveDrawingBuffer: this.still })
     this.renderer.autoClear = false
+    canvas.addEventListener('webglcontextrestored', () => { this.sky.forget(); this.remembered.of = ''; this.last = '' })
     this.renderer.info.autoReset = false
     this.camera.matrixAutoUpdate = true
     this.shadow = new SunShadow(LEVELS[this.quality].shadow)
     this.shadow.roof = (city.buildings ?? []).reduce((h, b) => Math.max(h, b.h), 60) + 8
-    this.warmth = new Warmth((city.half ?? 600) + 60, this.shadow.roof)
-    this.parts = await this.load(city, onProgress)
+    this.warmth = new Warmth((city.half ?? 600) + 60, this.shadow.roof, this.phone ? 1024 : 2048)
+    this.parts = await this.load(city, onProgress, this.phone)
     for (const o of [...this.parts.objects, this.effects.object]) this.scene.add(o)
     this.renderer.setSize(this.width, this.height, false)
     this.make()
@@ -104,7 +108,7 @@ export class GameView implements View {
 
   private get level(): (typeof LEVELS)[Quality] {
     const l = LEVELS[this.quality], e = this.ease
-    return e === 0 ? l : { ...l, shadow: Math.min(l.shadow, e === 1 ? 3072 : 2048), slices: Math.max(1, l.slices - e), steps: Math.max(3, l.steps - e) }
+    return e === 0 ? l : { ...l, shadow: Math.max(1024, l.shadow * (e === 1 ? 0.75 : 0.5)), slices: Math.max(1, l.slices - e), steps: Math.max(3, l.steps - e) }
   }
 
   private make(): void {
@@ -117,7 +121,7 @@ export class GameView implements View {
     this.joined = target(w, h)
     this.shade = new ContactShade(w, h, level.slices, level.steps, this.renderer.extensions.has('EXT_color_buffer_float'))
     this.day = new DayCamera(w, h)
-    this.thermal = new ThermalCamera(w / h)
+    this.thermal = new ThermalCamera(w, h)
     this.effects.size(w, h)
   }
 
@@ -128,8 +132,7 @@ export class GameView implements View {
 
   private fitPicture(): void {
     const { width, height, dpr } = this.page
-    // a phone has few points and many dots, a desk screen the other way round
-    this.pace.limit(Math.min(Math.max(dpr, 1), dpr > 2.2 ? 2.4 : 1.5, LEVELS[this.quality].wide / Math.max(width, height)))
+    this.pace.limit(Math.min(Math.max(dpr, 1), 1.5, LEVELS[this.quality].wide / Math.max(width, height)), this.phone ? 0.825 : 0.62)
     const k = this.still ? Math.min(dpr, 2560 / width) : this.pace.size, w = Math.round(width * k), h = Math.round(height * k)
     if (w === this.width && h === this.height && this.light) return
     this.width = w; this.height = h
@@ -188,14 +191,15 @@ export class GameView implements View {
     this.frame++
     if (state.time < this.time - 0.5) this.effects.clear()
     this.time = state.time
-    const now = `${thermal} ${state.timeOfDay}`, settle = this.still || now !== this.last
+    const now = `${thermal} ${state.timeOfDay}`, fresh = now !== this.last
     this.last = now
     r.info.reset()
     this.sky.set(r, state.timeOfDay as TimeOfDay)
     this.aim(state)
     shared.sfClouds.value.y = -state.time * 6.5; shared.sfClouds.value.z = -state.time * 2.6
     shared.sfTime.value = state.time; shared.sfFrame.value = this.frame % 64; shared.sfMode.value = thermal ? 1 : 0
-    if (thermal && (this.remembered.of !== state.timeOfDay || state.time < this.remembered.time - 1)) this.remember(state)
+    // done with the first picture of a mission, so that the change to thermal later is instant
+    if (this.remembered.of !== state.timeOfDay || state.time < this.remembered.time - 1) this.remember(state)
     this.shadow.fit(this.camera, state.camera)
     this.effects.update(state, dt)
     this.parts.update(state, this.camera, this.pixelsPerMetre)
@@ -216,14 +220,16 @@ export class GameView implements View {
       j.uSame.value = this.shade.same.value; j.uStrength.value = this.without === 'shade' || !this.shade.exact ? 0 : 1
     }
     if (!thermal || busy) {
+      if (busy) this.effects.draw(r, this.light.depthTexture!, this.camera, thermal)
       this.join.draw(r, this.light, this.joined, this.camera, distance, !thermal, busy)
       picture = this.joined
-      if (busy) this.effects.draw(r, picture, this.light.depthTexture!, this.camera, thermal)
     }
     // stronger over warm ground, and only where the lens is long
-    const shimmer = Math.min(1.5, 0.62 / state.camera.fov) * (thermal ? 0.7 : 1) * (0.5 + this.sky.hour.warm * 1.4) * (this.height / 1080)
-    if (thermal) this.thermal.draw(r, picture, null, state.camera.mode === 'bhot', dt, this.frame, settle, this.effects.blind, state.time, shimmer)
-    else this.day.draw(r, picture, null, this.sky.white, this.sky.hour.gain, dt, state.time + this.frame * 0.013, settle, shimmer, this.sky.hour.key)
+    const shimmer = Math.min(1.5, 0.62 / state.camera.fov) * (thermal ? 0.7 : 1) * (0.5 + this.sky.hour.warm * 1.4) * (Math.min(this.width, this.height) / 1080)
+    // the cloud of a hit must not make the rest of the picture brighter or darker
+    const hold = this.effects.since < 7, settle = fresh || (this.still && !hold)
+    if (thermal) this.thermal.draw(r, picture, null, state.camera.mode === 'bhot', dt, this.frame, settle, this.effects.blind, state.time, shimmer, hold)
+    else this.day.draw(r, picture, null, this.sky.white, this.sky.hour.gain, dt, state.time + this.frame * 0.013, settle, shimmer, this.sky.hour.key, hold)
     if (!this.still) this.pace.measure(r.getContext() as WebGL2RenderingContext)
   }
 

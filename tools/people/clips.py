@@ -177,12 +177,12 @@ def aim(rest, source):
     n = 60
     s = loop(rest, source, n)
     calm(s, TRUNK, 0.3)
-    s.turn('Pelvis', about(Y, deg(-38)))
+    s.turn('Pelvis', about(Y, deg(-44)))
     s.root += [0, -0.045, 0.03]
     plant(s, 'L', 0.11, 0.26, 4)
     plant(s, 'R', -0.12, -0.21, -52)
-    bend(s, lean=8, yaw=6)
-    look(s, 32, 5)
+    bend(s, lean=8, yaw=-4)
+    look(s, 46, 5)
     s.turn('Head', about(Z, deg(9)))
     return at_shoulder(s, np.stack([0.02 * wave(n), -0.03 + 0.012 * wave(n, 2, 0.2), np.ones(n)], 1))
 
@@ -214,9 +214,10 @@ def at_window(rest, source):
         for b in ('Foot', 'Toe'):
             s.r[:, ID[f'{side} {b}']] = about(X, deg(72)) @ s.rest.R[ID[f'{side} {b}']]
         reach(s, side, 'leg', np.broadcast_to(np.multiply((x, -0.54, -0.76), k), (n, 3)), (0, -1, 0.4))
-    bend(s, lean=24)
+    # chest turned to the right: the left shoulder goes out first
+    bend(s, lean=22, yaw=-42)
     scan = 13 * wave(n, 1, 0.1)
-    look(s, 0.6 * scan, -36)
+    look(s, 38 + 0.6 * scan, -34)
     return at_shoulder(s, np.stack([np.sin(deg(scan)), np.full(n, -0.05), np.cos(deg(scan))], 1))
 
 
@@ -231,6 +232,27 @@ def keys(t, *points):
     u = np.clip((t - at[i])[:, None] / h, 0, 1)
     out = ((2 * u ** 3 - 3 * u ** 2 + 1) * v[i] + (u ** 3 - 2 * u ** 2 + u) * h * m[i] + (3 * u ** 2 - 2 * u ** 3) * v[i + 1] + (u ** 3 - u ** 2) * h * m[i + 1])
     return out[:, 0] if np.ndim(points[0][1]) == 0 else out
+
+
+def lowest(s, bones):
+    """height of the lowest point of these parts in every picture, over all people of this gender"""
+    from cast import CAST
+    from rig import CACHE, fold
+    at = [ID[b] for b in bones]
+    out = np.full(len(s), np.inf)
+    m = mo.skin_of(s)
+    for c in CAST:
+        d = np.load(f'{CACHE}/npz/{c["source"]}.npz')
+        if [str(b) for b in d['bones']] != s.rest.names or abs(d['rest_p'] - s.rest.P80).max() > 1e-3:
+            continue
+        w = np.zeros((len(d['pos']), len(BODY)))
+        for i, b in enumerate(d['bones']):
+            w[:, ID[fold(str(b))]] += d['weights'][:, i]
+        keep = w[:, at].sum(1) > 0.8
+        q = np.concatenate([d['pos'][keep], np.ones((keep.sum(), 1))], 1)
+        for f in range(len(s)):
+            out[f] = min(out[f], np.einsum('vb,bj,vj->v', w[keep], m[f, :len(BODY), 1], q).min())
+    return out
 
 
 def fall(rest, source):
@@ -248,13 +270,14 @@ def fall(rest, source):
     s.turn('Pelvis', about(X, deg(-back_way)) @ about(Y, deg(keys(t, (0, 0), (0.6, 9), (1.2, 6)))))
     bend(s, lean=keys(t, (0, 0), (0.2, -16), (0.45, 4), (0.65, 20), (0.82, 16), (0.97, 0), (1.2, 0)))
     look(s, keys(t, (0, 0), (0.9, 0), (1.2, 24)), keys(t, (0, 0), (0.2, -12), (0.6, 28), (0.85, 30), (0.98, -5), (1.2, 0)))
+    s.root[:, 1] += np.maximum(-lowest(s, TRUNK + ('Pelvis', 'Neck', 'Head')), 0)
     up = np.stack([np.zeros(n), np.sin(deg(back_way)), np.cos(deg(back_way))], 1)
     toes = keys(t, (0, 0), (0.35, 0), (0.7, 45), (1.0, 70), (1.2, 62))
     low = rest.P[ID['L Foot']][1]
     legs = {'L': (keys(t, (0, first[ID['L Foot']]), (0.3, (0.12, low, 0.03)), (0.55, (0.14, 0.13, 0.10)), (0.75, (0.17, 0.22, 0.17)), (0.92, (0.2, 0.12, 0.2)),
-                       (1.05, (0.21, 0.08, 0.17)), (1.2, (0.21, 0.075, 0.16))), 0.15, -26),
+                       (1.05, (0.21, 0.108, 0.17)), (1.2, (0.21, 0.105, 0.16))), 0.15, -26),
             'R': (keys(t, (0, first[ID['R Foot']]), (0.3, (-0.12, low, 0.01)), (0.55, (-0.15, 0.12, 0.02)), (0.75, (-0.18, 0.14, 0.04)), (0.95, (-0.2, 0.09, 0.03)),
-                       (1.2, (-0.2, 0.08, 0.02))), -0.9, 42)}
+                       (1.2, (-0.2, 0.098, 0.02))), -0.9, 42)}
     w = smooth(t / 1.0)
     for side, (path, out, splay) in legs.items():
         q = about(Z, deg(splay) * w) @ about(X, deg(-toes))
@@ -267,7 +290,15 @@ def fall(rest, source):
                         (0.85, (-0.58, 0.3, -1.1)), (0.97, (-0.52, 0.065, -1.38)), (1.2, (-0.5, 0.055, -1.40))), (-0.5, -0.2, -1), (-0.4, 0, 1))}
     for side, (path, before, after) in hands.items():
         reach(s, side, 'arm', path, np.outer(1 - w, before) + np.outer(w, after))
-        s.r[:, ID[f'{side} Hand']] = s.r[:, ID[f'{side} Forearm']] @ rest.R[ID[f'{side} Forearm']].T @ rest.R[ID[f'{side} Hand']]
+        loose = s.r[:, ID[f'{side} Forearm']] @ rest.R[ID[f'{side} Forearm']].T @ rest.R[ID[f'{side} Hand']]
+        # in the end the back of the hand lies flat on the ground
+        p = s.places()
+        f = unit((p[:, ID[f'{side} Hand']] - p[:, ID[f'{side} Forearm']]) * [1, 0.15, 1])
+        h = rest.hand[side]['frame']
+        flat = np.stack([f, np.cross(f, Y) if side == 'R' else np.cross(Y, f), np.broadcast_to(Y, f.shape)], -1)
+        flat[:, :, 1] = unit(flat[:, :, 1])
+        flat[:, :, 2] = np.cross(flat[:, :, 1], f) if side == 'R' else np.cross(f, flat[:, :, 1])
+        s.r[:, ID[f'{side} Hand']] = mix(loose, flat @ h.T @ rest.R[ID[f'{side} Hand']], smooth((t - 0.6) / 0.35))
         fingers(s, side, 14)
     carry_frames(s, 0.0)
     # the thing in the hand flies a little and comes to rest flat on the ground: its x axis points up

@@ -171,7 +171,7 @@ export class Lanes {
       const h = Math.atan2(this.dx, this.dz)
       this.at(w.id, b)
       const bend = Math.abs(turn(h, Math.atan2(this.dx, this.dz))) / Math.max(b - a, 1)
-      out[i] = Math.min(w.speed, bend > 0.004 ? Math.max(2.4, Math.sqrt(SIDEWAYS / bend)) : Infinity)
+      out[i] = Math.min(w.speed, bend > 0.004 ? Math.max(1.6, Math.sqrt(SIDEWAYS / bend)) : Infinity)
     }
     return out
   }

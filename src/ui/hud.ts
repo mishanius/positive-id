@@ -166,7 +166,7 @@ export class Hud {
   private feel(s: HudState): void {
     const b = this.before, locked = s.lock.state === 'locked', flying = s.missiles.inFlight
     if (s.unarmedKilled > b.killed) this.shade.animate([{ opacity: 0 }, { opacity: 0.55, offset: 0.1 }, { opacity: 0.55, offset: 0.4 }, { opacity: 0 }], { duration: 2600, easing: 'ease-in-out' })
-    if (this.touch) {
+    if (this.touch && navigator.userActivation?.hasBeenActive) {
       if (locked && !b.locked && !flying) navigator.vibrate?.(14)
       if (!flying && b.flying) navigator.vibrate?.(60)
     }

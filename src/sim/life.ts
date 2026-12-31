@@ -10,6 +10,7 @@ const STROLL = 0, DOOR = 1, BENCH = 2, BUS = 3, SPOT = 4, CAR = 5, TALK = 6
 interface Door { x: number; z: number; heading: number; node: number }
 interface Bench { x: number; z: number; heading: number; node: number; taken: [number, number] }
 interface Spot { x: number; z: number; node: number; beach: boolean }
+type Spotted = { x: number; z: number }
 
 export interface Mood {
   people: number
@@ -32,8 +33,8 @@ export class Life {
   readonly benches: Bench[] = []
   readonly spots: Spot[] = []
   readonly stops: { x: number; z: number; heading: number; node: number }[] = []
-  /** busy places: x, z */
-  readonly hearts: [number, number][] = []
+  /** busy places, and which nodes, doors, benches, bus stops and squares lie around each */
+  readonly hearts: { x: number; z: number; nodes: number[]; near: Map<readonly Spotted[], number[]> }[] = []
 
   private crowd: Crowd; private walks: Walks; private world: World; private traffic: Traffic; private rng: Rng
   private mood: Mood = { people: 0, alike: 0, gathered: 0, night: false }
@@ -94,16 +95,21 @@ export class Life {
     for (let tries = 0; tries < 200 && this.hearts.length < wanted; tries++) {
       const spot = this.spots.length && rng.chance(0.6) ? rng.pick(this.spots) : null
       const [x, z] = spot ? [walks.x[spot.node], walks.z[spot.node]] : (() => { const n = rng.pick(walks.main); return [walks.x[n], walks.z[n]] })()
-      if (this.hearts.some(([a, b]) => flat(a - x, b - z) < 170) || walks.near(x, z, 60).length < 8) continue
-      this.hearts.push([x, z])
+      if (this.hearts.some((h) => flat(h.x - x, h.z - z) < 170) || walks.near(x, z, 60).length < 8) continue
+      const size = 26 + 80 * (1 - mood.gathered), edge = this.world.half - 3
+      const around = (list: readonly Spotted[]): [readonly Spotted[], number[]] => [list, list.map((_, i) => i).filter((i) => flat(list[i].x - x, list[i].z - z) < size + 18)]
+      this.hearts.push({
+        x, z, nodes: walks.near(x, z, size).filter((n) => Math.abs(walks.x[n]) < edge && Math.abs(walks.z[n]) < edge),
+        near: new Map([around(this.doors), around(this.benches), around(this.stops), around(this.spots)]),
+      })
     }
     while (crowd.list.length < mood.people) {
-      const node = this.somewhere()
-      const x = walks.x[node], z = walks.z[node], p = this.create(x, z), left = mood.people - crowd.list.length, r = rng.next()
+      const home = this.hearts.length && rng.chance(0.35 + 0.6 * mood.gathered) ? rng.int(this.hearts.length) : -1, node = this.somewhere(home)
+      const x = walks.x[node], z = walks.z[node], p = this.create(x, z, home), left = mood.people - crowd.list.length, r = rng.next()
       if (r < 0.13 && left >= 2) {
         // people who already stand and talk
         const more = rng.chance(0.35) ? 2 : 1, group = [p]
-        for (let i = 0; i < more; i++) group.push(this.create(x + rng.range(-1, 1), z + rng.range(-1, 1)))
+        for (let i = 0; i < more; i++) group.push(this.create(x + rng.range(-1, 1), z + rng.range(-1, 1), home))
         this.gather(group, x, z, rng.range(8, 70))
         for (const g of group) { g.x = g.endX; g.z = g.endZ; g.heading = g.face }
         continue
@@ -111,7 +117,7 @@ export class Life {
       if (r < 0.21 && !mood.night && !BULKY.has(p.prop) && this.sitDown(p)) continue
       if (r < 0.31) { this.goInside(p); p.until = rng.range(0, 50); continue }
       if (r < 0.37) { this.pause(p, rng.range(3, 25)); continue }
-      if (r < 0.55 && left >= 1) this.pair(p, this.create(x + 0.7, z))
+      if (r < 0.55 && left >= 1) this.pair(p, this.create(x + 0.7, z, home))
       this.choose(p)
       this.along(p)
       const m = crowd.list[p.mate]
@@ -132,18 +138,15 @@ export class Life {
     p.heading = Math.atan2(p.bx - p.ax, p.bz - p.az); p.speed = p.comfort
   }
 
-  /** A place in the network where one expects to meet people. */
-  somewhere(): number {
-    const { rng, walks } = this
-    if (this.hearts.length && rng.chance(0.35 + 0.6 * this.mood.gathered)) {
-      const [x, z] = rng.pick(this.hearts), near = walks.near(x, z, 28 + 100 * (1 - this.mood.gathered)).filter((n) => Math.abs(walks.x[n]) < this.world.half - 3 && Math.abs(walks.z[n]) < this.world.half - 3)
-      if (near.length) return rng.pick(near)
-    }
-    return rng.pick(walks.main)
+  /** A place in the network: around a busy place, or anywhere (-1). */
+  somewhere(home = this.hearts.length ? this.rng.int(this.hearts.length) : -1): number {
+    const nodes = this.hearts[home]?.nodes
+    return this.rng.pick(nodes?.length ? nodes : this.walks.main)
   }
 
-  create(x: number, z: number): Person {
+  create(x: number, z: number, home: number): Person {
     const { rng } = this, p = this.crowd.add(x, z, false)
+    p.home = home
     const beach = x < this.beachSide + 90
     if (rng.chance(this.mood.alike)) {
       const [prop] = ALIKE[rng.weighted(ALIKE.map(([kind, often]) => (kind === PROP.surfboard || kind === PROP.beachChair ? (beach ? often : 0) : often)))]
@@ -175,7 +178,7 @@ export class Life {
     for (let tries = 0; tries < 4; tries++) {
       const goal = rng.weighted([22, 34, free && !night ? 12 : 0, night ? 3 : 7, 17 + 25 * mood.gathered, 0])
       let node = -1, x: number | undefined, z: number | undefined, index = -1
-      if (goal === STROLL) node = this.somewhere()
+      if (goal === STROLL) node = this.somewhere(p.home >= 0 && rng.chance(0.85) ? p.home : -1)
       else if (goal === DOOR) { index = this.search(this.doors, p); if (index >= 0) { const d = this.doors[index]; node = d.node; x = d.x; z = d.z } }
       else if (goal === BENCH) {
         index = this.search(this.benches, p)
@@ -212,6 +215,8 @@ export class Life {
   private search(list: readonly { x: number; z: number }[], p: Person): number {
     let best = -1, liking = Infinity
     if (!list.length) return -1
+    const own = this.hearts[p.home]?.near.get(list)
+    if (own?.length && this.rng.chance(0.85)) return this.rng.pick(own)
     for (let i = 0; i < 14; i++) {
       const k = this.rng.int(list.length), d = flat(list[k].x - p.x, list[k].z - p.z), l = Math.abs(d - 110) + this.rng.range(0, 60)
       if (d > 15 && l < liking) { liking = l; best = k }
@@ -225,9 +230,10 @@ export class Life {
   }
 
   private sitDown(p: Person): boolean {
-    const k = this.search(this.benches, p), b = this.benches[k]
-    if (!b) return false
-    return this.sit(p, k)
+    const k = this.search(this.benches, p)
+    if (k < 0 || !this.sit(p, k)) return false
+    p.x = p.endX; p.z = p.endZ; p.heading = p.face
+    return true
   }
 
   private sit(p: Person, bench: number): boolean {
@@ -236,7 +242,7 @@ export class Life {
     b.taken[i] = p.id
     const s = this.seat(b, i)
     this.crowd.release(p)
-    p.x = s.x; p.z = s.z; p.heading = p.face = b.heading; p.goal = BENCH; p.goalIndex = bench
+    p.end = true; p.endX = s.x; p.endZ = s.z; p.face = b.heading; p.goal = BENCH; p.goalIndex = bench
     p.doing = 'sit'; p.until = this.time + this.rng.range(15, 90)
     return true
   }
@@ -246,7 +252,6 @@ export class Life {
     if (p.doing !== 'sit' || !b) return
     const i = b.taken.indexOf(p.id)
     if (i >= 0) b.taken[i] = -1
-    p.x += Math.sin(b.heading) * 0.5; p.z += Math.cos(b.heading) * 0.5
   }
 
   /** Stands for a while: looks around, or at the phone. */
@@ -474,7 +479,7 @@ export class Life {
   private flee(p: Person): void {
     const now = this.time
     if (now < p.goal) { p.want = 0; return }
-    const calm = now > p.until, done = this.crowd.follow(p, calm ? p.comfort * 1.15 : 2.7 + p.seed * 1.5, !calm)
+    const calm = now > p.until, done = this.crowd.follow(p, calm ? p.comfort * 1.15 : 2.6 + p.seed * 1.1, !calm)
     if (!done) return
     p.goal = STROLL
     if (this.rng.chance(0.6)) { p.doing = 'stand'; p.want = 0; p.face = p.heading + Math.PI; p.until = now + this.rng.range(2, 9) } else this.choose(p)

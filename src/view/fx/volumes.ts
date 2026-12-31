@@ -1,4 +1,4 @@
-/** Draws the clouds: walks through each grid along the line of sight, carves fine billows into it, and lays the result over the picture. */
+/** Draws the clouds at half size: walks through each grid along the line of sight and carves fine billows into it. The join lays them over the picture. */
 import * as THREE from 'three'
 import { Pass, target, type Target } from '../pass.ts'
 import { shared } from '../surface.ts'
@@ -35,8 +35,9 @@ void main() {
     if (uThermal > .5) { warm += here * (hot * hot * 900. * (.6 + .8 * n) + 5. * hot + mix(1.6, -.8, smoothstep(0., 6., uAge))); }
     else {
       // dust of the street is pale, burnt things are nearly black, and the first seconds are dark in the middle
-      vec3 dust = mix(vec3(.6, .49, .365), vec3(.45, .38, .3), n), soot = vec3(.028, .026, .025); vec3 skin = mix(dust, soot, clamp(uSmoke + hot * 1.4 + young * .5 * (1. - n), 0., 1.));
-      float powder = 1. - .3 * exp(-rho * 1.4), s = g.g * mix(1., .55 + .6 * n, .7);
+      vec3 dust = mix(vec3(.47, .385, .29), vec3(.34, .285, .225), n), soot = vec3(.028, .026, .025); vec3 skin = mix(dust, soot, clamp(uSmoke + hot * 1.4 + young * .5 * (1. - n), 0., 1.));
+      // each billow has a bright side and a dark one: is it getting thicker or thinner towards the sun?
+      float powder = 1. - .3 * exp(-rho * 1.4), s = g.g * clamp(1. - 3.4 * (texture(tNoise, w * .072 + sfSunDir * .055).r - big.r), .22, 1.7) * (.6 + .5 * n);
       light += here * (skin * (sfSunColor * s * phase * powder * 1.15 + uSky * (.35 + .75 * g.b) + uBounce * (1. - g.b * .6)) + glow(clamp(hot * (1.25 - .7 * n + .3 * small.g), 0., 1.)) * mix(24., 7., uFire));
     }
     through *= kill; if (through < .012) { through = 0.; break; }
@@ -46,16 +47,6 @@ void main() {
   o = vec4(light * clear + sfAirColor * (1. - clear) * (1. - through), through);
 }`
 
-const layShader = /* glsl */ `
-uniform sampler2D tCloud, tDepth; uniform vec4 uLens;
-float far(float d) { return uLens.x * uLens.y / (uLens.y - d * (uLens.y - uLens.x)); }
-void main() {
-  // the cloud is drawn at half size: take the neighbours that lie at the same distance, so that edges in front of it stay clean
-  float z = far(texelFetch(tDepth, ivec2(gl_FragCoord.xy), 0).r); vec2 s = vec2(textureSize(tCloud, 0)), q = uvAt * s - .5, f = fract(q), b = floor(q); vec4 c = vec4(0.); float w = 0.;
-  for (int i = 0; i < 4; i++) { vec2 e = vec2(i & 1, i >> 1), at = (b + e + .5) / s; float k = (e.x > .5 ? f.x : 1. - f.x) * (e.y > .5 ? f.y : 1. - f.y) / (1. + 4. * abs(far(textureLod(tDepth, at, 0.).r) - z)) + 1e-5; c += texture(tCloud, at) * k; w += k; }
-  o = c / w;
-}`
-
 const middle = new THREE.Vector3()
 
 export class Volumes {
@@ -63,9 +54,6 @@ export class Volumes {
   private readonly depth = { value: null as THREE.Texture | null }
   private readonly lens = { value: new THREE.Vector4() }
   private readonly march: Pass
-  private readonly lay = new Pass('cloud lay', layShader, { tCloud: { value: null }, tDepth: this.depth, uLens: this.lens }, {
-    transparent: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.SrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
-  })
 
   constructor() {
     this.half = target(16, 16)
@@ -78,7 +66,8 @@ export class Volumes {
 
   size(width: number, height: number): void { this.half.setSize(Math.ceil(width / 2), Math.ceil(height / 2)) }
 
-  draw(renderer: THREE.WebGLRenderer, clouds: Cloud[], into: Target, depth: THREE.Texture, camera: THREE.PerspectiveCamera, wind: THREE.Vector3, thermal: boolean): void {
+  /** light in rgb, and in alpha what still comes through from behind */
+  draw(renderer: THREE.WebGLRenderer, clouds: Cloud[], depth: THREE.Texture, camera: THREE.PerspectiveCamera, wind: THREE.Vector3, thermal: boolean): THREE.Texture {
     const u = this.march.uniforms, e = camera.matrixWorld.elements, t = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)), v = (k: string) => u[k]!.value as THREE.Vector3
     this.depth.value = depth; this.lens.value.set(camera.near, camera.far, 0, 0)
     v('uEye').copy(camera.position); v('uAhead').set(-e[8]!, -e[9]!, -e[10]!)
@@ -97,7 +86,6 @@ export class Volumes {
       v('uDrift').copy(wind).multiplyScalar(c.age * 0.7).add(middle.set(c.source.x, c.source.y + (c.kind === 'fire' ? c.age * 2.7 : 3.2 * (1 - Math.exp(-c.age * 0.5)) * 2 + c.age * 0.35), c.source.z))
       this.march.draw(renderer, this.half)
     }
-    this.lay.uniforms.tCloud!.value = this.half.texture
-    this.lay.draw(renderer, into)
+    return this.half.texture
   }
 }

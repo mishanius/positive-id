@@ -21,7 +21,7 @@ HEIGHT = {'asphalt': 0.0, 'parking': 0.0, 'pavement': 0.14, 'plaza': 0.14, 'path
 NEAR_TOLERANCE, FAR_TOLERANCE = 0.28, 3.2     # roots of the small triangles that may be cut off (about 5 cm, and 1 to 2 m)
 ROAD = ('asphalt', 'parking')
 BLOCK = 100.0
-CELL = 8.0          # sand is not flat: it needs points inside
+CELL = 10.0         # sand is not flat: it needs points inside
 
 
 def grid_lines(shape, step: float) -> list[LineString]:
@@ -132,7 +132,7 @@ class Ground:
         out = []
         for (a, b), i in self.left.items():
             j = self.left.get((b, a))
-            if j is not None and self.close[i] and self.layer[i] not in low and self.layer[j] in road:
+            if j is not None and self.close[i] and self.close[j] and self.layer[i] not in low and self.layer[j] in road:
                 out.append(LineString([a, b]))
         return lines(shapely.line_merge(shapely.geometry.MultiLineString(out), directed=True)) if out else []
 

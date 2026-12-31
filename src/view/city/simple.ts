@@ -4,7 +4,7 @@
  * on the roof, a few faces each.
  */
 import type { Building } from '../../contracts.ts'
-import { K, type Column, type Design, type Wall } from './design.ts'
+import { isClosed, K, type Column, type Design, type Wall } from './design.ts'
 import { Frame, MAT, type MeshWriter, type RGB } from './mesh.ts'
 import { boxAround, clean, mainAxis, triangulate } from './poly.ts'
 import { hash, part } from './rand.ts'
@@ -14,6 +14,7 @@ const TILE: RGB = [0.72, 0.67, 0.58]
 
 export function simple(w: MeshWriter, d: Design): void {
   const s = d.style, floors = d.b.floors
+  w.grime = s.grime
   for (const wall of d.walls) {
     const f = new Frame(w, wall.ox, wall.oz, wall.tx, wall.tz), L = wall.length
     w.dirt = 0; w.ao = 1; w.warm = 0; w.e2 = 0; w.e3 = 0
@@ -56,13 +57,15 @@ function strip(f: Frame, d: Design, a: Column, b: Column, from: number, to: numb
   const band = !s.band || stone || a.kind === K.balcony ? 0 : light > -0.05 ? 1 : light > -0.45 ? 3 : 2
   // 12: a balcony that is only drawn
   w.paint(MAT.facade, base, (drawn && a.kind === K.balcony ? 12 : a.kind) | (band << 4) | (skin << 6), a.seed)
-  w.dirt = Math.min(1, wide / 8)
+  // the shader needs the width of the column, and in steps of 2 beside uv.x how dirty the house is
+  const grime = w.grime, step = 2 * Math.min(3, Math.floor(grime * 4))
+  w.grime = 1; w.dirt = Math.min(1, wide / 8)
   if (hole) { w.ao = hole[0] / wide; w.warm = hole[1] / d.rise; w.e2 = hole[2] / wide; w.e3 = hole[3] / d.rise } else { w.ao = 0; w.warm = 0; w.e2 = 0; w.e3 = 0 }
   const i = w.count, v0 = from === 0 ? (y0 - d.base) / d.rise : from
   const p = (u: number, y: number, s0: number, t: number): number => w.add(f.x(u, 0), y, f.z(u, 0), f.nx, 0, f.nz, s0, t)
-  p(a.u0, y0, 0, v0); p(b.u1, y0, 1, v0); p(b.u1, y1, 1, to); p(a.u0, y1, 0, to)
+  p(a.u0, y0, step, v0); p(b.u1, y0, step + 1, v0); p(b.u1, y1, step + 1, to); p(a.u0, y1, step, to)
   w.quad(i)
-  w.ao = 1; w.warm = 0; w.e2 = 0; w.e3 = 0; w.dirt = 0
+  w.ao = 1; w.warm = 0; w.e2 = 0; w.e3 = 0; w.dirt = 0; w.grime = grime
 }
 
 function balconies(f: Frame, d: Design, wall: Wall, k: number): void {
@@ -79,7 +82,7 @@ function balconies(f: Frame, d: Design, wall: Wall, k: number): void {
     const pair = (e - c) % 2 === 1
     for (let q = c; q <= e; q += pair ? 2 : 1) {
       const last = pair ? q + 1 : q, v0 = q === c ? r0 : cols[q]!.u0, v1 = last === e ? r1 : cols[last]!.u1, h = hash(cols[q]!.seed, k * 7 + 1)
-      const closed = s.mixed && part(h, 0) < 0.24, kind = closed ? 'solid' : s.rail
+      const closed = isClosed(d, h), kind = closed ? 'solid' : s.rail
       const body = kind === 'solid' ? 1.01 : kind === 'half' ? 0.5 : 0.08
       const sides = [q === c && !openL, last === e && !openR] as const
       w.paint(d.b.colour === 7 ? MAT.concrete : MAT.plaster, s.wall, 0, d.seed)
@@ -128,6 +131,7 @@ function extras(f: Frame, d: Design, c: Column, k: number): void {
 /** A house among hundreds: walls with drawn windows and balconies, roof, stair heads. */
 export function wide(w: MeshWriter, d: Design): void {
   const s = d.style, floors = d.b.floors, tiled = d.b.roof === 'tiled'
+  w.grime = s.grime
   for (const wall of d.walls) {
     const f = new Frame(w, wall.ox, wall.oz, wall.tx, wall.tz), L = wall.length
     w.dirt = 0; w.ao = 1; w.warm = 0; w.e2 = 0; w.e3 = 0
@@ -155,7 +159,8 @@ export function wide(w: MeshWriter, d: Design): void {
   }
   for (const h of plan.heads) {
     const f = new Frame(w, h.ox, h.oz, h.tx, h.tz, d.deck)
-    w.paint(MAT.plaster, h.lift ? s.wall : [0.82, 0.8, 0.75], 1, d.seed); w.dirt = 0.4; f.block(h.u0, h.u1, 0, h.high, h.d0, h.d1)
+    w.paint(MAT.plaster, h.paint, 1, d.seed); w.dirt = 0.4; f.block(h.u0, h.u1, h.from, h.high, h.d0, h.d1)
+    if (h.windows) { w.paint(MAT.glass, [0.5, 0.5, 0.5], 4, d.seed & 0xffff); w.dirt = 0; f.front(h.u0 + 0.6, h.from + 0.9, h.u1 - 0.6, h.high - 0.6, h.d1 + 0.02); f.back(h.u0 + 0.6, h.from + 0.9, h.u1 - 0.6, h.high - 0.6, h.d0 - 0.02) }
     w.paint(MAT.deck, [0.7, 0.7, 0.7], s.deck, h.lift ? 3 : 1); w.dirt = 0.1; f.top(h.u0 + 0.12, h.u1 - 0.12, h.d0 + 0.12, h.d1 - 0.12, h.high + 0.03)
   }
   w.dirt = 0
@@ -175,7 +180,7 @@ export function caster(w: MeshWriter, d: Design, near: boolean): void {
   if (tiled) { roof(w, d, false); return }
   wall(rim, d.deck - 0.1, d.b.h - 0.02); lid(p, d.deck - 0.07)
   if (open && near) lid(p, foot)
-  for (const h of roofPlan(d).heads) { const f = new Frame(w, h.ox, h.oz, h.tx, h.tz, d.deck), e = 0.05; f.block(h.u0 + e, h.u1 - e, 0, h.high - e, h.d0 + e, h.d1 - e) }
+  for (const h of roofPlan(d).heads) { const f = new Frame(w, h.ox, h.oz, h.tx, h.tz, d.deck), e = 0.05; f.block(h.u0 + e, h.u1 - e, h.from, h.high - e, h.d0 + e, h.d1 - e) }
   if (!near) return
   for (const q of d.walls) {
     if (q.hidden) continue
@@ -204,7 +209,7 @@ export function caster(w: MeshWriter, d: Design, near: boolean): void {
 
 /** What stands on the roof, in a few faces. rough: 0 for the middle distance, 1 as a shadow, 2 for a whole district */
 export function things(w: MeshWriter, d: Design, rough: 0 | 1 | 2): void {
-  w.dirt = 0; w.ao = 1; w.warm = 0; w.e2 = 0; w.e3 = 0
+  w.grime = 1; w.dirt = 0; w.ao = 1; w.warm = 0; w.e2 = 0; w.e3 = 0
   for (const q of roofPlan(d).items) {
     const k = q.scale ?? 1, sin = Math.sin(q.heading), cos = Math.cos(q.heading)
     // d runs to where the thing looks, u to its side
@@ -284,7 +289,7 @@ export function distant(w: MeshWriter, b: Building): void {
     const ox = p[i]!, oz = p[i + 1]!, dx = p[(i + 2) % n]! - ox, dz = p[(i + 3) % n]! - oz, l = Math.hypot(dx, dz)
     if (l > 0.2) new Frame(w, ox, oz, dx / l, dz / l).front(0, -0.5, l, b.h, 0)
   }
-  w.paint(b.roof === 'tiled' ? MAT.tiles : MAT.farDeck, b.roof === 'tiled' ? [0.68, 0.38, 0.27] : [0.7, 0.7, 0.7], hash(seed, 1) % 4, seed)
+  w.paint(b.roof === 'tiled' ? MAT.tiles : MAT.farDeck, b.roof === 'tiled' ? [0.67, 0.46, 0.35] : [0.7, 0.7, 0.7], hash(seed, 1) % 4, seed)
   const first = w.count
   for (let i = 0; i < n; i += 2) w.add(p[i]!, b.h, p[i + 1]!, 0, 1, 0, p[i]! * cos + p[i + 1]! * sin, -p[i]! * sin + p[i + 1]! * cos)
   const t = triangulate(p)

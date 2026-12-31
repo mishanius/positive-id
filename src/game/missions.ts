@@ -28,7 +28,7 @@ export const MISSIONS: Mission[] = [
   {
     name: 'Market day', light: 'afternoon', minutes: 7, missiles: 10,
     brief: 'Five armed men hide among many people. Look twice: a broom, a tube or an umbrella looks a lot like a rifle from up here.',
-    setup: { people: 250, driving: 45, parked: PARKED, alike: 0.3, gathered: 0.88, night: false, foot: 5, pickups: 0, cars: 0, skill: 1, area: 420 },
+    setup: { people: 260, driving: 45, parked: PARKED, alike: 0.3, gathered: 0.93, night: false, foot: 5, pickups: 0, cars: 0, skill: 1, area: 420 },
   },
   {
     name: 'Blackout', light: 'night', minutes: 7, missiles: 12,

@@ -212,7 +212,7 @@ export class Game {
     const { sim } = this, { life, crowd } = sim, t = (this.menuTime += STEP), scene = Math.floor(t / 14), into = t - scene * 14
     if (into < STEP * 1.5) {
       const walking = crowd.list.filter((p) => p.visible && p.car < 0 && p.doing === 'walk'), who = walking.length ? walking[(scene * 37) % walking.length] : null
-      const [x, z] = who && scene % 2 ? [who.x, who.z] : life.hearts[scene % Math.max(1, life.hearts.length)] ?? [0, 0]
+      const { x, z } = who && scene % 2 ? who : life.hearts[scene % Math.max(1, life.hearts.length)] ?? { x: 0, z: 0 }
       sim.drone.place(x, z, scene * 1.9, scene % 2 ? 2.6 : 8)
       this.mode = scene % 4 === 1 ? 'whot' : scene % 4 === 3 ? 'bhot' : 'day'
     }

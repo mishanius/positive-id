@@ -384,13 +384,26 @@ async function decals(data: CityData, layerAt: (x: number, z: number) => number,
     const l = length(c.p)
     for (let s = r.range(4, 30); s < l - 1; s += r.range(26, 44)) {
       const [x, z, h] = at(c.p, s)
-      for (const side of [1, -1]) { const [px, pz] = shift(x, z, h, side * 0.27); if (layerAt(x + Math.cos(h) * side * 0.9, z - Math.sin(h) * side * 0.9) === LAYER.asphalt) { put(DECAL.gully, px, pz, h, 0.72, 0.36, 0.007, LAYER.asphalt); break } }
+      for (const side of [1, -1]) { const [px, pz] = shift(x, z, h, side * 0.23); if (layerAt(x + Math.cos(h) * side * 0.9, z - Math.sin(h) * side * 0.9) === LAYER.asphalt) { put(DECAL.gully, px, pz, h, 0.6, 0.28, 0.007, LAYER.asphalt); break } }
     }
   }
   // MarkKind: 0 dash, 1 line, 2 stop line, 3 zebra bar, 4 arrow, 5 parking line, 6 give-way triangles
   for (const [kind, x, z, h, l, b] of data.marks) {
     const layer = layerAt(x, z)
     put(kind === 4 ? DECAL.arrow : kind === 6 ? DECAL.triangles : DECAL.paint, x, z, h, l, kind === 4 ? Math.max(b, 0.7) : b, 0.009, layer === LAYER.parking ? layer : LAYER.asphalt)
+  }
+  // both ends of every crossing: a bar without a neighbour on one side
+  const bars = data.marks.filter((m) => m[0] === 3), cell = (x: number, z: number): number => Math.floor(x / 4) * 10007 + Math.floor(z / 4), near = new Map<number, number[]>()
+  bars.forEach((m, i) => { const k = cell(m[1], m[2]), list = near.get(k); if (list) list.push(i); else near.set(k, [i]) })
+  for (const [, x, z, h, l, b] of bars) for (const side of [1, -1]) {
+    const cx = Math.cos(h) * side, cz = -Math.sin(h) * side
+    let more = false
+    for (const [ox, oz] of [[0, 0], [4, 0], [-4, 0], [0, 4], [0, -4], [4, 4], [4, -4], [-4, 4], [-4, -4]] as const) for (const i of near.get(cell(x + ox, z + oz)) ?? []) {
+      const m = bars[i]!, u = (m[1] - x) * cx + (m[2] - z) * cz, v = (m[1] - x) * cz - (m[2] - z) * cx
+      if (u > 0.3 && u < 1.9 && Math.abs(v) < 1) more = true
+    }
+    if (more) continue
+    for (let d = b / 2 + 0.2; d < 1.6; d += 0.15) if (layerAt(x + cx * (d + 0.35), z + cz * (d + 0.35)) === LAYER.pavement) { put(DECAL.studs, x + cx * (d + 0.75), z + cz * (d + 0.75), h, l, 0.6, 0.01, LAYER.pavement); break }
   }
   await breathe()
   for (const [x, z, species, scale] of data.trees) {

@@ -7,7 +7,7 @@ export const signedArea = (p: number[]): number => {
   return a / 2
 }
 
-/** Without double points and points on a straight line, in the right order. */
+/** Without double points, points on a straight line and needles, in the right order. */
 export function clean(p: number[]): number[] {
   const src = signedArea(p) < 0 ? reversed(p) : p
   const out: number[] = []
@@ -21,7 +21,9 @@ export function clean(p: number[]): number[] {
   for (let i = 0; i < out.length && out.length > 6;) {
     const m = out.length, ax = out[(i + m - 2) % m]!, az = out[(i + m - 1) % m]!, bx = out[i]!, bz = out[i + 1]!, cx = out[(i + 2) % m]!, cz = out[(i + 3) % m]!
     const ux = bx - ax, uz = bz - az, vx = cx - bx, vz = cz - bz
-    if (Math.abs(ux * vz - uz * vx) < 0.012 * Math.hypot(ux, uz) * Math.hypot(vx, vz) && ux * vx + uz * vz > 0) out.splice(i, 2)
+    const bend = Math.abs(ux * vz - uz * vx) / (Math.hypot(ux, uz) * Math.hypot(vx, vz) || 1)
+    // straight on, or a needle that comes back on itself
+    if (ux * vx + uz * vz > 0 ? bend < 0.012 : bend < 0.12) out.splice(i, 2)
     else i += 2
   }
   return out

@@ -92,6 +92,12 @@ export const shared = {
   sfHeat: { value: new THREE.Vector4(1, 0, -38, 0.9) },
 }
 
+/** set before the first material is made: a phone looks up the shadow less often for each dot */
+export const lean = { on: false }
+
+/** a pattern that is fixed to the ground would crawl over these */
+const MOVES = /^(people|carried|cars|far cars|missile|plume|sea)$/
+
 const TOOLS = /* glsl */ `
 struct Surface {
   vec3 albedo; vec3 normal; float roughness; float metal; float ao; float clearcoat; float translucency; vec3 emission; float alpha;
@@ -161,6 +167,11 @@ float sfCloudShade(vec3 P) {
  * The share of the sun's disc that is seen from P. The sun is half a degree wide, so the edge of a shadow is as soft as the thing that
  * throws it is far away: 1 cm under a hand, a metre at the end of a tower's shadow.
  */
+#ifdef SF_LEAN
+const int SF_SEARCH = 6, SF_SOFT = 8;
+#else
+const int SF_SEARCH = 10, SF_SOFT = 14;
+#endif
 float sfSunlight(vec3 P, vec3 n) {
   int k; vec3 q;
   if (!sfInMap(P, k, q)) return 1.;
@@ -168,8 +179,8 @@ float sfSunlight(vec3 P, vec3 n) {
   vec2 slope = sfSlope(n);
   float z = q.z * m.z, bias = m.w * (.6 + .8 * length(slope)) + .003;
   float turn = 6.2831853 * sfDither(gl_FragCoord.xy), sum = 0., found = 0.;
-  for (int i = 0; i < 10; i++) {
-    float t = (float(i) + .3) * .1, r = .9 * t * t + m.w * .7, a = turn + float(i) * 2.399963;
+  for (int i = 0; i < SF_SEARCH; i++) {
+    float t = (float(i) + .3) / float(SF_SEARCH), r = .9 * t * t + m.w * .7, a = turn + float(i) * 2.399963;
     vec2 o = r * vec2(cos(a), sin(a));
     float gap = z + dot(slope, o) - sfTap(k, q.xy + o * m.xy) * m.z;
     // only what is far enough away to reach over from there counts
@@ -177,12 +188,12 @@ float sfSunlight(vec3 P, vec3 n) {
   }
   if (found < .5) return 1.;
   float reach = max(sum / found * .0058, m.w * 1.15), lit = 0.;
-  for (int i = 0; i < 14; i++) {
-    float r = reach * sqrt((float(i) + .5) / 14.), a = turn + float(i) * 2.399963;
+  for (int i = 0; i < SF_SOFT; i++) {
+    float r = reach * sqrt((float(i) + .5) / float(SF_SOFT)), a = turn + float(i) * 2.399963;
     vec2 o = r * vec2(cos(a), sin(a));
     lit += step(z + dot(slope, o) - sfTap(k, q.xy + o * m.xy) * m.z, bias);
   }
-  return lit / 14.;
+  return lit / float(SF_SOFT);
 }
 
 /* warm ground remembers: for temperature the edge of a shadow is wide, whatever throws it */
@@ -193,12 +204,27 @@ float sfSunMemory(vec3 P, vec3 n) {
   vec2 slope = sfSlope(n);
   float z = q.z * m.z, bias = m.w * (.6 + .8 * length(slope)) + .05, turn = 6.2831853 * sfDither(gl_FragCoord.xy), lit = 0.;
   float reach = max(.55, m.w * 2.5);
-  for (int i = 0; i < 16; i++) {
-    float r = reach * sqrt((float(i) + .5) / 16.), a = turn + float(i) * 2.399963;
+  for (int i = 0; i < SF_SOFT; i++) {
+    float r = reach * sqrt((float(i) + .5) / float(SF_SOFT)), a = turn + float(i) * 2.399963;
     vec2 o = r * vec2(cos(a), sin(a));
     lit += step(z + dot(slope, o) - sfTap(k, q.xy + o * m.xy) * m.z, bias);
   }
-  return lit / 16.;
+  return lit / float(SF_SOFT);
+}
+
+/*
+ * Whatever one looks at, and however closely: real things have small stains, grains and cracks at the size of a few pixels. One pattern,
+ * always about three pixels fine, that slides from one size to the next while the camera zooms.
+ */
+float sfGrit(vec3 P) {
+  float o = -log2(max(sfPixel, 1e-3) * 2.4), k = floor(o), f = o - k; vec3 q = P * exp2(k) + 11.3;
+  return .5 + (mix(sfNoise(q), sfNoise(q * 2. + 5.1), f) - .5) / sqrt(f * f + (1. - f) * (1. - f));
+}
+
+/* sun, rain and dust: no two spots of a city have quite the same tone, and what stands upright is streaked downwards */
+vec3 sfWeather(vec3 P) {
+  float wide = sfNoise(P.xz * .043 + 3.7), near = sfNoise(P * mix(vec3(.33), vec3(1.15, .07, 1.15), smoothstep(.7, .3, abs(vNormal.y))) + 7.9);
+  return (1. + (wide - .5) * .26 + (near - .5) * .3) * mix(vec3(1.045, 1., .93), vec3(.965, 1., 1.05), wide * .6 + near * .4);
 }
 
 /* how much air lies between the camera and P, as optical thickness; it thins out with height */
@@ -324,6 +350,9 @@ const fragmentShader = (spec: SurfaceSpec) => /* glsl */ `${fragmentStart(spec, 
   s.normal = normalize(s.normal);
   vec3 V = normalize(cameraPosition - vWorld);
   if (sfMode == 0) {
+#ifndef SF_MOVES
+    s.albedo *= sfWeather(vWorld) * (1. + (sfGrit(vWorld) - .5) * .5 * (1. - s.clearcoat));
+#endif
     sfOut = sfDayLight(s, V);
 #ifdef SF_CUTOUT
     sfOut.a = sfCover;
@@ -343,6 +372,8 @@ const depthShader = (spec: SurfaceSpec) =>
 export function surfaceMaterial(spec: SurfaceSpec): { material: THREE.ShaderMaterial; depth: THREE.ShaderMaterial } {
   const defines: Record<string, string | number> = { ...spec.defines }
   if (spec.world) defines.SF_WORLD = 1
+  if (lean.on) defines.SF_LEAN = 1
+  if (MOVES.test(spec.name)) defines.SF_MOVES = 1
   if (spec.doubleSided) defines.SF_DOUBLE = 1
   if (spec.cutout !== undefined) defines.SF_CUTOUT = spec.cutout
   const make = (name: string, fragment: string) =>

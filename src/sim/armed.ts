@@ -215,7 +215,7 @@ export class Armed {
         if (this.crowd.follow(p, run ? 3.1 : p.comfort, run)) { this.arrive(p); break }
         if (p.stuck > 12) { this.patrol(p); break }
         // at a corner he stops and looks round
-        if (!run && p.goal !== CAR && !p.road && p.leg !== leg && p.leg > 1 && p.zebra < 0 && p.leg < p.path.length && this.walks.degree(p.path[p.leg - 1]) > 2 && now - p.rested > 14 && rng.chance(0.3)) this.lookRound(p, rng.chance(0.22) ? 'aim' : 'look')
+        if (!run && p.goal !== CAR && !p.road && p.leg !== leg && p.leg > 1 && p.zebra < 0 && p.leg < p.path.length && this.walks.degree(p.path[p.leg - 1]) > 2 && now - p.rested > 12 && rng.chance(this.band.skill ? 0.3 : 0.6)) this.lookRound(p, rng.chance(this.band.skill ? 0.15 : 0.35) ? 'aim' : 'look')
         break
       }
       case 'look': case 'aim':
@@ -240,7 +240,9 @@ export class Armed {
 
   private lookRound(p: Person, how: 'look' | 'aim'): void {
     p.doing = how; p.want = 0; p.rested = this.time
-    p.face = p.heading + this.rng.range(-1, 1); p.until = this.time + (how === 'aim' ? this.rng.range(2, 3.5) : this.rng.range(2, 5))
+    // the simple ones stand on guard for a while, the clever ones do not stay longer than they must
+    const calm = this.band.skill ? 1 : 2
+    p.face = p.heading + this.rng.range(-1, 1); p.until = this.time + calm * (how === 'aim' ? this.rng.range(2, 3.5) : this.rng.range(2, 5))
   }
 
   private arrive(p: Person): void {
@@ -256,7 +258,7 @@ export class Armed {
       const ride = this.rides.find((r) => r.men.includes(p))
       if (ride && ride.car.mode !== 'wreck' && flat(ride.car.x - p.x, ride.car.z - p.z) < 5) this.enter(p, ride.car)
       else this.patrol(p)
-    } else if (rng.chance(0.6)) this.lookRound(p, 'look')
+    } else if (rng.chance(this.band.skill ? 0.5 : 0.95)) this.lookRound(p, 'look')
     else this.choose(p)
   }
 

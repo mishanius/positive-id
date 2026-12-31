@@ -2,7 +2,6 @@
 import * as THREE from 'three'
 import type { FrameState } from '../../contracts.ts'
 import { MARKS, SMOKES, type Join } from '../join.ts'
-import type { Target } from '../pass.ts'
 import { shared } from '../surface.ts'
 import { Cloud, SHADE } from './cloud.ts'
 import { Debris } from './debris.ts'
@@ -87,15 +86,19 @@ export class Effects {
     this.debris.step(dt, frame.missile)
 
     const s = this.since
-    u.uFlash.value = s < 0.5 ? 34 * Math.exp(-s * 21) : 0
-    this.blind = s < 0.08 ? 1 : s < 1.6 ? Math.exp(-(s - 0.08) * 4.6) * 0.85 : 0
+    // two pictures of flash, and it is over
+    u.uFlash.value = s < 0.3 ? 30 * Math.exp(-s * 46) : 0
+    this.blind = s < 0.05 ? 0.9 : s < 0.6 ? Math.exp(-(s - 0.05) * 24) * 0.7 : 0
     const l = frame.laser
     u.uSpot.value.set(l.x, l.y, l.z); u.uLaser.value = l.on ? 0.65 + 0.35 * Math.sin(frame.time * 61) * Math.sin(frame.time * 97) : 0
   }
 
-  draw(renderer: THREE.WebGLRenderer, into: Target, depth: THREE.Texture, camera: THREE.PerspectiveCamera, thermal: boolean): void {
+  /** before the join, which lays the clouds over the picture */
+  draw(renderer: THREE.WebGLRenderer, depth: THREE.Texture, camera: THREE.PerspectiveCamera, thermal: boolean): void {
     this.drawn.length = 0
     for (const c of this.clouds) if (c.alive && c.age > 0.012) this.drawn.push(c)
-    if (this.drawn.length) this.volumes.draw(renderer, this.drawn, into, depth, camera, this.wind, thermal)
+    const u = this.join.uniforms
+    u.uCloudy.value = this.drawn.length ? 1 : 0
+    if (this.drawn.length) u.tCloud.value = this.volumes.draw(renderer, this.drawn, depth, camera, this.wind, thermal)
   }
 }

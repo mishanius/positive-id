@@ -13,11 +13,11 @@ test('a simple careful player wins mission 1 in 19 of 20 games', () => {
   assert.ok(won.length >= 19)
 })
 
-test('who fires at once loses often in mission 3, who is careful does not', () => {
-  const wild = Array.from({ length: 12 }, (_, i) => play(3, i + 1, false)), calm = Array.from({ length: 6 }, (_, i) => play(3, i + 1, true))
-  const lost = wild.filter((g) => g.phase === 'lost').length, dead = wild.reduce((s, g) => s + g.result.unarmedKilled, 0) / wild.length
-  console.log(`mission 3: fires at once: ${lost} of 12 lost, ${dead.toFixed(1)} unarmed dead each; careful: ${calm.filter((g) => g.phase === 'won').length} of 6 won, ${(calm.reduce((s, g) => s + g.result.unarmedKilled, 0) / 6).toFixed(1)} unarmed dead each`)
-  assert.ok(lost >= 4); assert.ok(calm.filter((g) => g.phase === 'won').length > 3)
+test('who fires at once loses often in mission 3, who takes care does not kill the innocent', () => {
+  const wild = Array.from({ length: 20 }, (_, i) => play(3, i + 1, false)), calm = Array.from({ length: 8 }, (_, i) => play(3, i + 1, true))
+  const dead = (games: typeof wild) => games.reduce((s, g) => s + g.result.unarmedKilled, 0) / games.length, lost = wild.filter((g) => g.phase === 'lost').length, won = calm.filter((g) => g.phase === 'won').length
+  console.log(`mission 3: fires at once: ${lost} of 20 lost, ${dead(wild).toFixed(1)} unarmed dead each; careful: ${won} of 8 won, ${dead(calm).toFixed(1)} unarmed dead each`)
+  assert.ok(lost >= 5); assert.ok(won >= 5); assert.ok(dead(calm) < 0.6)
 })
 
 test('the fourth unarmed death loses, the third does not', () => {

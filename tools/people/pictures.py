@@ -1,9 +1,9 @@
 """One picture, one mask and one relief per person.
 
-Picture: body, head and hair cards together, 1,024 pixels. Clothes are reduced to folds and shade in grey with a mean of
-0.4, because the game gives every person clothes of another colour.
-Mask, 512 pixels: red 1 = keeps its own colour (skin, hair, shoes), green 1 = lower garment, or a hole between hairs where
-red is 1 too, blue 1 = bare skin. It is a file of its own because some browsers lose colour where a picture's alpha is 0.
+Picture: body, head and hair cards together, 1,024 pixels. Only skin keeps its colour. Clothes, hair and shoes are reduced to
+folds, strands and shade in grey with a mean of 0.4, because the game gives every person colours of another choice.
+Mask, 512 pixels: red 1 = no cloth (skin, hair, shoes), green 1 = lower garment, or a hole between hairs where red is 1 too,
+blue 1 = bare skin. It is a file of its own because some browsers lose colour where a picture's alpha is 0.
 Relief, 1,024 x 512, grey: the slope of folds to the right in its left half, downwards in its right half.
 """
 import os
@@ -109,8 +109,11 @@ def classes(colour, owner, place, bone, look):
     scalp = face & ((p[..., 1] > 0.012) | (p[..., 2] < np.quantile(place[..., 2][face], 0.45)))
     hair = scalp & (blur(near(tone_face), 1) > look.get('hair', 11))
     skin |= face & ~hair
-    if look.get('scarf'):
-        skin &= ~(face & (near(tone_face) > 13))
+    if look.get('covered'):
+        # a knitted mask: only a strip over the eyes is open; the rest counts as hair and gets its colour
+        eyes = (p[..., 1] > -0.047) & (p[..., 1] < 0.006) & (place[..., 2] > 0.045) & (abs(place[..., 0]) < 0.056)
+        skin &= ~face | eyes
+        hair = face & ~eyes
     shoe = body & ~skin & np.isin(bone, bones('Foot', 'Toe')) & (y < look.get('shoe', 0.13))
     # shirt or trousers: far from the belt by height, near it by colour, when the colours differ
     top, bottom = look.get('zone', (1.1, 0.8))
@@ -124,9 +127,7 @@ def classes(colour, owner, place, bone, look):
             mid = cloth & (y <= top) & (y >= bottom) & ~limb
             lower = b | (mid & (blur(near(rb) - near(ra), 2) < 0))
     own = used & (skin | shoe | hair | cards)
-    if look.get('scarf'):
-        own &= ~(face & ~skin)
-    return own, lower & ~own, skin
+    return own, lower & ~own, skin, shoe
 
 
 def relief(source, out):
@@ -168,14 +169,15 @@ def paint(source, full, look, out):
     colour = atlas(source)
     owner, place, bone = unwrap(full)
     used = owner >= 0
-    own, lower, skin = classes(colour, owner, place, bone, look)
+    own, lower, skin, shoe = classes(colour, owner, place, bone, look)
     rgb = linear(colour[..., :3])
     light = rgb @ np.array([0.2126, 0.7152, 0.0722])
-    for garment in (used & ~own & ~lower, used & lower):
+    folds = look.get('folds', 1.0)
+    for garment, power in ((used & ~own & ~lower, folds), (used & lower, 1.0), (own & ~skin & ~shoe, 0.45 if look.get('covered') else 0.85), (own & ~skin & shoe, 0.8)):
         if garment.any():
             # a print on the chest is flattened, folds stay
             v = light[garment] / max(np.median(light[garment]), 1e-3)
-            rgb[garment] = np.clip(MEAN * v ** look.get('folds', 1.0), 0.05, 0.92)[:, None]
+            rgb[garment] = np.clip(MEAN * v ** power, 0.05, 0.92)[:, None]
     hole = np.zeros(used.shape, np.float32)
     x, y, w, h = ATLAS['opacity']
     hole[y:y + h, x:x + w] = 1 - colour[y:y + h, x:x + w, 3]
@@ -188,6 +190,12 @@ def paint(source, full, look, out):
     rgb, = spread([rgb.astype(np.float32)], solid)
     own, lower, skin = spread([own.astype(np.float32), lower.astype(np.float32), skin.astype(np.float32)], used)
     lower = np.maximum(lower, hole)
+    if look.get('gear'):
+        # four fields for worn things (gear.py); a rig takes the colour of the trousers, darker, a cap that of the shirt or its own
+        x, y, w, h = ATLAS['extra']
+        for (i, j), light_, low in (((0, 0), 0.4, 1), ((1, 0), 0.4, 1), ((0, 1), 0.4, 1), ((1, 1), 0.4, 1)):
+            at = (slice(y + j * h // 2, y + (j + 1) * h // 2), slice(x + i * w // 2, x + (i + 1) * w // 2))
+            rgb[at], own[at], lower[at], skin[at] = look['gear'] * light_, 0, low, 0
     os.makedirs(os.path.dirname(out), exist_ok=True)
     Image.fromarray(np.uint8(np.round(encoded(rgb) * 255))).save(out + '.webp', quality=80, method=6)
     m = Image.fromarray(np.uint8(np.round(np.stack([own, lower, skin], -1) * 255))).resize((SIZE // 2, SIZE // 2), Image.Resampling.BOX)

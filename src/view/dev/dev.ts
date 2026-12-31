@@ -14,8 +14,8 @@ const VIEWS: Record<string, [number, number, number, number, number, number, num
 async function main(): Promise<void> {
   const errors: string[] = [], canvas = document.querySelector('canvas')!, real = q.has('real'), view = new GameView(real ? loadParts : async () => standins())
   view.still = true
-  view.resize(innerWidth, innerHeight, num(q, 'dpr', 1))
-  view.setQuality((q.get('quality') as 'high') ?? 'high')
+  view.resize(innerWidth, innerHeight, num(q, 'dpr', devicePixelRatio))
+  view.setQuality((q.get('quality') as 'high') ?? (q.has('phone') ? 'low' : 'high'))
   const t0 = performance.now(), city = real ? ((await (await fetch('world/city.json')).json()) as CityData) : null
   console.error = (...a: unknown[]) => { errors.push(a.map((x) => (x instanceof Error ? x.message : String(x))).join(' ').slice(0, 900)) }
   const bodies = real ? await fetch('people/people.json').then((r) => r.json()).then((p: PeopleData) => p.avatars.map((a) => a.armed)).catch(() => []) : []

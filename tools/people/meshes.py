@@ -182,13 +182,15 @@ def corners(m):
                 index=back.reshape(-1).astype(np.uint16))
 
 
-def lods(name, rest, extra=None):
-    """three meshes of a person; `extra` adds modelled parts such as pouches"""
+def lods(name, rest, worn=(), cards=True):
+    """three meshes of a person; `worn`: functions of gear.py"""
     bpy.ops.wm.read_factory_settings(use_empty=True)
     full = read(name, rest)
     for p in np.unique(full['part']):
         at = full['part'] == p
         full['uv'][at] = place(full['uv'][at], p)
+    if not cards:
+        full = subset(full, full['part'] != 'opacity')
     full = subset(full, visible(full))
     # hands are parts of their own, or a coarse mesh would turn the fingers into a mitten
     hand = [ID[f'{s} {b}'] for s in 'LR' for b in ('Hand', 'Fingers')]
@@ -198,7 +200,7 @@ def lods(name, rest, extra=None):
     pieces = {p: subset(full, part == p) for p in np.unique(part)}
     out = []
     for level, share in enumerate(LODS):
-        parts = [e for e in (extra(level) if extra else [])]
+        parts = [p for gear in worn for p in gear(full, level)]
         for p, m in pieces.items():
             low = reduce(m, min(share.get(p, share['head']), len(m['tri'])), hold=level == 0)
             if len(low['tri']):

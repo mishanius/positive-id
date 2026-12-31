@@ -46,6 +46,9 @@ export class Simulation {
   /** where the light of the laser lies, when it is on */
   readonly spot: Vec3 = [0, 0, 0]
   private eyes: Vec3 = [0, -1, 0]
+  // filled again and again instead of made new
+  private found: Prey = { x: 0, y: 0, z: 0, vx: 0, vz: 0, alive: true, seen: true, dx: 0, dy: 0, dz: 0 }
+  private corners: Vec3[] = [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]]
   /** size of the screen in CSS pixels: the reach of a finger and the size of a man on the screen are measured in them */
   private lines = 1080
   /** seconds the cross has rested on an armed man who can be recognised, and who he is */
@@ -147,25 +150,36 @@ export class Simulation {
 
   // ------------------------------------------------------------------------------------------ what the camera sees
 
-  /** Is any part of the person or car in view? Only buildings hide it: leaves, lamps and people do not matter. */
-  private inView(x: number, y: number, z: number, points: readonly (readonly [number, number, number])[]): boolean {
+  /** Which part of the person or car is in view, the middle first; -1: none. Only buildings hide it: leaves, lamps and people do not matter. */
+  private part(x: number, y: number, z: number, points: Points): number {
     const [px, py, pz] = this.drone.position
-    for (const [a, b, c] of points) if (!this.town.world.between(px, py, pz, x + a, y + b, z + c, false)) return true
-    return false
+    for (let i = 0; i < points.length; i++) if (!this.town.world.between(px, py, pz, x + points[i][0], y + points[i][1], z + points[i][2], false)) return i
+    return -1
   }
+
+  private inView(x: number, y: number, z: number, points: Points): boolean { return this.part(x, y, z, points) >= 0 }
 
   private prey = (m: Mark): Prey => {
+    const { found: f } = this
     if (m.kind === 'person') {
-      const p = this.crowd.list[m.id]
-      return { x: p.x, y: p.y + (p.alive ? 0.95 : 0.2), z: p.z, vx: Math.sin(p.heading) * p.speed, vz: Math.cos(p.heading) * p.speed, alive: p.alive, seen: p.visible && p.car < 0 && this.inView(p.x, p.y, p.z, BODY) }
+      const p = this.crowd.list[m.id], k = p.visible && p.car < 0 ? this.part(p.x, p.y, p.z, BODY) : -1
+      f.x = p.x; f.y = p.y + (p.alive ? 0.95 : 0.2); f.z = p.z; f.vx = Math.sin(p.heading) * p.speed; f.vz = Math.cos(p.heading) * p.speed
+      f.alive = p.alive; f.seen = k >= 0; f.dx = f.dz = 0; f.dy = k > 0 ? BODY[k][1] - 0.95 : 0
+      return f
     }
-    const c = this.traffic.cars[m.id]
-    return { x: c.x, y: c.y + c.height / 2, z: c.z, vx: Math.sin(c.heading) * c.speed, vz: Math.cos(c.heading) * c.speed, alive: c.mode !== 'wreck', seen: this.inView(c.x, c.y, c.z, this.hull(c)) }
+    const c = this.traffic.cars[m.id], hull = this.hull(c), k = this.part(c.x, c.y, c.z, hull)
+    f.x = c.x; f.y = c.y + c.height / 2; f.z = c.z; f.vx = Math.sin(c.heading) * c.speed; f.vz = Math.cos(c.heading) * c.speed
+    f.alive = c.mode !== 'wreck'; f.seen = k >= 0
+    if (k > 0) { f.dx = hull[k][0]; f.dy = hull[k][1] - c.height / 2; f.dz = hull[k][2] } else f.dx = f.dy = f.dz = 0
+    return f
   }
 
-  private hull(c: Car): [number, number, number][] {
-    const s = Math.sin(c.heading), k = Math.cos(c.heading), l = c.length * 0.45, w = c.width * 0.45, y = c.height * 0.8
-    return [[0, c.height, 0], [s * l - k * w, y, k * l + s * w], [s * l + k * w, y, k * l - s * w], [-s * l - k * w, y, -k * l + s * w], [-s * l + k * w, y, -k * l - s * w]]
+  /** Middle of the roof, then the four upper corners. */
+  private hull(c: Car): Points {
+    const s = Math.sin(c.heading), k = Math.cos(c.heading), l = c.length * 0.42, w = c.width * 0.42, y = c.height * 0.8, h = this.corners
+    h[0][1] = c.height
+    for (let i = 0; i < 4; i++) { const a = i < 2 ? l : -l, b = i % 2 ? w : -w, q = h[i + 1]; q[0] = s * a - k * b; q[1] = y; q[2] = k * a + s * b }
+    return h
   }
 
   /** How far a point is from the line through the cross (or another line of sight), in metres. */
@@ -317,4 +331,6 @@ export class Simulation {
   }
 }
 
-const BODY = [[0, 0.95, 0], [0, 1.6, 0], [0, 0.3, 0]] as const
+type Points = readonly (readonly [number, number, number])[]
+/** middle, head, feet */
+const BODY: Points = [[0, 0.95, 0], [0, 1.6, 0], [0, 0.3, 0]]

@@ -1,7 +1,9 @@
 """What lies where: the shapes of streets, pavements, paths, lawns and sand, inside the square and in the scenery."""
 import math
 
+import numpy as np
 import shapely
+import shapely.ops
 from shapely.geometry import Polygon, box
 
 import crossings
@@ -13,6 +15,9 @@ from geo import CLOSE, NEAR, areas, polygons, sea, union, ways
 WORLD = box(-15000, -15000, 15000, 15000)
 FOOT = {'footway': 2.4, 'path': 2.0, 'pedestrian': 6.0, 'steps': 3.0, 'cycleway': 2.6, 'corridor': 2.4}
 FAR_ROADS = NEAR + 2300.0
+# the walks by the sea are plain footways on the map. The first is the seaward edge of a paved walk this wide:
+BEACH_WALK, BEACH_WALK_WIDE = 617932495, 21.0
+SPORT_WALK, SPORT_TRACK = 749919266, 749919271      # a walk and a red running track beside it, along the boulevard
 
 
 def width_of_pavement(road: roads.Road) -> float:
@@ -39,7 +44,8 @@ class Layout:
         islands = self.find_islands(street)
         self.crossings = crossings.find(net, street, islands, self.walls)
         self.lanes = lanes.build(net, lambda r: r.rank >= 2, self.walls, self.crossings)
-        turning = union([l.line.buffer(2.3) for l in self.lanes if l.uturn])
+        # where cars turn there has to be road under all their wheels
+        turning = union([l.line.buffer(2.3 if l.uturn else 1.35) for l in self.lanes if l.kind != 'lane']).difference(off_walls)
         self.street = union([street, turning])
         self.islands = islands.difference(turning)
 
@@ -53,11 +59,16 @@ class Layout:
         self.drives = union([p for p in polygons(roads.asphalt(net, NEAR + 60, False).difference(union([off_walls, self.low, self.pavement])))
                              if p.area > 8])
         self.asphalt = union([self.street, self.drives])
+        self.drives = union([self.drives, self.slits(union([self.asphalt, self.strips]))])
+        self.asphalt = union([self.street, self.drives])
+        self.pavement = self.pavement.difference(self.drives)
         self.lots = pick(lambda a: a['amenity'] == 'parking' and a['parking'] not in ('underground', 'multi-storey')
                          ).difference(union([self.walls.buffer(1.5, join_style='mitre'), self.asphalt, self.pavement, self.strips]))
         self.lots = union([p for p in polygons(self.lots.buffer(-0.5).buffer(0.5)) if p.area > 30])
         self.rows = parking.in_lots(net, self.lots, self.low, self.walls, self.pavement)
         self.lots = union([self.lots] + [b.rect for b in self.rows]).difference(self.asphalt)
+        self.lots = union([self.lots, self.slits(union([self.lots, self.asphalt, self.strips]))])
+        self.pavement = self.pavement.difference(self.lots)
 
         # ---- people's places
         self.beach = pick(lambda a: a['natural'] in ('beach', 'sand')).difference(self.water)
@@ -68,7 +79,18 @@ class Layout:
                 and w['footway'] not in ('sidewalk', 'crossing', 'traffic_island') and not (w['tunnel'] or w['bridge'])]
         self.foot = [f for f in foot if f['surface'] not in ('sand', 'dirt', 'unpaved', 'ground')]
         self.trails = [f for f in foot if f not in self.foot]
-        self.promenade = union([f.shape.buffer(3.4) for f in self.foot if f['highway'] == 'pedestrian' and f.shape.distance(self.beach) < 60])
+        by_id = {f.id: f for f in self.foot}
+        edge = by_id[BEACH_WALK].shape
+        inland = max((1, -1), key=lambda side: edge.offset_curve(12 * side).distance(self.water))
+        self.beach_walk = [edge.offset_curve(d * inland) for d in (4.5, 13.0)]      # where people stroll
+        solid = union([self.low, self.drives, self.lots, self.walls.buffer(1)])
+        wide = edge.buffer(BEACH_WALK_WIDE * inland, single_sided=True).buffer(1.5).buffer(-1.5)
+        self.sport_walk = by_id[SPORT_WALK].shape
+        self.track = by_id[SPORT_TRACK].shape.buffer(2.0).difference(solid)
+        self.promenade = union([wide, self.sport_walk.buffer(2.6), self.sport_walk.buffer(4.5).intersection(by_id[SPORT_TRACK].shape.buffer(4.5))]
+                               ).difference(union([solid, self.track]))
+        self.beds = self.plant_beds(edge, inland, wide.difference(solid))
+        self.foot = [f for f in self.foot if f.id not in (BEACH_WALK, SPORT_TRACK)]
         self.path = union([f.shape.buffer(FOOT[f['highway']] / 2, quad_segs=4) for f in self.foot])
         square = [w for w in areas('highways') if w['highway'] in ('pedestrian', 'footway')] + [a for a in land if a['place'] == 'square']
         self.plaza = union([a.shape for a in square] + [self.promenade]
@@ -81,6 +103,20 @@ class Layout:
         homes = [h for h in near if h.kind in ('slab', 'tower', 'villa')]
         self.garden = union([h.p.buffer(16) for h in homes]).buffer(8).buffer(-8)
         self.door_paths = Polygon()
+
+    def plant_beds(self, edge, inland, walk):
+        """Rounded beds with palms in the wide walk by the beach, one every 26 m, turned by turns to the sea and inland."""
+        beds = []
+        for k, s in enumerate(np.arange(14, edge.length - 10, 26.0)):
+            line = edge.offset_curve((8.8 if k % 2 else 17.2) * inland)
+            at = line.project(edge.interpolate(s))
+            beds.append(shapely.ops.substring(line, at - 5.5, at + 5.5).buffer(1.9))
+        return union([b for b in beds if walk.buffer(-0.8).contains(b)])
+
+    def slits(self, road):
+        """Raised ground too thin to stand on, between two pieces of road: no kerb would fit round it."""
+        filled = road.buffer(0.45, join_style='mitre').buffer(-0.45, join_style='mitre').difference(union([road, self.walls.buffer(0.3)]))
+        return union([p for p in polygons(filled) if p.area > 0.02]).buffer(0.01, join_style='mitre')
 
     def find_islands(self, street):
         """Kerbed ground closed in by carriageways, without a house on it."""
@@ -102,8 +138,9 @@ class Layout:
             ('pavement', thin),
             ('grass', self.islands.buffer(-0.45)),
             ('pavement', self.islands),
-            ('court', self.court),
+            ('court', union([self.court, self.track])),
             ('playground', self.playground),
+            ('grass', self.beds),
             ('plaza', self.promenade),
             ('pavement', self.pavement),
             ('plaza', self.plaza),

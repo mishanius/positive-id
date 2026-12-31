@@ -10,7 +10,7 @@ import { TEXTURES } from './textures.ts'
 export const LAYER: Record<Exclude<GroundLayer, 'water'> | 'kerb' | 'under', number> = {
   asphalt: 0, parking: 1, pavement: 2, plaza: 3, path: 4, grass: 5, soil: 6, sand: 7, court: 8, playground: 9, kerb: 10, under: 11,
 }
-export const DECAL = { none: 0, paint: 1, arrow: 2, triangles: 3, manhole: 4, patch: 5, oil: 6, pit: 7, gully: 8, crack: 9, skid: 10 } as const
+export const DECAL = { none: 0, paint: 1, arrow: 2, triangles: 3, manhole: 4, patch: 5, oil: 6, pit: 7, gully: 8, crack: 9, skid: 10, studs: 11 } as const
 
 const define = (prefix: string, o: Record<string, number>): string => Object.entries(o).map(([k, v]) => `#define ${prefix}_${k.toUpperCase()} ${v}`).join('\n')
 
@@ -69,14 +69,14 @@ vec3 cStone(vec2 q, int bond, vec2 size) {
 }
 
 void cAsphalt(inout Surface s, vec2 p, bool lot) {
-  vec4 a = cNoise(p / 91.), b = cNoise(p / 23.), c = cNoise(p / 6.1), e = cNoise(p / 1.7);
+  vec4 a = cN(p, 91.), b = cN(p, 23.), c = cN(p, 6.1), e = cN(p, 1.7);
   float fine = 1. - smoothstep(.05, .2, sfPixel);
   Near l = cNearest(1, p);
   bool drive = l.d < 2.7 && !lot;
   // roads are laid in sections of different age: greyer and coarser, or younger and darker
   vec4 age = cParts(cHash(uint(l.more.z) + 7u, uint(max(l.along, 0.) / 57.)));
   float old = drive ? age.x : a.r, worn = smoothstep(.40, .60, a.g * .4 + b.r * .35 + old * .25);
-  vec3 col = mix(vec3(.098, .096, .091), vec3(.172, .165, .152), old * .7 + a.r * .3) * (.84 + .3 * b.g) * (.90 + .2 * c.r);
+  vec3 col = (lot ? vec3(1.12, 1.13, 1.08) : vec3(1.)) * mix(vec3(.100, .094, .082), vec3(.162, .150, .126), old * .7 + a.r * .3) * (.84 + .3 * b.g) * (.90 + .2 * c.r);
   float rough = .93;
   if (fine > 0.) { Tex x = cTex(worn < .5 ? L_ASPHALT : L_ASPHALT_WORN, p); col *= mix(vec3(1.), x.c * x.c * .6 + x.c * .4, fine); cGrain(s, x, .9 * fine); rough = mix(rough, x.r, fine); }
   if (drive) {
@@ -95,30 +95,31 @@ void cAsphalt(inout Surface s, vec2 p, bool lot) {
   Near k = cNearest(0, p); vec4 z = cAround(p);
   float dust = (1. - smoothstep(.0, .55 + .7 * c.g, k.d)) * .6 + .5 * z.r * smoothstep(.35, .8, c.g + z.r * .4) + .12 * a.g + (drive ? 0. : .10 * smoothstep(.4, .8, b.g));
   col = mix(col, vec3(.31, .265, .195) * (.85 + .3 * c.r), clamp(dust, 0., .8) * .62);
-  if (k.d < .5) { float leaves = smoothstep(.62, .75, cNoise(p / 1.9).a * .6 + c.r * .4) * (1. - smoothstep(.1, .45, k.d)); col = mix(col, vec3(.12, .085, .045), leaves * .5 * fine); }
+  if (k.d < .5) { float leaves = smoothstep(.62, .75, cN(p, 1.9).a * .6 + c.r * .4) * (1. - smoothstep(.1, .45, k.d)); col = mix(col, vec3(.12, .085, .045), leaves * .5 * fine); }
   // fine cracks, a net of them where the road is old
   if (sfPixel < .06) {
-    float net = smoothstep(.50, .66, b.b * .6 + old * .4), n = min(abs(cNoise(p / 9.7 + .31).g - .5), abs(cNoise(p / 7.3 + .77).r - .5) * 1.4), crack = 1. - smoothstep(.0, .007 + sfPixel * .06, n);
-    col *= 1. - .55 * crack * net * (1. - smoothstep(.03, .06, sfPixel));
+    float net = smoothstep(.54, .70, b.b * .6 + old * .4), n = min(abs(cN(p + 3., 31.).g - .5) * .33, abs(cN(p + 5.6, 23.).r - .5) * .4), crack = 1. - smoothstep(.0, .0035 + sfPixel * .05, n);
+    col *= 1. - .42 * crack * net * smoothstep(.45, .7, e.g) * (1. - smoothstep(.02, .05, sfPixel));
   }
   s.albedo = col; s.roughness = rough; s.sunWarm = 14.;
 }
 
 void cPavers(inout Surface s, vec2 p, int layer) {
-  vec4 rnd = cParts(cHash(cSeed, 3u)), a = cNoise(p / 67.), b = cNoise(p / 13.), c = cNoise(p / 3.1);
+  vec4 rnd = cParts(cHash(cSeed, 3u)), a = cN(p, 67.), b = cN(p, 13.), c = cN(p, 3.1);
   Near k = cNearest(0, p);
   vec2 q; float border = 9.;
   if (k.d < 7.5) { q = vec2(k.along, k.across); border = k.d; }
   else { Near w = cNearest(2, p); if (w.d < 4.8) q = vec2(w.along, w.across); else { float t = rnd.w * 3.1416; q = mat2(cos(t), -sin(t), sin(t), cos(t)) * p; } }
-  int style = layer == G_PLAZA ? 5 + int(rnd.x * 1.99) : layer == G_PATH ? (rnd.x < .5 ? 1 : 3) : rnd.x < .38 ? 0 : rnd.x < .58 ? 1 : rnd.x < .72 ? 2 : rnd.x < .88 ? 3 : 4;
-  vec2 size = vec2(.2, .1); int bond = 0; vec3 col = vec3(.315, .305, .285); float mixed = .16;
-  if (style == 0) { bond = rnd.y < .4 ? 1 : 0; if (border < .52) { col = vec3(.27, .135, .098); bond = 0; } }
-  else if (style == 1) { col = vec3(.43, .355, .245); mixed = .2; bond = rnd.y < .5 ? 1 : 0; if (border < .52) col = vec3(.25, .245, .23); }
-  else if (style == 2) { col = vec3(.285, .15, .108); bond = rnd.y < .6 ? 1 : 0; if (border < .52) { col = vec3(.33, .32, .3); bond = 0; } }
-  else if (style == 3) { size = vec2(.4); bond = 2; col = vec3(.36, .345, .315); mixed = .11; }
-  else if (style == 4) { size = vec2(.2); bond = 2; col = vec3(.33, .32, .3); }
-  else if (style == 5) { size = vec2(.6, .3); bond = 0; col = vec3(.44, .4, .33); mixed = .1; }
-  else { size = vec2(.4); bond = 2; col = vec3(.4, .37, .32); mixed = .1; }
+  int style = layer == G_PLAZA ? 5 + int(rnd.x * 1.99) : layer == G_PATH ? (rnd.x < .6 ? 7 : 1) : rnd.x < .38 ? 0 : rnd.x < .58 ? 1 : rnd.x < .72 ? 2 : rnd.x < .88 ? 3 : 4;
+  vec2 size = vec2(.2, .1); int bond = 0; vec3 col = vec3(.27, .25, .21); float mixed = .16;
+  if (style == 0) { bond = rnd.y < .4 ? 1 : 0; if (border < .52) { col = vec3(.28, .13, .09); bond = 0; } }
+  else if (style == 1) { col = vec3(.42, .35, .25); mixed = .2; bond = rnd.y < .5 ? 1 : 0; if (border < .52) col = vec3(.22, .205, .175); }
+  else if (style == 2) { col = vec3(.28, .135, .092); bond = rnd.y < .6 ? 1 : 0; if (border < .52) { col = vec3(.29, .27, .23); bond = 0; } }
+  else if (style == 3) { size = vec2(.4); bond = 2; col = vec3(.32, .295, .245); mixed = .11; }
+  else if (style == 4) { size = vec2(.2); bond = 2; col = vec3(.29, .27, .23); }
+  else if (style == 5) { size = vec2(.6, .3); bond = 0; col = vec3(.41, .355, .265); mixed = .1; }
+  else { size = vec2(.4); bond = 2; col = vec3(.375, .33, .25); mixed = .1; }
+  if (style == 7) { size = vec2(.2, .1); col = vec3(.33, .26, .17); mixed = .08; }
   float px = sfPixel, whole = 1. - smoothstep(size.y * .35, size.y * 1.1, px), fine = 1. - smoothstep(.012, .045, px);
   if (whole > 0.) {
     vec3 st = cStone(q, bond, size); float r = sfHash(st.xy + rnd.x * 50.), r2 = sfHash(st.yx + 19.7);
@@ -130,28 +131,29 @@ void cPavers(inout Surface s, vec2 p, int layer) {
     float open = 1. - smoothstep(-px * .5, .004 + px * .6, st.z - .0015); col *= 1. - .5 * open * fine - .1 * (1. - fine) * whole;
     if (fine > 0.) { Tex x = cTex(L_CONCRETE_ROUGH, q + st.xy * 1.7); col *= mix(vec3(1.), x.c, .6 * fine); cGrain(s, x, .5 * fine); }
   } else if (style == 1) col = mix(col, vec3(.33, .3, .26), .22);
-  if (style >= 5) { float band = cBump1(abs(fract(q.x / 5.4) - .5) * 5.4, .22); col = mix(col, vec3(.26, .235, .2), smoothstep(.3, .6, band) * .7); }
+  if (style == 5 || style == 6) { float band = cBump1(abs(fract(q.x / 5.4) - .5) * 5.4, .22); col = mix(col, vec3(.26, .235, .2), smoothstep(.3, .6, band) * .7); }
   // feet, rain and time
   col *= (.84 + .22 * a.r + .14 * b.g) * (.93 + .14 * c.r);
   vec4 z = cAround(p);
   float soil = z.r * smoothstep(.25, .8, c.g * .7 + b.r * .5 + z.r * .35 - .2) + z.g * .35 * smoothstep(.45, .8, c.r);
   col = mix(col, vec3(.33, .265, .18) * (.85 + .3 * c.r), clamp(soil, 0., .75));
   float stain = smoothstep(.62, .8, b.g * .5 + c.g * .5); col *= 1. - .22 * stain;
-  if (px < .05) { float gum = smoothstep(.83, .87, cNoise(p / 2.3 + .5).a); col *= 1. - .3 * gum * (1. - smoothstep(.02, .05, px)); }
+  if (px < .05) { float gum = smoothstep(.83, .87, cN(p + (.5) * 2.3, 2.3).a); col *= 1. - .3 * gum * (1. - smoothstep(.02, .05, px)); }
   col *= 1. - .22 * (1. - smoothstep(.0, .35, border));
   s.albedo = col; s.roughness = .86; s.sunWarm = 11.5;
 }
 
 void cGrass(inout Surface s, vec2 p) {
-  vec4 rnd = cParts(cHash(cSeed, 5u)), wide = cNoise(p / 171.), a = cNoise(p / 83.), b = cNoise(p / 17.), c = cNoise(p / 4.3), z = cAround(p);
+  vec4 rnd = cParts(cHash(cSeed, 5u)), wide = cN(p, 171.), a = cN(p, 83.), b = cN(p, 17.), c = cN(p, 4.3), z = cAround(p);
   float fine = 1. - smoothstep(.06, .25, sfPixel);
   // each lawn is watered in its own way; inside it dry patches fade in and out over many metres
-  float dry = smoothstep(.15, .95, wide.g * .35 + a.g * .35 + b.r * .22 + c.g * .08 + (rnd.x - .5) * .5), t = rnd.y * 3.1416;
-  vec3 green = mix(vec3(.066, .090, .030), vec3(.098, .118, .044), b.g), straw = vec3(.172, .152, .082), col = mix(green, straw, dry * .78) * (.93 + .14 * c.r);
+  float dry = smoothstep(.15, .95, wide.g * .35 + a.g * .35 + b.r * .22 + c.g * .08 + (rnd.x < .16 ? -.55 : .12 + .3 * rnd.x)), t = rnd.y * 3.1416;
+  vec3 green = mix(vec3(.062, .096, .031), vec3(.090, .118, .042), b.g), straw = mix(vec3(.175, .150, .080), vec3(.215, .182, .100), a.g), col = mix(green, straw, dry * .78) * (.93 + .14 * c.r);
   // the mower goes up and down
   float lane = sin(dot(p, vec2(cos(t), sin(t))) * 5.2) * (rnd.z < .5 ? 1. : 0.); col *= 1. + .045 * lane * (1. - smoothstep(.2, .7, sfPixel));
   float bare = smoothstep(.35, .95, z.b * .75 + c.r * .22 + .25 * b.r + .3 * dry - .12) * .85;
-  vec3 earth = mix(vec3(.235, .186, .125), vec3(.29, .232, .155), a.r) * (.92 + .16 * c.r);
+  bare = max(bare, smoothstep(.30, .78, z.r + .55 * (c.r - .5) + .3 * (b.g - .5)));
+  vec3 earth = mix(vec3(.25, .195, .122), vec3(.31, .242, .150), a.r) * (.92 + .16 * c.r);
   if (fine > 0.) {
     Tex x = cTex(L_GRASS, p), y = cTex(L_GRASS_DRY, p * .93), e = cTex(L_SOIL, p);
     col *= mix(vec3(1.), mix(x.c, y.c, smoothstep(.35, .8, dry)), fine); earth *= mix(vec3(1.), e.c, fine);
@@ -165,13 +167,14 @@ void cGrass(inout Surface s, vec2 p) {
 }
 
 void cSoil(inout Surface s, vec2 p) {
-  vec4 rnd = cParts(cHash(cSeed, 6u)), wide = cNoise(p / 193.), a = cNoise(p / 71.), b = cNoise(p / 14.), c = cNoise(p / 3.7), z = cAround(p);
+  vec4 rnd = cParts(cHash(cSeed, 6u)), wide = cN(p, 193.), a = cN(p, 71.), b = cN(p, 14.), c = cN(p, 3.7), z = cAround(p);
   float fine = 1. - smoothstep(.06, .25, sfPixel);
   // sand of the dunes under a thin crust; where feet and wheels go it is lighter, where water stood it is darker
-  vec3 col = mix(vec3(.30, .243, .165), vec3(.385, .318, .222), smoothstep(.2, .8, wide.r * .5 + a.r * .5)) * (.92 + .1 * b.r + .06 * c.g);
-  float trodden = smoothstep(.55, .75, cNoise(vec2(p.x * .6 + p.y * .8, p.y * .6 - p.x * .8) / vec2(9., 60.)).r) * smoothstep(.4, .7, a.g); col = mix(col, vec3(.42, .35, .25), trodden * .4);
+  vec3 col = mix(vec3(.275, .212, .130), vec3(.350, .280, .180), smoothstep(.2, .8, wide.r * .5 + a.r * .5)) * (.92 + .1 * b.r + .06 * c.g);
+  float trodden = smoothstep(.55, .75, cNoise(vec2(p.x * .6 + p.y * .8, p.y * .6 - p.x * .8) / vec2(9., 60.)).r) * smoothstep(.4, .7, a.g); col = mix(col, vec3(.39, .32, .215), trodden * .4);
   // thin dry weeds: never a clear border, only more or fewer tufts
   float weed = smoothstep(.2, .95, wide.g * .35 + a.g * .3 + b.g * .27 + c.r * .08 + (rnd.x - .5) * .35) * .62;
+  weed = max(weed, .8 * smoothstep(.35, .85, z.g + .6 * (c.g - .5) + .3 * (b.r - .5)));
   vec3 herb = mix(vec3(.165, .150, .085), vec3(.115, .118, .055), smoothstep(.3, .8, b.b));
   if (fine > 0.) {
     Tex x = cTex(L_SOIL, p), g = cTex(L_GRASS_DRY, p); col *= mix(vec3(1.), x.c, fine); herb *= mix(vec3(1.), g.c, fine);
@@ -199,9 +202,9 @@ float cPrints(vec2 p, float many, out vec2 tilt) {
 }
 
 void cSand(inout Surface s, vec2 p) {
-  vec4 a = cNoise(p / 77.), b = cNoise(p / 19.), c = cNoise(p / 4.9);
+  vec4 a = cN(p, 77.), b = cN(p, 19.), c = cN(p, 4.9);
   float fine = 1. - smoothstep(.05, .2, sfPixel), high = vWorld.y + (b.r - .5) * .10 + (c.g - .5) * .03, wet = 1. - smoothstep(-.13, .02, high), damp = 1. - smoothstep(-.02, .11, high);
-  vec3 col = vec3(.545, .448, .305) * (.88 + .16 * a.r + .1 * b.g);
+  vec3 col = vec3(.515, .432, .298) * (.87 + .16 * a.r + .1 * b.g);
   float busy = smoothstep(.25, .7, a.g * .5 + b.r * .5) * (1. - damp);
   if (fine > 0.) {
     Tex x = cTex(L_SAND, p); col *= mix(vec3(1.), x.c, fine); cGrain(s, x, .8 * fine);
@@ -217,18 +220,18 @@ void cSand(inout Surface s, vec2 p) {
   float lane = abs(fract(inland / 17.3) - .5) * 17.3, wheels = cBump1(abs(lane) - .85, .19) * (1. - damp) * step(.38, a.b);
   float lugs = .5 + .5 * sin(p.y * 28.); col *= 1. - .13 * wheels * mix(.8, lugs * 1.4, fine); 
   float tide = smoothstep(.02, .0, abs(high - .035)) * smoothstep(.3, .6, c.r); col = mix(col, vec3(.16, .125, .08), tide * .5);
-  col = mix(col, col * vec3(.66, .63, .60), damp * .7); col = mix(col, vec3(.20, .165, .118) * (.9 + .2 * c.r), wet);
+  col = mix(col, col * vec3(.66, .63, .60), damp * .7); col = mix(col, vec3(.225, .18, .115) * (.9 + .2 * c.r), wet);
   s.albedo = col; s.roughness = mix(.97, .28, wet); s.sunWarm = mix(12., 2., max(wet, damp * .6)); s.heat = -1.5 * wet; s.mirror = .05 + .2 * wet;
 }
 
 void cPlay(inout Surface s, vec2 p, bool court) {
-  vec4 rnd = cParts(cHash(cSeed, 7u)), a = cNoise(p / 31.), c = cNoise(p / 5.3);
+  vec4 rnd = cParts(cHash(cSeed, 7u)), a = cN(p, 31.), c = cN(p, 5.3);
   vec3 col;
   if (court) col = rnd.x < .4 ? vec3(.085, .165, .105) : rnd.x < .7 ? vec3(.075, .135, .235) : rnd.x < .85 ? vec3(.25, .105, .07) : vec3(.17, .165, .155);
   else {
     // rubber in the colours of toys, poured in big round shapes
     vec3 one = vec3(.32, .12, .075), two = vec3(.09, .2, .36), three = vec3(.48, .33, .08), four = vec3(.14, .27, .11);
-    float w = cNoise(p / 53. + rnd.xy).b; col = w < .36 ? two : w < .5 ? one : w < .64 ? three : four;
+    float w = cN(p + (rnd.xy) * 53.0, 53.).b; col = w < .36 ? two : w < .5 ? one : w < .64 ? three : four;
     float e = fwidth(w) + .004; col = mix(col, vec3(.4, .38, .33), 1. - smoothstep(.0, e, min(min(abs(w - .36), abs(w - .5)), abs(w - .64))));
   }
   col *= (.84 + .2 * a.r + .12 * c.g);
@@ -239,13 +242,13 @@ void cPlay(inout Surface s, vec2 p, bool court) {
 
 /* kerb stones, a metre long; uv: along, across (0 is the middle of the top) */
 void cKerb(inout Surface s, vec2 uv, int kind) {
-  float stone = floor(uv.x), r = sfHash(vec2(stone, float(cSeed & 255u))), px = sfPixel; vec4 n = cNoise(vWorld.xz / 3.3), m = cNoise(vWorld.xz / .9);
+  float stone = floor(uv.x), r = sfHash(vec2(stone, float(cSeed & 255u))), px = sfPixel; vec4 n = cN(vWorld.xz, 3.3), m = cN(vWorld.xz, .9);
   vec3 grey = vec3(.36, .35, .325) * (.88 + .24 * r) * (.86 + .28 * n.r), col = grey;
   if (kind > 0) {
     float odd = mod(stone, 2.), f = fract(uv.x), e = px * .7 + .004, side = odd > .5 ? smoothstep(0., e, min(f, 1. - f)) : 1. - smoothstep(0., e, min(f, 1. - f));
     // painted by hand, over and over; it wears off on the edge first
-    vec3 first = kind == 1 ? vec3(.40, .062, .045) : vec3(.05, .115, .33), paint = mix(vec3(.60, .59, .56), first, clamp(odd > .5 ? .5 + .5 * side : .5 * (1. - side), 0., 1.));
-    float edge = 1. - smoothstep(.0, .03, abs(abs(uv.y) - .07)), worn = smoothstep(.5, .8, n.g * .5 + m.a * .35 + edge * .28 + .16 * (r - .5));
+    vec3 first = kind == 1 ? vec3(.46, .045, .030) : vec3(.030, .115, .40), paint = mix(vec3(.66, .65, .60), first, clamp(odd > .5 ? .5 + .5 * side : .5 * (1. - side), 0., 1.));
+    float edge = 1. - smoothstep(.0, .03, abs(abs(uv.y) - .07)), worn = smoothstep(.62, .92, n.g * .5 + m.a * .35 + edge * .26 + .2 * (r - .5));
     col = mix(paint * (.88 + .2 * n.r), grey, worn * .75);
   }
   float joint = 1. - smoothstep(.004, .008 + px, min(fract(uv.x), 1. - fract(uv.x))); col *= 1. - .45 * joint * (1. - smoothstep(.02, .06, px));
@@ -254,11 +257,12 @@ void cKerb(inout Surface s, vec2 uv, int kind) {
   s.albedo = col; s.roughness = .82; s.sunWarm = 10.;
 }
 
+float cLinesG(float x, float step, float px) { float f = abs(fract(x / step - .5) - .5) * step; return (1. - smoothstep(.004, .006 + px, f)) * (1. - smoothstep(.03, .1, px)); }
 float cInside(vec2 q, vec2 half_, float px) { vec2 e = half_ - abs(q); return clamp(e.x / px + .5, 0., 1.) * clamp(e.y / px + .5, 0., 1.); }
 
 /* what lies on the ground: q metres from its middle, along and across; size: half its length and width */
 void cDecal(inout Surface s, int kind, vec2 q, vec2 size, vec2 p) {
-  float px = max(sfPixel, .002); vec4 r = cParts(cHash(cSeed, 11u)), n = cNoise(p / 3.7 + r.xy), m = cNoise(p / .83);
+  float px = max(sfPixel, .002); vec4 r = cParts(cHash(cSeed, 11u)), n = cN(p + (r.xy) * 3.7, 3.7), m = cN(p, .83);
   if (kind == D_PAINT || kind == D_ARROW || kind == D_TRIANGLES) {
     float in_ = cInside(q, size - .03, px);
     if (kind == D_ARROW) {
@@ -290,12 +294,16 @@ void cDecal(inout Surface s, int kind, vec2 q, vec2 size, vec2 p) {
     s.albedo = mix(earth, stone, frame) * (1. - .6 * gap); s.sunWarm = mix(6., 10., frame); s.roughness = .95; s.ao = mix(.75, 1., frame);
   } else if (kind == D_GULLY) {
     float in_ = cInside(q, size, px), bars = step(.42, fract(q.x / .055)), k = 1. - smoothstep(.015, .035, px);
-    s.albedo = mix(s.albedo, mix(vec3(.05), mix(vec3(.008), vec3(.11, .1, .09), bars), k), in_); s.roughness = mix(s.roughness, .5, in_); s.heat += 1.5 * in_;
+    s.albedo = mix(s.albedo, mix(vec3(.07), mix(vec3(.012), vec3(.12, .11, .1), bars), k), in_ * .9); s.roughness = mix(s.roughness, .5, in_); s.heat += 1.5 * in_;
   } else if (kind == D_CRACK) {
     // a crack poured full of tar
     float mid = (cNoise(vec2(p.x + p.y, p.x - p.y) / 7. + r.zw).r - .5) * .42 * (1. - pow(abs(q.x) / size.x, 6.)), w = .022 + .02 * n.g;
     float in_ = (1. - smoothstep(w - px * .5, w + px * .5 + .004, abs(q.y - mid))) * smoothstep(size.x, size.x - .3, abs(q.x));
     s.albedo = mix(s.albedo, vec3(.032, .031, .03), in_ * .9); s.roughness = mix(s.roughness, .42, in_); s.sunWarm += 2. * in_;
+  } else if (kind == D_STUDS) {
+    float in_ = cInside(q, size, px); vec2 f = fract(q / .067) - .5; float stud = 1. - smoothstep(.22, .34, length(f)), k = 1. - smoothstep(.015, .04, px);
+    vec3 c = (r.x < .5 ? vec3(.40, .33, .17) : vec3(.40, .385, .34)) * (.88 + .24 * n.r) * (1. + .22 * (stud - .35) * k) * (1. - .3 * max(cLinesG(q.x, .4, px), cLinesG(q.y, .4, px)));
+    s.albedo = mix(s.albedo, c, in_);
   } else if (kind == D_SKID) {
     float two = max(cBump1(q.y - .72, .09), cBump1(q.y + .72, .09)), fade = smoothstep(size.x, size.x * .4, abs(q.x));
     s.albedo *= 1. - .55 * two * fade * smoothstep(.25, .6, n.r + .2);
@@ -320,7 +328,7 @@ const SURFACE = /* glsl */ `
     // dirt and shade at the foot of walls
     if (sfPixel < .3) {
       Near w = cNearest(2, p);
-      if (w.d < 5.) { float n = cNoise(p / 2.9).r; s.ao *= 1. - .5 * exp(-w.d * 2.6) - .18 * exp(-w.d * .7); s.albedo *= 1. - .3 * exp(-w.d * (3. + 3. * n)); }
+      if (w.d < 5.) { float n = cN(p, 2.9).r; s.ao *= 1. - .5 * exp(-w.d * 2.6) - .18 * exp(-w.d * .7); s.albedo *= 1. - .3 * exp(-w.d * (3. + 3. * n)); }
     } else s.ao *= 1. - .3 * cAround(p).a;
   }
 `

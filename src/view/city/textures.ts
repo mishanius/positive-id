@@ -120,8 +120,21 @@ ${LAYERS.map((n, i) => `#define L_${n.toUpperCase()} ${i}`).join('\n')}
 struct Tex { vec3 c; float h; vec2 n; float r; float ao; };
 vec2 cDx, cDy;
 vec4 cNoise(vec2 p) { return texture(cClouds, p); }
+/* the picture repeats every L metres (its largest clouds are an eighth of that); two of them, turned against each other, never do */
+vec4 cN(vec2 p, float L) {
+#ifdef C_PHONE
+  return texture(cClouds, p / L);
+#else
+  vec4 a = texture(cClouds, p / L), b = texture(cClouds, mat2(.8, .6, -.6, .8) * p / (L * 1.618) + .37);
+  return clamp((a + b - 1.) * .74 + .5, 0., 1.);
+#endif
+}
 /* p in metres; two copies of the picture, moved by chance, take turns every few metres; the higher grain wins at the seam */
 Tex cTex(int layer, vec2 p) {
+#ifdef C_PHONE
+  vec2 at = p / cSize[layer]; vec4 one = texture(cColour, vec3(at, layer)), two = texture(cBump, vec3(at, layer));
+  return Tex(one.rgb * 2., one.a, two.xy * 2. - 1., two.z, two.w);
+#else
   float size = cSize[layer], k = textureGrad(cClouds, p * .021, cDx * .021, cDy * .021).b * 9., i = floor(k), f = k - i;
   vec2 uv = p / size, dx = cDx / size * .85, dy = cDy / size * .85, oa = fract(vec2(i * .3819 + .13, i * .7265)), ob = fract(vec2(i * .3819 + .5119, i * .7265 + .7265));
   vec4 ca = textureGrad(cColour, vec3(uv + oa, layer), dx, dy), cb = textureGrad(cColour, vec3(uv + ob, layer), dx, dy);
@@ -129,6 +142,7 @@ Tex cTex(int layer, vec2 p) {
   vec4 ba = textureGrad(cBump, vec3(uv + oa, layer), dx, dy), bb = textureGrad(cBump, vec3(uv + ob, layer), dx, dy);
   vec4 c = mix(ca, cb, w), b = mix(ba, bb, w);
   return Tex(c.rgb * 2., c.a, b.xy * 2. - 1., b.z, b.w);
+#endif
 }
 /* only the average is left of what is finer than a pixel */
 const Tex cFlat = Tex(vec3(1.), .5, vec2(0.), .9, 1.);

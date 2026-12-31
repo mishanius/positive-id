@@ -51,6 +51,8 @@ export class City {
   private renderer: THREE.WebGLRenderer | null = null
   private tick = 0
   private kept = 0
+  /** from here on a detailed house throws its own shadow, down to its window sills */
+  private exact = DETAILED
 
   static async load(data: CityData, base: string, options: { phone?: boolean } = {}): Promise<City> {
     const city = new City()
@@ -68,6 +70,7 @@ export class City {
     this.ground = await buildGround(data, bin, common, phone, breathe)
     this.object.add(this.ground.object)
     this.made = wallMaterial(common, phone)
+    this.exact = phone ? 26 : DETAILED * 0.8
 
     const prints = new Footprints(data.buildings), plans = findPlans(data.buildings), doors: Site['doors'] = new Map(), w = this.writer
     for (const [x, z, heading, i] of data.entrances) { const list = doors.get(i); if (list) list.push({ x, z, heading }); else doors.set(i, [{ x, z, heading }]) }
@@ -132,7 +135,7 @@ export class City {
         const k = (h.first / 3) * 2
         this.thrown.setVisibleAt(k, form === 0); this.thrown.setVisibleAt(k + 1, form > 0)
       }
-      if (h.close) h.close.castShadow = scale > 24
+      if (h.close) h.close.castShadow = scale > this.exact
       this.shown.setVisibleAt(h.first + 2, items)
     }
     if (this.kept > BUDGET) this.forget()

@@ -62,6 +62,9 @@ export class SunShadow {
   private fine: Map
   private wide: Map
 
+  /** from far up both maps would show the same: then the fine one covers everything alone */
+  private alone = false
+
   /** nothing in the city is higher */
   roof = 150
 
@@ -105,10 +108,12 @@ export class SunShadow {
       const lowest = (low - Math.max(b[2]! * up.y, b[3]! * up.y)) / rise, highest = (this.roof - Math.min(b[2]! * up.y, b[3]! * up.y)) / rise
       m.fit(b[0]!, b[1]!, b[2]!, b[3]!, lowest - 4, Math.min(highest + 4, lowest + 4000))
     }
-    span(Math.max(y - Math.min(3 + field * 0.1, 40), -2), Math.min(y + Math.max(5, field * 0.3), this.roof), this.fine)
+    this.alone = field > 260
+    span(this.alone ? -2 : Math.max(y - Math.min(3 + field * 0.1, 40), -2), this.alone ? this.roof : Math.min(y + Math.max(5, field * 0.3), this.roof), this.fine)
     span(-2, this.roof, this.wide)
     this.fine.aim(right, up, sun, shared.sfShadowM.value[0]!, shared.sfShadowP.value[0]!)
     this.wide.aim(right, up, sun, shared.sfShadowM.value[1]!, shared.sfShadowP.value[1]!)
+    if (this.alone) shared.sfShadowM.value[1]!.makeScale(0, 0, 0).setPosition(9, 9, 0)
     shared.sfShadowAxes.value.set(right.x, right.y, right.z, up.x, up.y, up.z, sun.x, sun.y, sun.z)
     shared.sfShadowA.value = this.fine.target.depthTexture
     shared.sfShadowB.value = this.wide.target.depthTexture
@@ -116,7 +121,7 @@ export class SunShadow {
     planes.setFromProjectionMatrix(both.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem)
     planes.planes.forEach((p, i) => { sight.planes.set([p.normal.x, p.normal.y, p.normal.z, p.constant], i * 4) })
     sight.axes.set([right.x, right.y, right.z, up.x, up.y, up.z, sun.x, sun.y, sun.z])
-    const w = this.wide
+    const w = this.alone ? this.fine : this.wide
     sight.box.set([w.u, w.v, w.halfU, w.halfV, w.low, w.high])
   }
 
@@ -124,7 +129,7 @@ export class SunShadow {
   draw(renderer: THREE.WebGLRenderer, scene: THREE.Scene, casters: THREE.Mesh[]): void {
     const worn = casters.map((m) => m.material)
     for (const m of casters) m.material = m.customDepthMaterial!
-    for (const m of [this.fine, this.wide]) {
+    for (const m of this.alone ? [this.fine] : [this.fine, this.wide]) {
       renderer.setRenderTarget(m.target)
       renderer.clear()
       renderer.render(scene, m.camera)

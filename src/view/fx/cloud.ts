@@ -74,13 +74,13 @@ export class Cloud {
       return [n.x * c + u[0]! * ca + v[0]! * sa, n.y * c + u[1]! * ca + v[1]! * sa, n.z * c + u[2]! * ca + v[2]! * sa]
     }
     // the ball of fire and what it tears up at once
-    for (let i = 0; i < 74; i++) { const [x, y, z] = dir(1), v = 16 + 44 * Math.sqrt(r()); this.puff(at.x + n.x * 0.6, at.y + n.y * 0.6 + 0.2, at.z + n.z * 0.6, x * v, y * v * 0.85, z * v, 0.8 + r() * 0.6, 0.62 + r() * 0.35, 9 + r() * 9, 0.75 + r() * 0.25, 26 + r() * 16, 6.4 + r() * 2, 3.4, 2.6 + r()) }
+    for (let i = 0; i < 74; i++) { const [x, y, z] = dir(1), v = 9 + 27 * Math.sqrt(r()); this.puff(at.x + n.x * 0.6, at.y + n.y * 0.6 + 0.2, at.z + n.z * 0.6, x * v, y * v * 0.95, z * v, 0.8 + r() * 0.6, 0.32 + r() * 0.26, 9 + r() * 9, 0.75 + r() * 0.25, 26 + r() * 16, 6.4 + r() * 2, 3.4, 2.6 + r()) }
     // jets of earth and broken asphalt
-    for (let j = 0; j < 24; j++) { const [x, y, z] = dir(0.75), v = 20 + 34 * r() * r(); for (let k = 0; k < 6; k++) { const f = 0.3 + 0.7 * (k + r()) / 6; this.puff(at.x, at.y + 0.2, at.z, x * v * f, y * v * f, z * v * f, 0.28 + 0.1 * k, 0.6 + r() * 0.6, 0.45 + r() * 0.5, 0.28, 5 + r() * 7, 2.4 + r() * 0.8, -4.5, 5) } }
+    for (let j = 0; j < 24; j++) { const [x, y, z] = dir(0.75), v = 13 + 24 * r() * r(); for (let k = 0; k < 6; k++) { const f = 0.3 + 0.7 * (k + r()) / 6; this.puff(at.x, at.y + 0.2, at.z, x * v * f, y * v * f, z * v * f, 0.28 + 0.1 * k, 0.6 + r() * 0.6, 0.45 + r() * 0.5, 0.28, 5 + r() * 7, 2.4 + r() * 0.8, -4.5, 5) } }
     // the ring of dust that runs along the ground
-    if (!wall) for (let i = 0; i < 96; i++) { const a = (i + r()) / 96 * 6.2832, v = 30 + 19 * r(); this.puff(at.x + Math.cos(a) * 1.5, at.y + 0.35 + r() * 0.4, at.z + Math.sin(a) * 1.5, Math.cos(a) * v, 0.8 + r() * 1.6, Math.sin(a) * v, 0.5 + r() * 0.4, 1 + r() * 0.8, 0.9 + r() * 1.4, 0, 4.5 + r() * 6, 1.75 + r() * 0.5, 0, 1) }
+    if (!wall) for (let i = 0; i < 96; i++) { const a = (i + r()) / 96 * 6.2832, v = 11 + 10 * r(); this.puff(at.x + Math.cos(a) * 1.5, at.y + 0.35 + r() * 0.4, at.z + Math.sin(a) * 1.5, Math.cos(a) * v, 0.8 + r() * 1.6, Math.sin(a) * v, 0.5 + r() * 0.4, 0.7 + r() * 0.6, 0.8 + r() * 1.2, 0, 4 + r() * 5, 2 + r() * 0.7, 0, 1) }
     // the slow heavy dust that makes the column
-    for (let i = 0; i < 62; i++) { const [x, y, z] = dir(0.9), v = 5 + 17 * r(); this.puff(at.x + x * r() * 2, at.y + 0.5 + y * r() * 2, at.z + z * r() * 2, x * v * 0.42, y * v + (wall ? 1 : 5 + 13 * r()), z * v * 0.42, 1.2 + r(), 0.34 + r() * 0.36, 30 + r() * 26, 0.26 * r(), 30 + r() * 18, 1.25 + r() * 0.5, 3.4, 1.3) }
+    for (let i = 0; i < 62; i++) { const [x, y, z] = dir(0.9), v = 4 + 12 * r(); this.puff(at.x + x * r() * 2, at.y + 0.5 + y * r() * 2, at.z + z * r() * 2, x * v * 0.42, y * v + (wall ? 1 : 4 + 9 * r()), z * v * 0.42, 1.2 + r(), 0.22 + r() * 0.26, 30 + r() * 26, 0.26 * r(), 30 + r() * 18, 1.25 + r() * 0.5, 3.4, 1.3) }
   }
 
   /** `turn`: the light's right, up and towards-the-sun */
@@ -144,7 +144,7 @@ export class Cloud {
     // sunlight, plane by plane away from the sun, along the axis on which the sun stands highest
     const e = turn.elements, s = [e[2]!, e[5]!, e[8]!], cell = [sx, sy, sz], step = [1, G, G * G]
     const m = Math.abs(s[1]!) >= Math.abs(s[0]!) && Math.abs(s[1]!) >= Math.abs(s[2]!) ? 1 : Math.abs(s[0]!) > Math.abs(s[2]!) ? 0 : 2, a = (m + 1) % 3, b = (m + 2) % 3
-    const way = cell[m]! / Math.abs(s[m]!), da = (s[a]! * way) / cell[a]!, db = (s[b]! * way) / cell[b]!, from = s[m]! > 0 ? G - 1 : 0, to = s[m]! > 0 ? -1 : 1, light = this.sun, passed = this.passed, thick = this.thickness * way * (this.kind === 'fire' ? 0.3 : 0.22)
+    const way = cell[m]! / Math.abs(s[m]!), da = (s[a]! * way) / cell[a]!, db = (s[b]! * way) / cell[b]!, from = s[m]! > 0 ? G - 1 : 0, to = s[m]! > 0 ? -1 : 1, light = this.sun, passed = this.passed, thick = this.thickness * way * (this.kind === 'fire' ? 0.3 : 0.42)
     for (let k = 0; k < G; k++) {
       const plane = from + to * k
       for (let v = 0; v < G; v++) for (let u = 0; u < G; u++) {
@@ -185,12 +185,12 @@ export class Cloud {
     const b = this.shadeBox, cu = (2 * b.z) / S, cv = (2 * b.w) / S
     D.fill(0)
     for (let i = 0; i < this.count; i++) {
-      const o = i * F, r = Math.max(p[o + R]! * 1.7, cu * 2, cv * 2), left = 1 - p[o + AGE]! / p[o + LIFE]!, m = (p[o + MASS]! * Math.min(left * 1.8, 1) * Math.min(r, 1.6) * 0.62) / (r * r), u = (at(o, 0) - b.x + b.z) / cu - 0.5, v = (at(o, 1) - b.y + b.w) / cv - 0.5
+      const o = i * F, r = Math.max(p[o + R]! * 1.3, cu * 2, cv * 2), left = 1 - p[o + AGE]! / p[o + LIFE]!, m = (p[o + MASS]! * Math.min(left * 1.8, 1) * Math.min(r, 1.6) * 0.62) / (r * r), u = (at(o, 0) - b.x + b.z) / cu - 0.5, v = (at(o, 1) - b.y + b.w) / cv - 0.5
       for (let y = Math.max(0, Math.ceil(v - r / cv)); y <= Math.min(S - 1, v + r / cv); y++) for (let x = Math.max(0, Math.ceil(u - r / cu)); x <= Math.min(S - 1, u + r / cu); x++) {
         const q = 1 - (((x - u) * cu) ** 2 + ((y - v) * cv) ** 2) / (r * r); if (q > 0) D[y * S + x]! += m * q * q * 1.07
       }
     }
     const k = this.thickness * 0.5
-    for (let i = 0; i < D.length; i++) this.shade[i] = 255 * (0.3 + 0.7 * Math.exp(-k * D[i]!))
+    for (let i = 0; i < D.length; i++) this.shade[i] = 255 * (0.12 + 0.88 * Math.exp(-k * D[i]!))
   }
 }

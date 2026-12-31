@@ -17,7 +17,7 @@ import marks
 import roads
 import things
 import walks
-from geo import CLOSE, HALF, HERE, NEAR, ORIGIN, heading, polygons, union
+from geo import CLOSE, HALF, HERE, NEAR, ORIGIN, heading, polygons, seed_of, union
 
 OUT = HERE.parent.parent / 'public' / 'world'
 
@@ -43,7 +43,7 @@ def main() -> None:
     say(f'{len(houses)} houses, {len(cars)} lanes, {len(plan.crossings)} crossings, {len(plan.bays)} + {len(plan.rows)} bays')
     people = walks.Walks(plan, union([plan.pavement, plan.plaza, plan.path]))
     plan.door_paths = union([p.buffer(0.95, cap_style='square') for p in people.door_paths])
-    say(f'{len(people.nodes)} walk nodes, {len(people.edges)} edges, {people.share:.1%} of all in one piece, {len(people.doors)} doors')
+    say(f'{len(people.nodes)} walk nodes, {len(people.edges)} edges, {people.share:.1%} of all in one piece, {len(people.doors)} doors, {people.no_way} without a way')
     green = things.Things(plan, people)
     say(f'{len(green.trees)} trees (in the square: {dict(green.tally)}), {len(green.props)} props')
     jigsaw = ground.Ground(plan.near(), plan.scenery(), layout.WORLD)
@@ -61,7 +61,13 @@ def main() -> None:
 
     curbs = [{'p': flat(l.simplify(0.03).coords), 'c': c} for l, c in marks.kerbs(plan, jigsaw.kerb_edges())]
     painted = [[k, round(x, 2), round(-y, 2), round(h, 3), round(a, 2), round(b, 2)] for k, x, y, h, a, b in marks.paint(plan)]
-    bays = [b for b in plan.bays + plan.rows if abs(b.x) < HALF + 30 and abs(b.y) < HALF + 30]
+    # bays that may hold a car: most of those along the streets, and the busy corners of the car parks
+    busy = lambda b: seed_of(b.x // 24, b.y // 24, 12) * 0.9 > seed_of(b.x, b.y, 13) + 0.2
+    way = union([l.line for l in cars])
+    shapely.prepare(way)
+    bays = [b for b in plan.bays if seed_of(b.x, b.y, 13) < 0.8] + [b for b in plan.rows if busy(b)]
+    bays = [b for b in bays if way.distance(b.rect) > 0.9]
+    bays = [b for b in bays if abs(b.x) < HALF + 30 and abs(b.y) < HALF + 30]
     areas = []
     for kind, shape in (('park', plan.park), ('plaza', plan.plaza), ('beach', plan.beach), ('playground', plan.playground),
                         ('court', plan.court), ('schoolyard', plan.school), ('parking', plan.lots)):

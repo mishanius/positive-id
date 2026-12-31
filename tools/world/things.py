@@ -61,7 +61,7 @@ class Things:
         nodes = walks.nodes
         self.paths = union([LineString([nodes[a], nodes[b]]) for a, b, _ in walks.edges])
         self.doors = shapely.multipoints([(d[0], d[1]) for d in walks.doors])
-        self.hard = union([layout.court, layout.playground, layout.water.buffer(6)])
+        self.hard = union([layout.court, layout.playground, layout.track, layout.water.buffer(6)])
         self.lawn = union([layout.park, layout.garden, layout.islands]).difference(union([self.low, layout.walls, self.hard]))
         for s in (self.low, self.street, self.paths, self.doors, self.hard, layout.walls, layout.pavement, layout.islands, layout.plaza,
                   layout.path, self.lawn, layout.beach, layout.promenade, layout.park):
@@ -93,24 +93,40 @@ class Things:
         # ---- mapped ones
         for p in points():
             if p['natural'] == 'tree' and FRAME.contains(p.shape):
-                self.tree(p.shape.x, p.shape.y, 'broadleaf', 0.9 + 0.4 * seed_of(p.shape.x, p.shape.y), 0.3)
+                self.tree(p.shape.x, p.shape.y, 'broadleaf', 0.9 + 0.4 * seed_of(p.shape.x, p.shape.y), 0.5)
         for w in ways('land'):
             if w['natural'] == 'tree_row' and w.shape.intersects(FRAME):
                 for s in np.arange(2, w.shape.length, 9.0):
                     q = w.shape.interpolate(s)
-                    self.tree(q.x, q.y, 'ficus', 1.0 + 0.3 * seed_of(q.x, q.y), 0.4)
+                    self.tree(q.x, q.y, 'ficus', 1.0 + 0.3 * seed_of(q.x, q.y), 0.5)
         self.phase = 'islands'
         for isle in polygons(l.islands):
             self.plant_island(isle)
         self.phase = 'promenade'
-        # ---- palms on the promenade
-        for f in l.foot:
-            if f['highway'] == 'pedestrian' and f.shape.distance(l.beach) < 60:
-                for k, s in enumerate(np.arange(5, f.shape.length, 10.0)):
-                    q, d = f.shape.interpolate(s), tangent(f.shape, s)
-                    for side in ((-1, 1) if k % 3 == 0 else (1,)):
-                        self.tree(q.x + d[1] * 2.7 * side, q.y - d[0] * 2.7 * side, 'washington_palm' if int(s // 90) % 2 else 'date_palm',
-                                  0.95 + 0.25 * seed_of(q.x, q.y, side), 0.7)
+        # ---- the walks by the sea: palms in the beds and in a row, one row beside the running track
+        for bed in polygons(l.beds):
+            c, line = bed.centroid, max(lines(bed.minimum_rotated_rectangle.exterior), key=lambda q: q.length)
+            ring = list(line.coords)
+            i = max(range(4), key=lambda k: math.dist(ring[k], ring[k + 1]))
+            d = np.array(ring[i + 1]) - np.array(ring[i])
+            d /= np.hypot(*d)
+            for t in (-4.2, 0.0, 4.2):
+                self.tree(c.x + d[0] * t, c.y + d[1] * t, 'washington_palm' if t else 'date_palm', 1.0 + 0.2 * seed_of(c.x, t), 0.5, 0.4, 3.6)
+            for t in (-2.2, 2.2):
+                self.tree(c.x + d[0] * t, c.y + d[1] * t, 'bush', 1.0, 0.5, 0.4, 1.6)
+        row = l.beach_walk[1].offset_curve(5.0 if l.beach_walk[1].offset_curve(5).distance(l.water) > l.beach_walk[1].offset_curve(-5).distance(l.water) else -5.0)
+        for s in np.arange(4, row.length, 9.5):
+            q = row.interpolate(s)
+            self.tree(q.x, q.y, 'date_palm', 1.0 + 0.2 * seed_of(q.x, q.y), 0.8)
+        track = l.track.boundary
+        for s in np.arange(3, track.length, 1.5):
+            q = track.interpolate(s)
+            if l.sport_walk.distance(q) > 5.2:        # the side of the road
+                d = tangent(track, s) if track.geom_type == 'LineString' else (0, 1)
+                near = shapely.ops.nearest_points(l.street, q)[0]
+                gap = q.distance(near)
+                if gap > 1.8:
+                    self.tree(q.x + (near.x - q.x) / gap * 0.9, q.y + (near.y - q.y) / gap * 0.9, 'washington_palm', 1.0 + 0.2 * seed_of(q.x, q.y), 0.5, 0.4, 8.6)
         self.phase = 'streets'
         # ---- rows along the pavements: one kind for each street, gaps where one has died
         roads = [r for r in l.net.roads if r.rank >= 2]
@@ -124,7 +140,7 @@ class Things:
             kind = 'ficus' if h < 0.6 else 'broadleaf' if h < 0.85 else 'washington_palm'
             if r.rank >= 5 and h > 0.55:
                 kind = 'date_palm'
-            if seed_of(x // 11, y // 11, 10) < 0.24:
+            if seed_of(x // 33, y // 33, 10) < 0.5:
                 continue
             self.tree(x, y, kind, 0.95 + 0.4 * seed_of(x, y, 8), 0.45, 0.4, 9.6 + 2.6 * seed_of(x, y, 9))
         # ---- gardens, the park, school yards
@@ -159,10 +175,10 @@ class Things:
             for k in range(n if r > 7.5 else 0):
                 a = 2 * math.pi * k / n
                 self.tree(c.x + (r - 3.4) * math.cos(a), c.y + (r - 3.4) * math.sin(a), kind, 0.95 + 0.2 * seed_of(k, r))
-            m = int(2 * math.pi * (r - 1.4) / 2.6)
+            m = int(2 * math.pi * (r - 1.4) / 4.4)
             for k in range(m):
                 a = 2 * math.pi * k / m
-                self.tree(c.x + (r - 1.4) * math.cos(a), c.y + (r - 1.4) * math.sin(a), 'bush', 0.8 + 0.4 * seed_of(k, c.x), 0.4)
+                self.tree(c.x + (r - 1.4) * math.cos(a), c.y + (r - 1.4) * math.sin(a), 'bush', 0.8 + 0.4 * seed_of(k, c.x), 0.5)
             return
         box = isle.minimum_rotated_rectangle.exterior.coords
         a, b, d = np.array(box[0]), np.array(box[1]), np.array(box[2])
@@ -171,7 +187,7 @@ class Things:
         u, v = (b - a) / np.hypot(*(b - a)), (d - b) / np.hypot(*(d - b))
         long, deep = np.hypot(*(b - a)), np.hypot(*(d - b))
         kind = 'washington_palm' if seed_of(c.x // 300, c.y // 300, 2) < 0.4 else 'date_palm'
-        step = 9.0 if kind == 'date_palm' else 8.0
+        step = 10.5 if kind == 'date_palm' else 9.0
 
         def across(s):
             return [q for q in lines(LineString([a + u * s - v, a + u * s + v * (deep + 1)]).intersection(isle)) if q.length > 1.8]
@@ -181,8 +197,8 @@ class Things:
                     q = part.interpolate(t, normalized=True)
                     self.tree(q.x, q.y, kind, 0.95 + 0.25 * seed_of(q.x, q.y, 1), 1.0, 0.5, step * 0.8)
             for part in across(s + step / 2):
-                if seed_of(s // 40, c.x, 5) < 0.55:
-                    for t in (0.32, 0.68) if part.length > 3 else (0.5,):
+                if seed_of(s // 40, c.x, 5) < 0.18:
+                    for t in (0.5,):
                         q = part.interpolate(t, normalized=True)
                         self.tree(q.x, q.y, 'bush', 0.85 + 0.4 * seed_of(q.x, q.y, 2), 0.8)
 
@@ -193,7 +209,7 @@ class Things:
 
     def garden_kind(self, x, y):
         r = seed_of(x, y, 20)
-        for kind, share in (('broadleaf', .20), ('ficus', .15), ('olive', .06), ('washington_palm', .05), ('cypress', .03), ('date_palm', .03), ('bush', .05)):
+        for kind, share in (('broadleaf', .063), ('ficus', .056), ('olive', .017), ('washington_palm', .013), ('cypress', .011), ('date_palm', .008), ('bush', .01)):
             r -= share
             if r < 0:
                 return kind
@@ -203,9 +219,9 @@ class Things:
         # groves with open meadows between them
         grove = math.sin(x / 23.0 + 1.3) + math.sin(y / 19.0 + 0.4) + 0.8 * math.sin((x + y) / 37.0)
         r = seed_of(x, y, 22)
-        if grove > 0.35:
-            return 'broadleaf' if r < .30 else 'ficus' if r < .45 else 'olive' if r < .56 else 'date_palm' if r < .60 else None
-        return 'bush' if r < .03 else 'olive' if r < .05 else 'washington_palm' if r < .065 else None
+        if grove > 1.25:
+            return 'broadleaf' if r < .27 else 'ficus' if r < .41 else 'olive' if r < .50 else 'date_palm' if r < .53 else None
+        return 'olive' if r < .012 else 'broadleaf' if r < .03 else 'bush' if r < .04 else None
 
     def scatter(self, shape, step, kind_at, apart) -> None:
         for part in polygons(shape):
@@ -331,7 +347,7 @@ class Things:
             if not f.shape.intersects(FRAME) or not (f['highway'] == 'pedestrian' or l.park.intersects(f.shape)):
                 continue
             off = 2.3 if f['highway'] == 'pedestrian' else 1.6
-            for s in np.arange(9, f.shape.length, 26.0):
+            for s in np.arange(9, f.shape.length, 34.0):
                 q, d = f.shape.interpolate(s), tangent(f.shape, s)
                 side = 1 if seed_of(q.x, q.y, 41) < 0.5 else -1
                 if bench(q.x + d[1] * off * side, q.y - d[0] * off * side) and seed_of(q.x, q.y, 42) < 0.4:

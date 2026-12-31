@@ -345,6 +345,7 @@ def write(name, meshes):
     """raw file for pack.mjs"""
     head, data, at = {'meshes': []}, [], 0
     for m, (p, n, uv, col) in meshes.items():
+        uv = uv * (1, -1) + (0, 1)                                # glTF counts from the top
         rows = np.concatenate([p.reshape(-1, 3), n.reshape(-1, 3), uv.reshape(-1, 2), col.reshape(-1, 4)], 1).astype(np.float32); key = np.round(rows * np.array([4e3] * 3 + [40] * 3 + [8e3] * 2 + [50] * 4)).astype(np.int64)
         _, first, inv = np.unique(key, axis=0, return_index=True, return_inverse=True); v = rows[first]; a = {}
         for k, (i, j) in dict(POSITION=(0, 3), NORMAL=(3, 6), TEXCOORD_0=(6, 8), COLOR_0=(8, 12)).items(): b = v[:, i:j].tobytes(); a[k] = [at, j - i]; data.append(b); at += len(b)

@@ -48,11 +48,11 @@ export const lessons = (touch: boolean): { picture: SVGSVGElement; title: string
   },
   {
     picture: draw('0 0 160 100', `${person(80, 54, .92, RIFLE)}<circle cx="80" cy="50" r="38" fill="none" stroke="#fff" stroke-width="1.2" opacity=".4"/><path d="M80 12A38 38 0 1 1 43.900 38.300" fill="none" stroke="var(--own)" stroke-width="3.4"/><path d="M8 5L31 20" stroke="#fff" stroke-width="1.4" stroke-dasharray="3 4"/><path d="M29 14.500L41 26.500L25.500 21z" fill="#fff"/><text x="132" y="60" fill="#fff" font-size="27" text-anchor="middle">3</text>`),
-    title: 'Fire, then hold for ten seconds',
-    text: 'The missile flies to your laser, and that is where your cross is. Keep it on the target until the ring closes.',
+    title: 'Fire, then stay on target',
+    text: 'The missile needs ten seconds and flies to your laser, and that is where your cross is. Keep it on the target until the ring closes.',
   },
   {
-    picture: draw('0 0 160 100', '<path d="M22 36h22v22H22zM52 36h22v22H52zM82 36h22v22H82z" fill="var(--red)" stroke="var(--red)" stroke-width="2"/><path d="M116 36h22v22H116z" fill="none" stroke="#fff" stroke-width="2"/><path d="M110 64L144 30" stroke="#fff" stroke-width="2.6"/><text x="80" y="84" fill="#fff" font-size="13" text-anchor="middle">UNARMED KILLED 3 / 3</text>'),
+    picture: draw('0 0 160 100', '<path d="M17 38h24v24H17zM51 38h24v24H51zM85 38h24v24H85z" fill="var(--red)"/><path d="M119 38h24v24h-24z" fill="none" stroke="#fff" stroke-width="2"/><path d="M112 69L150 31" stroke="#fff" stroke-width="2.6"/>'),
     title: 'Spare everybody else',
     text: 'Three unarmed people killed is the limit. The fourth ends the mission. If somebody walks into danger, steer the laser away.',
   },

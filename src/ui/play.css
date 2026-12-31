@@ -1,11 +1,12 @@
 @font-face { font-family: 'B612 Mono'; src: url('/fonts/B612Mono-Regular.woff2') format('woff2'); font-weight: 400; font-display: block; }
 @font-face { font-family: 'B612 Mono'; src: url('/fonts/B612Mono-Bold.woff2') format('woff2'); font-weight: 700; font-display: block; }
 @font-face { font-family: 'B612'; src: url('/fonts/B612-Regular.woff2') format('woff2'); font-weight: 400; font-display: block; }
+@font-face { font-family: 'B612'; src: url('/fonts/B612-Bold.woff2') format('woff2'); font-weight: 700; font-display: block; }
 
 /* White, one accent for the own system, amber for warnings, red only for unarmed people killed and a lost mission. */
 .hud {
   --own: #3df2c9; --warn: #ffb938; --red: #ff4b3a; --ink: #03110e;
-  --glass: rgb(3 14 12 / .6);
+  --glass: rgb(3 14 12 / .68);
   --u: 12px;
   /* what the notch, the round corners and the home bar take away */
   --nt: env(safe-area-inset-top, 0px); --nr: env(safe-area-inset-right, 0px); --nb: env(safe-area-inset-bottom, 0px); --nl: env(safe-area-inset-left, 0px);
@@ -19,7 +20,9 @@
 .hud:not(.touch) { --edge: calc(var(--u) * 2); }
 .hud *, .hud ::before, .hud ::after { box-sizing: border-box; }
 
-.play { position: absolute; inset: 0; visibility: hidden; --halo: rgb(0 0 0 / .85); text-shadow: 0 0 1px var(--halo), 0 0 2px var(--halo), 0 0 2px var(--halo), 0 0 3px var(--halo), 0 0 6px rgb(0 0 0 / .4); }
+.play { position: absolute; inset: 0; visibility: hidden; --halo: rgb(0 0 0 / .82);
+  /* a fine dark line round every letter: it has to read over white sand and over black water */
+  text-shadow: 1px 0 1px var(--halo), -1px 0 1px var(--halo), 0 1px 1px var(--halo), 0 -1px 1px var(--halo), 0 0 3px var(--halo), 0 0 7px rgb(0 0 0 / .35); }
 .playing .play { visibility: inherit; }
 .shade { position: absolute; inset: 0; background: #000; opacity: 0; }
 
@@ -71,7 +74,7 @@
 .top span { display: block; white-space: nowrap; }
 .west { left: var(--l); }
 .east { right: var(--r); text-align: right; }
-.time { display: block; font-size: 1.4em; font-weight: 400; line-height: 1.25; }
+.time { display: block; font-family: 'B612', sans-serif; font-size: 1.4em; font-weight: 400; line-height: 1.25; }
 .time.late { color: var(--warn); }
 .killed { display: flex; justify-content: flex-end; align-items: center; gap: 4px; font-size: 1.85em; line-height: 1.15; }
 .killed i { width: .86em; height: .86em; border: 2px solid #fff; box-shadow: 0 0 0 1px rgb(0 0 0 / .7), inset 0 0 0 1px rgb(0 0 0 / .5); background: rgb(0 0 0 / .25); transition: background-color 500ms, border-color 500ms; }
@@ -102,7 +105,7 @@
 .fire.down::before { background: #fff; }
 .fire.flying b { font-size: 30px; line-height: 1; }
 .fire.flying .ready { stroke: var(--own); stroke-width: 5; }
-.fire.empty { color: rgb(255 255 255 / .7); }
+.fire.empty { color: rgb(255 255 255 / .86); }
 
 .panel .unlock { position: absolute; right: calc(var(--r) + 2px); bottom: calc(var(--b) + 84px + 12px); width: 80px; opacity: 0; visibility: hidden; }
 .panel .unlock.show { opacity: 1; visibility: inherit; }

@@ -97,7 +97,7 @@ export class Sight {
     flag(this.root, 'on', s.laser.on)
     flag(this.root, 'off', s.laser.blocked)
     flag(this.root, 'sure', !!s.confirmed)
-    if (s.laser.on) put(this.laser, s.laser.blocked ? 'LASER BLOCKED' : 'LASER ON: HOLD THE CROSS')
+    if (s.laser.on) put(this.laser, s.laser.blocked ? 'LASER BLOCKED' : 'LASER ON: KEEP IT ON TARGET')
     const m = s.messages.reduce<HudState['messages'][number] | null>((a, b) => (!a || b.age < a.age ? b : a), null)
     // the confirmation has its own place at the cross
     const show = !!m && m.age < 1.8 + m.text.length * 0.05 && m.text.toUpperCase() !== 'WEAPON CONFIRMED'

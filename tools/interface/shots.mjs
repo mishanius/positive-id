@@ -29,9 +29,11 @@ const measure = ({ notch, touch }) => {
   const out = [], w = innerWidth, h = innerHeight, portrait = h > w
   const safe = notch ? (portrait ? [59, 0, 34, 0] : [0, 59, 21, 59]) : [0, 0, 0, 0]
   const shown = (e) => { for (let p = e; p; p = p.parentElement) { const c = getComputedStyle(p); if (c.visibility === 'hidden' || c.display === 'none' || +c.opacity < 0.05) return false } return true }
+  // what a scrolling list hides is not there
+  const visible = (e) => { const r = e.getBoundingClientRect(), s = e.closest('.scroll, .rows')?.getBoundingClientRect(); return s ? { left: r.left, right: r.right, width: r.width, top: Math.max(r.top, s.top), bottom: Math.min(r.bottom, s.bottom), get height() { return this.bottom - this.top } } : r }
   const name = (e) => (e.textContent || e.getAttribute('aria-label') || e.className).trim().slice(0, 24)
-  const boxes = [...document.querySelectorAll('.hud button, .hud .lens, .hud .choice label')].filter(shown).map((e) => ({ e, n: name(e), r: e.getBoundingClientRect() })).filter((b) => b.r.width && b.r.bottom > 0 && b.r.top < h)
-  if (touch) for (const b of boxes) if (b.r.width < 47.5 || b.r.height < 47.5) out.push(`button ${b.n}: ${b.r.width.toFixed(0)} x ${b.r.height.toFixed(0)}`)
+  const boxes = [...document.querySelectorAll('.hud button, .hud .lens, .hud .choice label')].filter(shown).map((e) => ({ e, n: name(e), r: visible(e) })).filter((b) => b.r.width > 1 && b.r.height > 1)
+  if (touch) for (const b of boxes) if (b.r.width < 47.5 || b.e.offsetHeight < 47.5) out.push(`button ${b.n}: ${b.r.width.toFixed(0)} x ${b.r.height.toFixed(0)}`)
   const joined = (a, b) => a.e.parentElement === b.e.parentElement && /film|rows|list|choice/.test(a.e.parentElement.className)
   if (touch) for (const [i, a] of boxes.entries()) for (const b of boxes.slice(i + 1)) {
     if (joined(a, b)) continue
@@ -39,7 +41,7 @@ const measure = ({ notch, touch }) => {
     if (gap < 7.5) out.push(`space ${a.n} / ${b.n}: ${gap.toFixed(0)}`)
   }
   const walk = document.createTreeWalker(document.querySelector('.hud'), NodeFilter.SHOW_TEXT)
-  const sizes = new Set()
+  const sizes = new Set(), texts = []
   while (walk.nextNode()) {
     const t = walk.currentNode, e = t.parentElement
     if (!t.textContent.trim() || !shown(e)) continue
@@ -47,11 +49,12 @@ const measure = ({ notch, touch }) => {
     const r = range.getBoundingClientRect(), scroller = e.closest('.scroll, .rows')
     if (!r.width || (scroller && (r.bottom > scroller.getBoundingClientRect().bottom + 1 || r.top < scroller.getBoundingClientRect().top - 1))) continue
     const size = parseFloat(getComputedStyle(e).fontSize); sizes.add(+size.toFixed(1))
+    texts.push({ text: t.textContent.trim().slice(0, 40), colour: getComputedStyle(e).fill !== 'rgb(0, 0, 0)' && e.namespaceURI.includes('svg') ? getComputedStyle(e).fill : getComputedStyle(e).color, box: [r.left, r.top, r.right, r.bottom] })
     if (size < 11.95) out.push(`text ${t.textContent.trim().slice(0, 24)}: ${size}`)
     if (r.top < safe[0] - 0.5 || r.right > w - safe[1] + 0.5 || r.bottom > h - safe[2] + 0.5 || r.left < safe[3] - 0.5) out.push(`edge ${t.textContent.trim().slice(0, 24)}: ${[r.left, r.top, r.right, r.bottom].map((v) => v.toFixed(0))}`)
   }
   if (document.documentElement.scrollWidth > w || document.documentElement.scrollHeight > h) out.push(`page scrolls: ${document.documentElement.scrollWidth} x ${document.documentElement.scrollHeight}`)
-  return { faults: out, sizes: [...sizes].sort((a, b) => a - b) }
+  return { faults: out, sizes: [...sizes].sort((a, b) => a - b), texts }
 }
 
 const browser = await chromium.launch({ executablePath: process.env.CHROME, args: ['--use-angle=gl-egl', '--ignore-gpu-blocklist', '--enable-gpu', '--autoplay-policy=no-user-gesture-required'] })
@@ -69,6 +72,7 @@ for (const size of pick(sizes, Object.keys(SIZES))) {
     const m = await page.evaluate(measure, { notch: !!v.notch, touch: !!v.touch })
     if (m.faults.length) { bad++; console.log(`${size} ${state} ${still}: ${m.faults.join(' | ')}`) }
     await page.screenshot({ path: `${process.env.OUT}/${size}-${state}-${still}.png` })
+    fs.writeFileSync(`${process.env.OUT}/${size}-${state}-${still}.json`, JSON.stringify({ dpr: v.dpr, texts: m.texts }))
   }
   await context.close()
 }

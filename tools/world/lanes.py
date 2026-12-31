@@ -89,6 +89,11 @@ def curve(p0, d0, p1, d1) -> np.ndarray:
 def uturn(p0, d0, p1, radius=4.3) -> np.ndarray:
     """Back to the left: a half circle, or a drop shape where the two lanes lie too close together for the wheels."""
     p0, d0, p1 = (np.asarray(v, float) for v in (p0, d0, p1))
+    ahead = float((p1 - p0) @ d0)
+    if abs(ahead) > 0.05:  # one lane ends earlier: a straight piece makes up for it
+        a, b = p0 + d0 * max(ahead, 0.0), p1 + d0 * max(-ahead, 0.0)
+        arc = uturn(a, d0, b, radius)
+        return np.vstack([p0, arc] if ahead > 0 else [arc, p1])
     gap = float(np.hypot(*(p1 - p0)))
     if gap >= 2 * radius:
         c, r, k = (p0 + p1) / 2, (p0 - p1) / 2, np.linspace(0, math.pi, 25)
@@ -111,6 +116,21 @@ def uturn(p0, d0, p1, radius=4.3) -> np.ndarray:
 
 def uturn_line(p0, d0, p1) -> LineString:
     return LineString(uturn(p0, d0, p1))
+
+
+def smooth(pts: np.ndarray, worst=math.radians(17)) -> np.ndarray:
+    """Cuts corners until no bend is sharper than this; the ends keep their place and direction."""
+    for _ in range(4):
+        d = np.diff(pts, axis=0)
+        bend = np.abs(np.diff(np.unwrap(np.arctan2(d[:, 1], d[:, 0]))))
+        if len(pts) < 4 or bend.max(initial=0) < worst:
+            break
+        cut = [pts[0], pts[1]] if bend[0] < worst else [pts[0], pts[0] * 0.4 + pts[1] * 0.6]
+        for i in range(1, len(pts) - 2):
+            cut += [pts[i] * 0.75 + pts[i + 1] * 0.25, pts[i] * 0.25 + pts[i + 1] * 0.75]
+        pts = np.array(cut + ([pts[-2], pts[-1]] if bend[-1] < worst else [pts[-1] * 0.4 + pts[-2] * 0.6, pts[-1]]))
+        pts = pts[np.r_[True, np.hypot(*np.diff(pts, axis=0).T) > 0.01]]
+    return pts
 
 
 def turn_speed(pts: np.ndarray, top: float) -> float:
@@ -212,7 +232,11 @@ def build(net: Net, allowed, walls, crossings=()) -> list[Lane]:
             return [back[id(a)]]
         if a.b is None:
             return []
-        return [b for b in out_of[a.b] if not (b.road is a.road and b.forward != a.forward and same(a, b))]
+        on = [b for b in out_of[a.b] if not (b.road is a.road and b.forward != a.forward and same(a, b))]
+        u = a.pts[-1] - a.pts[-2]
+        # not straight back around the tip of an island, unless nothing else is left
+        ahead = [b for b in on if u @ (v := b.pts[1] - b.pts[0]) > -0.85 * np.hypot(*u) * np.hypot(*v)]
+        return ahead or on
 
     def same(a: Arm, b: Arm) -> bool:
         return np.hypot(*(a.pts[-1] - b.pts[0])) < 0.05 and np.hypot(*(a.pts[-2] - b.pts[1])) < 0.05
@@ -292,7 +316,15 @@ def build(net: Net, allowed, walls, crossings=()) -> list[Lane]:
     def join(x: Lane, y: Lane, node, around_edge=False):
         d0, d1 = x.pts[-1] - x.pts[-2], y.pts[1] - y.pts[0]
         d0, d1 = d0 / np.hypot(*d0), d1 / np.hypot(*d1)
-        pts = uturn(x.pts[-1], d0, y.pts[0]) if around_edge else curve(x.pts[-1], d0, y.pts[0], d1)
+        if around_edge:
+            pts = uturn(x.pts[-1], d0, y.pts[0])
+            if d0 @ d1 > -0.985:  # the street leaves at an angle: the second half of the turn ends in its direction
+                half = pts[:max(3, int(len(pts) * 0.45))]
+                v = half[-1] - half[-2]
+                pts = np.vstack([half[:-1], curve(half[-1], v / np.hypot(*v), y.pts[0], d1)])
+        else:
+            pts = curve(x.pts[-1], d0, y.pts[0], d1)
+        pts = smooth(pts)
         both_ring = x.kind == 'roundabout' and y.kind == 'roundabout'
         t = Lane(pts, min(x.width, y.width), turn_speed(pts, max(x.speed, y.speed) if both_ring else min(max(x.speed, y.speed), 12.5)),
                  'roundabout' if both_ring else 'turn', None, x.index, x.rank, node)

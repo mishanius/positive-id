@@ -1,5 +1,5 @@
 /** A house with everything on it, for when it fills the picture: every window is set into the wall, every balcony can be looked into. */
-import { K, shutterDown, type Column, type Design, type Wall } from './design.ts'
+import { isClosed, K, shutterDown, type Column, type Design, type Wall } from './design.ts'
 import { Frame, MAT, type MeshWriter, type RGB } from './mesh.ts'
 import { hash, part } from './rand.ts'
 import { roof } from './roof.ts'
@@ -13,6 +13,7 @@ const SHOP: RGB[] = [[0.62, 0.2, 0.17], [0.18, 0.36, 0.52], [0.2, 0.42, 0.33], [
 const GREEN: RGB[] = [[0.3, 0.38, 0.2], [0.36, 0.45, 0.22], [0.26, 0.34, 0.2]]
 
 export function detail(w: MeshWriter, d: Design): void {
+  w.grime = d.style.grime
   for (const wall of d.walls) facade(w, d, wall)
   roof(w, d, true)
 }
@@ -217,7 +218,7 @@ function balconies(f: Frame, d: Design, wall: Wall, k: number): void {
       const v0 = q === c ? u0 : cols[q]!.u0, v1 = last === e ? u1 : cols[last]!.u1
       const h = hash(cols[q]!.seed, k * 7 + 1)
       if (q > c) { w.paint(MAT.plaster, s.wall); w.ao = 0.8; f.box(v0 - 0.06, v0 + 0.06, 0, d.rise - 0.2, 0, D - 0.02); w.ao = 1 }
-      const closed = s.mixed && part(h, 0) < 0.24
+      const closed = isClosed(d, h)
       balconyFront(f, d, q === c ? r0 : v0, last === e ? r1 : v1, D, q === c && openL, last === e && openR, q === c && !openL, last === e && !openR, closed, h)
       if (!closed) things(f, d, v0, v1, D, h)
     }

@@ -3,35 +3,39 @@ import * as THREE from 'three'
 import { Pass, target, type Target } from './pass.ts'
 
 const smallShader = /* glsl */ `
-uniform sampler2D tIn; uniform float uLog;
+uniform sampler2D tIn; uniform float uLog; uniform vec2 uRange;
 void main() {
-  vec3 sum = vec3(0.); vec2 px = 1. / vec2(64., 36.);
-  for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) { vec3 c = textureLod(tIn, uvAt + (vec2(x, y) - 1.5) * .25 * px, 0.).rgb; sum += uLog > .5 ? vec3(log2(max(dot(c, vec3(.2126, .7152, .0722)), 1e-7))) : c; }
-  o = vec4(sum / 16., 1.);
+  float sum = 0.; vec2 px = 1. / vec2(64., 36.);
+  for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) { vec3 c = textureLod(tIn, uvAt + (vec2(x, y) - 1.5) * .25 * px, 0.).rgb; sum += uLog > .5 ? log2(max(dot(c, vec3(.2126, .7152, .0722)), 1e-7)) : c.r; }
+  // sixteen bits in two bytes: plain bytes are what every phone can read back
+  float v = clamp((sum / 16. - uRange.x) / uRange.y, 0., 1.) * 255.; o = vec4(floor(v) / 255., fract(v), 0., 1.);
 }`
 
 /** reads a small copy of the picture back without making anybody wait: the numbers are a few pictures old */
 class Probe {
-  private readonly small = target(64, 36)
-  private readonly pass = new Pass('probe', smallShader, { tIn: { value: null }, uLog: { value: 0 } })
-  private readonly half = new Uint16Array(64 * 36 * 4)
+  private readonly small = target(64, 36, { type: THREE.UnsignedByteType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter })
+  private readonly pass: Pass
+  private readonly bytes = new Uint8Array(64 * 36 * 4)
   private busy = false
-  /** sorted, first channel */
+  /** sorted */
   readonly values = new Float32Array(64 * 36)
   fresh = false
-  constructor(log: boolean) { this.pass.uniforms.uLog!.value = log ? 1 : 0 }
+  /** `low` and `span`: the numbers that can occur, as binary logarithms with `log` */
+  constructor(log: boolean, private readonly low: number, private readonly span: number) {
+    this.pass = new Pass('probe', smallShader, { tIn: { value: null }, uLog: { value: log ? 1 : 0 }, uRange: { value: new THREE.Vector2(low, span) } })
+  }
 
   look(renderer: THREE.WebGLRenderer, picture: THREE.Texture, now = false): void {
     if (this.busy && !now) return
     this.pass.uniforms.tIn!.value = picture
     this.pass.draw(renderer, this.small)
     const sort = () => {
-      for (let i = 0; i < this.values.length; i++) this.values[i] = THREE.DataUtils.fromHalfFloat(this.half[i * 4]!)
+      for (let i = 0; i < this.values.length; i++) this.values[i] = this.low + (this.span * (this.bytes[i * 4]! + this.bytes[i * 4 + 1]! / 255)) / 255
       this.values.sort(); this.fresh = true; this.busy = false
     }
-    if (now) { renderer.readRenderTargetPixels(this.small, 0, 0, 64, 36, this.half); sort(); return }
+    if (now) { renderer.readRenderTargetPixels(this.small, 0, 0, 64, 36, this.bytes); sort(); return }
     this.busy = true
-    renderer.readRenderTargetPixelsAsync(this.small, 0, 0, 64, 36, this.half).then(sort, () => { this.busy = false })
+    renderer.readRenderTargetPixelsAsync(this.small, 0, 0, 64, 36, this.bytes).then(sort, () => { this.busy = false })
   }
   at(q: number): number { return this.values[Math.min(this.values.length - 1, Math.floor(q * this.values.length))]! }
 }
@@ -49,7 +53,7 @@ const brightShader = /* glsl */ `
 uniform sampler2D tIn; uniform float uOver; // light brighter than this glows
 void main() {
   vec2 px = 1. / vec2(textureSize(tIn, 0)); vec3 sum = vec3(0.); float w = 0.;
-  for (int i = 0; i < 4; i++) { vec3 c = texture(tIn, uvAt + (vec2(i & 1, i >> 1) * 2. - 1.) * px).rgb; float l = max(max(c.r, c.g), c.b), k = 1. / (1. + l / uOver); sum += min(c * max(l - uOver, 0.) / max(l, 1e-6), vec3(uOver * 12.)) * k; w += k; }
+  for (int i = 0; i < 4; i++) { vec3 c = texture(tIn, uvAt + (vec2(i & 1, i >> 1) * 2. - 1.) * px).rgb; float l = max(max(c.r, c.g), c.b), k = 1. / (1. + l / uOver); sum += min(c * max(l - uOver, 0.) / max(l, 1e-6), vec3(uOver * 5.)) * k; w += k; }
   o = vec4(sum / w, 1.);
 }`
 const downShader = /* glsl */ `
@@ -72,7 +76,7 @@ vec3 curve(vec3 c) {
   if (peak > knee) { float room = 1. - knee, p = 1. - room * room / (peak + room - knee); c *= p / peak; c = mix(c, vec3(p), 1. - 1. / (.09 * (peak - p) + 1.)); }
   c = mix(vec3(dot(c, vec3(.2126, .7152, .0722))), c, uColour);
   c = max(c, 0.); c = mix(c * 12.92, 1.055 * pow(c, vec3(1. / 2.4)) - .055, step(.0031308, c));
-  c = mix(c, c * c * (3. - 2. * c), .3);
+  c = mix(c, c * c * (3. - 2. * c), .36);
   return uBlack + (1. - uBlack) * c;
 }
 void main() {
@@ -85,7 +89,7 @@ void main() {
   float edge = dot(c - wide, vec3(.299, .587, .114));
   // a video signal carries colour more coarsely than brightness
   c += ((wide - dot(wide, vec3(.299, .587, .114))) - (c - dot(c, vec3(.299, .587, .114)))) * .65;
-  c += clamp(edge * uSharp, -.09, .09);
+  c += clamp(edge * uSharp, -.12, .12);
   vec2 v = uvAt - .5; c *= 1. - .16 * dot(v, v);
   // grain of the sensor: more in the dark parts when the gain is up, with a little colour
   vec2 g = floor(gl_FragCoord.xy); float t = fract(uTime * 7.13) * 91.7, l = dot(c, vec3(.3, .6, .1));
@@ -96,14 +100,14 @@ void main() {
 }`
 
 export class DayCamera {
-  private readonly probe = new Probe(true)
+  private readonly probe = new Probe(true, -20, 28)
   private readonly glow: Target[] = []
   private readonly bright = new Pass('bright', brightShader, { tIn: { value: null }, uOver: { value: 1 } })
   private readonly down = new Pass('down', downShader, { tIn: { value: null } })
   private readonly up = new Pass('up', upShader, { tIn: { value: null } }, { blending: THREE.AdditiveBlending, transparent: true })
   private readonly out = new Pass('day', dayShader, {
-    tIn: { value: null }, tGlow: { value: null }, uWhite: { value: new THREE.Vector3(1, 1, 1) }, uExposure: { value: 1 }, uSoft: { value: 0.72 }, uSharp: { value: 0.95 }, uVeil: { value: 0 }, uTime: { value: 0 },
-    uNoise: { value: 0.012 }, uGlow: { value: 0.05 }, uColour: { value: 0.93 }, uBlack: { value: 0.018 }, uShimmer: { value: 0 }, uClock: { value: 0 },
+    tIn: { value: null }, tGlow: { value: null }, uWhite: { value: new THREE.Vector3(1, 1, 1) }, uExposure: { value: 1 }, uSoft: { value: 0.5 }, uSharp: { value: 1.15 }, uVeil: { value: 0 }, uTime: { value: 0 },
+    uNoise: { value: 0.012 }, uGlow: { value: 0.05 }, uColour: { value: 0.93 }, uBlack: { value: 0.012 }, uShimmer: { value: 0 }, uClock: { value: 0 },
   })
   /** stops of light, and the light that lies over everything and is taken off as black */
   stops: number | null = null
@@ -111,18 +115,19 @@ export class DayCamera {
 
   constructor(width: number, height: number) { for (let i = 1; i <= 5; i++) this.glow.push(target(width / 2 ** i, height / 2 ** i)) }
 
-  /** `gain`: how far the exposure can go; `key`: how bright the middle shall be; `still`: settle at once, for single pictures */
-  draw(renderer: THREE.WebGLRenderer, picture: Target, to: Target | null, white: THREE.Vector3, gain: [number, number], dt: number, time: number, still: boolean, shimmer: number, key: number): void {
+  /** `gain`: how far the exposure can go; `key`: how bright the middle shall be; `still`: settle at once, for single pictures; `hold`: something bright or dark stands in the way for a while and must not change how the rest looks */
+  draw(renderer: THREE.WebGLRenderer, picture: Target, to: Target | null, white: THREE.Vector3, gain: [number, number], dt: number, time: number, still: boolean, shimmer: number, key: number, hold: boolean): void {
     this.out.uniforms.uShimmer!.value = shimmer; this.out.uniforms.uClock!.value = time % 500
     this.probe.look(renderer, picture.texture, still)
     if (this.probe.fresh) {
       let sum = 0, n = 0
-      const v = this.probe.values, veil = Math.min(2 ** this.probe.at(0.006) * 0.46, 2 ** this.probe.at(0.5) * 0.4)
+      const v = this.probe.values, veil = Math.min(2 ** this.probe.at(0.006) * 0.62, 2 ** this.probe.at(0.5) * 0.5)
       for (let i = Math.floor(v.length * 0.08); i < v.length * 0.95; i++) { sum += Math.log2(Math.max(2 ** v[i]! - veil, 1e-7)); n++ }
       // the middle of the picture goes to a video grey, but bright walls and sand must keep their drawing
       const middle = Math.log2(key) - sum / n, top = Math.log2(1.02) - Math.log2(2 ** this.probe.at(0.985) - veil)
-      const want = THREE.MathUtils.clamp(Math.min(middle, top + 0.35), Math.log2(gain[0]), Math.log2(gain[1]))
-      const k = this.stops === null || still ? 1 : 1 - Math.exp(-dt / 0.45)
+      // where everything is equally dull the picture is pulled up a little, so that it does not stay grey
+      const want = THREE.MathUtils.clamp(Math.min(middle + Math.max(top - middle, 0) * 0.3, top + 0.35), Math.log2(gain[0]), Math.log2(gain[1]))
+      const k = this.stops === null || still ? 1 : 1 - Math.exp(-dt / (hold ? 12 : 0.45))
       this.stops = (this.stops ?? want) + (want - (this.stops ?? want)) * k
       this.veil += (veil - this.veil) * k
     }
@@ -133,7 +138,7 @@ export class DayCamera {
     for (let i = 4; i > 0; i--) { this.up.uniforms.tIn!.value = this.glow[i]!.texture; this.up.draw(renderer, this.glow[i - 1]!) }
     u.tIn!.value = picture.texture; u.tGlow!.value = this.glow[0]!.texture; (u.uWhite!.value as THREE.Vector3).copy(white); u.uExposure!.value = exposure; u.uVeil!.value = this.veil; u.uTime!.value = time
     const high = THREE.MathUtils.clamp(Math.log2(exposure / 2) / 3.5, 0, 1)
-    u.uNoise!.value = 0.011 + 0.085 * high * high; u.uColour!.value = 0.93 - 0.5 * high; u.uBlack!.value = 0.018 + 0.03 * high
+    u.uNoise!.value = 0.011 + 0.085 * high * high; u.uColour!.value = 0.93 - 0.5 * high; u.uBlack!.value = 0.012 + 0.03 * high
     this.out.draw(renderer, to)
   }
   dispose(): void { for (const t of this.glow) t.dispose() }
@@ -141,8 +146,8 @@ export class DayCamera {
 
 // ------------------------------------------------------------------------------------------------------------ thermal
 
-/** lines of the detector; the width follows the shape of the picture */
-const LINES = 512
+/** elements of the detector along the short side of the picture, whichever way the phone is held */
+const SHORT = 512
 const BINS = 64
 
 const detectorShader = /* glsl */ `
@@ -183,7 +188,7 @@ void main() {
 }`
 
 export class ThermalCamera {
-  private readonly probe = new Probe(false)
+  private readonly probe = new Probe(false, -64, 256)
   private readonly detector: Target; private readonly half: Target; private readonly wide: Target; private readonly halo: Target; private readonly spare: Target
   private readonly read = new Pass('detector', detectorShader, { tIn: { value: null }, uFrame: { value: 0 }, uGrain: { value: 0.075 } })
   private readonly gauss = new Pass('gauss', gaussShader, { tIn: { value: null }, uStep: { value: new THREE.Vector2() }, uTop: { value: 1e4 } })
@@ -197,15 +202,15 @@ export class ThermalCamera {
   private readonly count = new Float32Array(BINS)
   private readonly curve = new THREE.DataTexture(new Uint16Array(BINS), BINS, 1, THREE.RedFormat, THREE.HalfFloatType)
 
-  constructor(aspect: number) {
-    const w = Math.round(LINES * aspect)
+  constructor(width: number, height: number) {
+    const k = Math.min(1, SHORT / Math.min(width, height)), w = width * k, h = height * k
     this.curve.minFilter = this.curve.magFilter = THREE.LinearFilter
     this.out.uniforms.tCurve!.value = this.curve
-    this.detector = target(w, LINES); this.half = target(w / 2, LINES / 2); this.wide = target(w / 2, LINES / 2); this.halo = target(w / 4, LINES / 4); this.spare = target(w / 4, LINES / 4)
+    this.detector = target(w, h); this.half = target(w / 2, h / 2); this.wide = target(w / 2, h / 2); this.halo = target(w / 4, h / 4); this.spare = target(w / 4, h / 4)
   }
 
   /** `flash` 0..1: the detector is blinded */
-  draw(renderer: THREE.WebGLRenderer, picture: Target, to: Target | null, black: boolean, dt: number, frame: number, still: boolean, flash: number, time: number, shimmer: number): void {
+  draw(renderer: THREE.WebGLRenderer, picture: Target, to: Target | null, black: boolean, dt: number, frame: number, still: boolean, flash: number, time: number, shimmer: number, hold: boolean): void {
     this.out.uniforms.uShimmer!.value = shimmer; this.out.uniforms.uClock!.value = time % 500
     this.read.uniforms.tIn!.value = picture.texture; this.read.uniforms.uFrame!.value = frame % 997
     // the electronics turn the gain up until the picture is full, and the noise with it
@@ -221,7 +226,7 @@ export class ThermalCamera {
       high = Math.min(high, middle + 18); low = Math.max(low, middle - 8.5)
       const least = 9
       if (high - low < least) { const c = (high + low) / 2; low = c - least * 0.45; high = c + least * 0.55 }
-      const k = this.low === null || still ? 1 : 1 - Math.exp(-dt / 0.35)
+      const k = this.low === null || still ? 1 : 1 - Math.exp(-dt / (hold ? 6 : 0.35))
       this.low = (this.low ?? low) + (low - (this.low ?? low)) * k; this.high += (high - this.high) * k
       this.spread(k)
     }

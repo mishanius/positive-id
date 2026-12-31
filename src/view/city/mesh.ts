@@ -31,8 +31,10 @@ export class MeshWriter {
   private r = 0; private g = 0; private b = 0
   /** set freely between calls */
   dirt = 0; ao = 1; warm = 0; e2 = 0; e3 = 0
+  /** 0..1, how dirty the house is as a whole */
+  grime = 1
 
-  reset(): void { this.count = 0; this.indices = 0; this.dirt = 0; this.ao = 1; this.warm = 0; this.e2 = 0; this.e3 = 0 }
+  reset(): void { this.count = 0; this.indices = 0; this.dirt = 0; this.ao = 1; this.warm = 0; this.e2 = 0; this.e3 = 0; this.grime = 1 }
 
   paint(material: number, colour: RGB, kind = 0, seed = 0): this {
     this.m = material; this.k = kind; this.s0 = seed & 255; this.s1 = (seed >> 8) & 255
@@ -46,7 +48,7 @@ export class MeshWriter {
     this.position[a] = x; this.position[a + 1] = y; this.position[a + 2] = z
     this.normal[c] = Math.round(nx * 127); this.normal[c + 1] = Math.round(ny * 127); this.normal[c + 2] = Math.round(nz * 127)
     this.uv[i * 2] = u; this.uv[i * 2 + 1] = v
-    this.color[c] = this.r; this.color[c + 1] = this.g; this.color[c + 2] = this.b; this.color[c + 3] = dirt * 255
+    this.color[c] = this.r; this.color[c + 1] = this.g; this.color[c + 2] = this.b; this.color[c + 3] = Math.min(255, dirt * this.grime * 255)
     this.mat[c] = this.m; this.mat[c + 1] = this.k; this.mat[c + 2] = this.s0; this.mat[c + 3] = this.s1
     this.ext[c] = this.ao * 255; this.ext[c + 1] = this.warm * 255; this.ext[c + 2] = this.e2 * 255; this.ext[c + 3] = this.e3 * 255
     return i

@@ -30,6 +30,7 @@ if (what === 'start') {
   await page.waitForTimeout(3000)
   await shot(page, 'menu')
   console.log('menu', JSON.stringify(await page.evaluate(() => window.__pid.stats())))
+  for (const n of [1, 3]) console.log(`mission ${n}: one second of model time costs`, await page.evaluate((n) => { window.__pid.start(n, 7); window.__pid.step(5); const t = performance.now(); window.__pid.step(20); return +((performance.now() - t) / 20).toFixed(1) }, n), 'ms on this machine')
   await page.evaluate(() => window.__pid.start(1, 7))
   await page.waitForTimeout(3000)
   await shot(page, 'mission')
@@ -135,7 +136,8 @@ if (what === 'mouse') {
   await page.mouse.click(...await page.locator('button.main').first().boundingBox().then((b) => [b.x + b.width / 2, b.y + b.height / 2])); await page.waitForTimeout(900)
   let s = await state(page); say('after two clicks:', s.phase, 'pointer locked', await page.evaluate(() => !!document.pointerLockElement))
   const from = s.sight
-  await page.mouse.move(W / 2 + 40, H / 2, { steps: 5 }); await page.waitForTimeout(400)
+  // a browser without a screen gives no movement to a locked pointer: the same events by hand
+  await page.evaluate(() => { for (let i = 0; i < 4; i++) dispatchEvent(new MouseEvent('mousemove', { movementX: 10, movementY: 0 })) }); await page.waitForTimeout(400)
   s = await state(page); say('mouse 40 px right: cross moved', [(s.sight.lon - from.lon) * 94600, (s.sight.lat - from.lat) * 111320].map((v) => +v.toFixed(1)), 'm; one pixel is', +(2 * s.sight.range * Math.tan((s.fov * Math.PI) / 360) / H).toFixed(2), 'm')
   await page.mouse.wheel(0, -600); await page.waitForTimeout(700); say('wheel: zoom', from && s.zoom, '->', (await state(page)).zoom)
   await page.keyboard.press('2'); await page.waitForTimeout(300); say('key 2:', (await state(page)).mode); await shot(page, 'mouse-thermal'); await page.keyboard.press('1')
@@ -165,6 +167,55 @@ if (what === 'all') {
     const near = await page.evaluate(() => window.__pid.stats()), s = await state(page); await shot(page, `m${n}-near`)
     say(`mission ${n}`, s.phase, s.mode, 'armed', s.armed.total, 'missiles', s.missiles.total, 'man', !!man, '| wide', wide.drawCalls, 'calls', wide.triangles, 'triangles', wide.fps.toFixed(0), 'fps | near', near.drawCalls, near.triangles, near.fps.toFixed(0), 'fps', near.width, 'x', near.height)
   }
+}
+
+if (what === 'close') {
+  // still pictures through the narrow lens: people and cars as the player sees them when he wants to be sure
+  const page = await open('desk')
+  await page.evaluate(() => { window.__pid.start(2, 21); window.__pid.freeze(); window.__pid.step(20) })
+  const take = async (name, find, k, fov) => {
+    const p = await page.evaluate(([find, k, fov]) => { const l = window.__pid.find(find), p = l[k % l.length]; if (p) window.__pid.look({ x: p.x, z: p.z, fov, depression: 0.72 }); return p }, [find, k, fov])
+    if (!p) { say(name, 'nobody'); return }
+    for (let i = 0; i < 4; i++) await page.evaluate(() => window.__pid.picture())
+    await shot(page, `close-${name}`); say(name, p)
+  }
+  await take('armed', 'armed', 0, 0.6); await take('armed2', 'armed', 1, 0.6); await take('pickup', 'armedVehicle', 0, 0.8)
+  await take('walker', 'unarmed', 3, 0.6); await take('street', 'vehicle', 5, 2.2); await take('parked', 'parked', 40, 1.6)
+}
+
+if (what === 'poses') {
+  // people in every special pose, seen steeply from the side where nothing hides them
+  const page = await open('desk')
+  const take = async (name, mission, find, fov = 0.5) => {
+    const p = await page.evaluate(([mission, find, fov]) => {
+      const pid = window.__pid, test = new Function('p', 'sim', `return ${find}`)
+      if (mission) { pid.start(mission, 31); pid.freeze(); pid.step(12) }
+      for (let i = 0; i < 60; i++) {
+        const { sim } = pid.game, l = sim.crowd.list.filter((p) => p.visible && test(p, sim))
+        for (const p of l) for (let a = 0; a < 6.2; a += 0.5) {
+          const d = 0.75, from = [p.x - Math.sin(a) * Math.cos(d) * 400, 400 * Math.sin(d), p.z - Math.cos(a) * Math.cos(d) * 400]
+          if (sim.town.world.between(p.x, p.y + 0.6, p.z, ...from, true)) continue
+          pid.look({ x: p.x, z: p.z, fov, azimuth: a, depression: d, range: 1950 })
+          return { id: p.id, clip: p.clip, prop: p.prop, x: +p.x.toFixed(1), z: +p.z.toFixed(1), heading: +p.heading.toFixed(2), azimuth: a }
+        }
+        pid.step(1)
+      }
+      return null
+    }, [mission, find, fov])
+    if (!p) { say(name, 'not found'); return }
+    for (let i = 0; i < 4; i++) await page.evaluate(() => window.__pid.picture())
+    await shot(page, `pose-${name}`); say(name, p)
+  }
+  await take('bed', 2, 'p.armed && p.car >= 0', 0.45)
+  await take('sit', 0, "p.doing === 'sit'", 0.45)
+  await take('scooter', 0, "p.car >= 0 && sim.traffic.cars[p.car].kind === 8", 0.45)
+  await take('talk', 0, "p.doing === 'talk' && p.speed === 0", 0.45)
+  await take('window', 4, "p.armed && p.car >= 0", 0.5)
+  await take('armed-stands', 3, "p.armed && p.car < 0 && p.speed === 0", 0.45)
+  await take('umbrella', 0, 'p.prop === 4 && p.speed > 0.5', 0.45)
+  await page.evaluate(() => { const { sim } = window.__pid.game, p = sim.armed.men.find((q) => q.alive && q.visible); window.__pid.look({ x: p.x, z: p.z, fov: 1.2 }); sim.blast(p.x + 1, 0, p.z); window.__pid.step(3) })
+  for (let i = 0; i < 4; i++) await page.evaluate(() => window.__pid.picture())
+  await shot(page, 'pose-dead')
 }
 
 console.log(errors.length ? `${errors.length} errors` : 'no errors')

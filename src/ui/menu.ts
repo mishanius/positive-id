@@ -153,10 +153,12 @@ export class Menu {
       const row = (what: string, value: string): HTMLElement => el('div', el('dt', what), el('dd', value))
       const list = el('dl', row('Armed stopped', s.armed.total ? `${r.armedKilled} of ${s.armed.total}` : String(r.armedKilled)), row('Unarmed killed', String(r.unarmedKilled)),
         row('Missiles', `${r.shots} fired, ${r.hits} hit`), row('Time', clock(r.seconds)), row('Score', r.score.toLocaleString('en-US')))
-      act.append(el('div.sheet', ...(won || endless ? [el('div.letter', ...marks(), el('b', r.grade), el('span', better ? 'Your best' : 'Grade'))] : []), list))
+      act.append(list)
     }
     act.append(main, el('nav', ...(forward ? [this.button('button', 'Again', again)] : []), this.button('button', 'All missions', () => this.on.menu())))
-    const page = el(`section.page.result.two.${won ? 'won' : 'lost'}`, el('div.say', el('h2', won ? 'Area clear' : endless ? 'Watch over' : 'Mission lost'), el('p.text', why), ...(tip ? [el('p.tip', tip)] : [])), act)
+    const page = el(`section.page.result.two.${won ? 'won' : 'lost'}`, el('div.say',
+      ...(r && (won || endless) ? [el('div.letter', ...marks(), el('b', r.grade), el('span', better ? 'Your best' : 'Grade'))] : []),
+      el('div', el('h2', won ? 'Area clear' : endless ? 'Watch over' : 'Mission lost'), el('p.text', why), ...(tip ? [el('p.tip', tip)] : []))), act)
     this.open(page, main)
   }
 

@@ -9,7 +9,7 @@ import { Pass, target, type Target } from './pass.ts'
 import { CASTS } from './shadow.ts'
 import { shared, sight } from './surface.ts'
 
-const STEPS = 12, SIZE = 2048
+const STEPS = 12
 /** how the sun moved, in degrees every 8 minutes: height, direction */
 const MOVE: Partial<Record<TimeOfDay, [number, number]>> = { morning: [1.35, 1.6], noon: [0.05, 2.6], afternoon: [-1.4, 1.9], dusk: [-1.6, 1.4], dust: [-0.7, 2.4] }
 
@@ -17,20 +17,22 @@ const shader = /* glsl */ `
 uniform sampler2D tDepth; uniform mat4 uTo; uniform float uHalf, uDeep, uShare;
 void main() {
   vec4 q = uTo * vec4((uvAt.x * 2. - 1.) * uHalf, .12, (uvAt.y * 2. - 1.) * uHalf, 1.); float lit = 0.;
-  for (int y = 0; y < 3; y++) for (int x = 0; x < 3; x++) lit += step((q.z - texture(tDepth, q.xy + (vec2(x, y) - 1.) * .8 / float(${SIZE})).r) * uDeep, .7);
+  for (int y = 0; y < 3; y++) for (int x = 0; x < 3; x++) lit += step((q.z - texture(tDepth, q.xy + (vec2(x, y) - 1.) * .8 / vec2(textureSize(tDepth, 0))).r) * uDeep, .7);
   o = vec4(lit / 9. * uShare);
 }`
 
 export class Warmth {
-  private readonly map: Target = target(SIZE, SIZE, { format: THREE.RedFormat, type: THREE.HalfFloatType })
+  private readonly map: Target
   private readonly depth: Target
   private readonly camera = new THREE.OrthographicCamera()
   private readonly add = new Pass('warmth', shader, { tDepth: { value: null }, uTo: { value: new THREE.Matrix4() }, uHalf: { value: 1 }, uDeep: { value: 1 }, uShare: { value: 1 } }, { transparent: true, blending: THREE.AdditiveBlending, premultipliedAlpha: true })
 
-  constructor(private readonly half: number, private readonly roof: number) {
-    const depth = new THREE.DepthTexture(SIZE, SIZE, THREE.UnsignedIntType)
+  /** `size`: dots along one side of the map */
+  constructor(private readonly half: number, private readonly roof: number, size: number) {
+    this.map = target(size, size, { format: THREE.RedFormat, type: THREE.HalfFloatType })
+    const depth = new THREE.DepthTexture(size, size, THREE.UnsignedIntType)
     depth.minFilter = depth.magFilter = THREE.NearestFilter
-    this.depth = new THREE.WebGLRenderTarget<THREE.Texture>(SIZE, SIZE, { format: THREE.RedFormat, depthTexture: depth, depthBuffer: true, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter })
+    this.depth = new THREE.WebGLRenderTarget<THREE.Texture>(size, size, { format: THREE.RedFormat, depthTexture: depth, depthBuffer: true, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter })
     this.camera.matrixAutoUpdate = this.camera.matrixWorldAutoUpdate = false
     this.camera.layers.set(CASTS)
   }
@@ -63,6 +65,7 @@ export class Warmth {
       this.add.draw(renderer, this.map)
     }
     casters.forEach((m, i) => { m.material = worn[i]! })
+    this.depth.dispose() // needed again only when the next mission starts
     sight.planes.set(planes); sight.box.set(box)
     shared.sfWarm.value = this.map.texture; shared.sfWarmHalf.value = H
   }

@@ -101,7 +101,7 @@ export class Panel {
     flag(this.fire, 'flying', m.inFlight)
     flag(this.fire, 'empty', m.left === 0 && !m.inFlight)
     put(this.word, m.inFlight ? String(Math.ceil(m.tgo)) : 'FIRE')
-    put(this.left, m.inFlight ? 'HOLD' : `${m.left} LEFT`)
+    put(this.left, m.inFlight ? 'SEC' : `${m.left} LEFT`)
     this.arcs(m)
     put(this.air, `${Math.round(s.drone.altitude)} m up   ${Math.round(s.sight.range)} m away   ${s.sight.lat.toFixed(4)} N  ${s.sight.lon.toFixed(4)} E`)
   }

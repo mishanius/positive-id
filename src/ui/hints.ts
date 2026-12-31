@@ -2,8 +2,8 @@ import type { HudState, SensorMode } from '../contracts.ts'
 import { el, flag } from './dom.ts'
 import type { Store } from './store.ts'
 
-const PHONE = [['look', 'DRAG', 'look around'], ['zoom', 'PINCH', 'zoom in'], ['lock', 'TAP A PERSON', 'lock'], ['fire', 'FIRE', 'and hold the cross']]
-const COMPUTER = [['look', 'MOUSE', 'look around'], ['zoom', 'WHEEL', 'zoom'], ['film', '1 2 3', 'day, white hot, black hot'], ['lock', 'CLICK', 'lock'], ['fire', 'SPACE', 'fire'], ['circle', 'Q E', 'move the drone']]
+const PHONE = [['look', 'DRAG', 'look around'], ['zoom', 'PINCH', 'zoom in'], ['lock', 'TAP A PERSON', 'lock'], ['fire', 'FIRE', 'then stay on target']]
+const COMPUTER = [['look', 'MOUSE', 'look around'], ['zoom', 'WHEEL', 'zoom'], ['film', '1 2 3', 'day, white hot, black hot'], ['lock', 'CLICK', 'lock'], ['fire', 'SPACE', 'fire, then stay on target'], ['circle', 'Q E', 'move the drone']]
 
 /** What to do, until it has been done once. A phone shows one line at a time, a computer has room for all. */
 export class Hints {

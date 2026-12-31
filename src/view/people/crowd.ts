@@ -7,14 +7,14 @@
  * carried) is one row of a small table that goes to the graphics chip once a frame. Only texelFetch, no filtering: phones can do it.
  */
 import * as THREE from 'three'
-import { CARRIED, CLIPS, type Carried, type CrowdState, type PeopleData } from '../../contracts.ts'
+import { CARRIED, CLIPS, isWeapon, type Carried, type CrowdState, type PeopleData } from '../../contracts.ts'
 import { needed, shared, surfaceMaterial } from '../surface.ts'
 import { clothes, type Wardrobe } from './clothes.ts'
 import { movementOf } from './movement.ts'
 
 const PEOPLE = 512, ITEMS = 12288
-/** texels in the row of one person */
-const TEXELS = 8
+/** texels in the row of one person: place and size; turn, picture, width; moment; last movement; upper, lower, hair, shoes, thing (colours); place and turn of the thing */
+const TEXELS = 11
 /** seconds in which one movement melts into the next */
 const FADE = 0.28
 /** height in real pixels from which a person gets the full and the middle mesh */
@@ -34,7 +34,7 @@ interface Data extends PeopleData {
   things: Table
   avatars: (PeopleData['avatars'][number] & {
     levels: [Strips, Strips, Strips]
-    /** red: keeps its own colour, green: lower garment (or a hole between hairs), blue: bare skin */
+    /** red: no cloth (skin, hair, shoes), green: lower garment (or a hole between hairs), blue: bare skin */
     mask: string
     /** the slope of the folds to the right (left half) and down (right half) */
     relief: string
@@ -78,13 +78,13 @@ void stand(inout vec3 P, inout vec3 N, vec4 place, vec4 turn) {
 }
 `
 
-const BODY_VARYINGS = 'varying vec3 vUpper, vLower, vRest; varying vec4 vWarm;'
+const BODY_VARYINGS = 'varying vec3 vUpper, vLower, vRest; varying vec4 vWarm, vOwn;'
 const BODY = /* glsl */ `
 uvec4 c = corner();
-vec4 place = about(0), turn = about(1), when = about(2), before = about(3), upper = about(4), lower = about(5);
+vec4 place = about(0), turn = about(1), when = about(2), before = about(3), upper = about(4), lower = about(5), hair = about(6), shoe = about(7);
 vec4 X = vec4(0.), Y = vec4(0.), Z = vec4(0.), x, y, z;
 vec3 weight = vec3((c.w >> 15) & 255u, (c.w >> 23) & 255u, 0.) / 255.; weight.z = max(1. - weight.x - weight.y, 0.);
-float trunk = 0.;
+float trunk = 0., wide = 0.;
 for (int i = 0; i < 3; i++) {
   float w = weight[i];
   if (w < .006) break;
@@ -92,15 +92,20 @@ for (int i = 0; i < 3; i++) {
   bone(b, when, before, x, y, z);
   X += w * x; Y += w * y; Z += w * z;
   if (b < 5) trunk += w;
+  if (b < 4) wide += w;
 }
 vec4 q = vec4(placeOf(c, .25), 1.);
 vec3 n = facingOf(c);
-vRest = q.xyz; vUv = vec2(c.z & 65535u, c.z >> 16) / 65535.;
+vRest = q.xyz;
+// some are heavier: the trunk grows along its own surface
+q.xyz += n * shoe.a * wide * smoothstep(1.5, 1.35, q.y);
+vUv = vec2(c.z & 65535u, c.z >> 16) / 65535.;
 P = vec3(dot(X, q), dot(Y, q), dot(Z, q));
 N = vec3(dot(X.xyz, n), dot(Y.xyz, n), dot(Z.xyz, n));
 stand(P, N, place, turn);
 vUpper = upper.rgb; vLower = lower.rgb;
 vWarm = vec4(trunk, upper.a, lower.a, turn.z);
+vOwn = vec4(vRest.y > .5 ? hair.rgb : shoe.rgb, hair.a);
 `
 
 const BODY_SURFACE = /* glsl */ `
@@ -119,9 +124,10 @@ if (level < 3.) { // folds that the mesh does not have; the frame of the picture
   s.normal = normalize(vNormal + (right * slope.x + down * slope.y) * k);
 }
 float own = m.r, skin = m.b;
-vec3 cloth = c * 2.5 * mix(vUpper, vLower, m.g);
-s.albedo = mix(cloth, c, own) * vWarm.z;
-s.roughness = mix(.88, mix(.6, .52, skin), own);
+// darker skin is redder in its shade than a plain grey filter would make it
+vec3 bareSkin = c * pow(vec3(vOwn.w), vec3(.8, 1., 1.15));
+s.albedo = mix(c * 2.5 * mix(mix(vUpper, vLower, m.g), vOwn.rgb, own), bareSkin, skin) * vWarm.z;
+s.roughness = mix(.88, mix(.72, .52, skin), own);
 // face and hands are hottest, then hair and the trunk; sleeves and trousers hang away from the body
 float loose = sfNoise(vRest * 11.) - .5;
 float dressed = mix(4., 7., vWarm.x) + 2.2 * loose;
@@ -134,11 +140,12 @@ const THING_VARYINGS = 'varying vec3 vThing; varying vec2 vMatter;'
 const SPIN = 'vec3 spin(vec4 q, vec3 v) { return v + 2. * cross(q.xyz, cross(q.xyz, v) + q.w * v); }'
 const THING = /* glsl */ `
 uvec4 c = corner();
-vec4 place = about(0), turn = about(1), when = about(2), before = about(3), at = about(6), how = about(7), x, y, z;
+vec4 place = about(0), turn = about(1), when = about(2), before = about(3), colour = about(8), at = about(9), how = about(10), x, y, z;
 // a thing for both hands says which corner belongs to the other one
 bone(int(at.w + .5) + int((c.w >> 16) & 1u), when, before, x, y, z);
 vec3 n = spin(how, facingOf(c)), base = vec3(x.w, y.w, z.w);
-vec4 q = vec4(spin(how, placeOf(c, 1.25)) + at.xyz, 1.);
+// weapons are drawn a little larger when the person is small, and true to size close by
+vec4 q = vec4(spin(how, placeOf(c, 1.25) * colour.a) + at.xyz, 1.);
 // a barrel is half a pixel wide when a person is 45 pixels tall: every part swells by a share of a pixel, so the outline stays readable
 q.xyz += n * min(before.y * .42, .02);
 P = vec3(dot(x.xyz, q.xyz), dot(y.xyz, q.xyz), dot(z.xyz, q.xyz)) + base * vec3(place.w, place.w, 1.);
@@ -146,7 +153,7 @@ N = vec3(dot(x.xyz, n), dot(y.xyz, n), dot(z.xyz, n));
 place.w = 1.;
 stand(P, N, place, turn);
 vec3 paint = vec3(c.z & 255u, (c.z >> 8) & 255u, (c.z >> 16) & 255u) / 255.;
-vThing = paint * paint * mix(vec3(1.), about(5).rgb * 1.15, float(c.z >> 24) / 255.);
+vThing = paint * paint * mix(vec3(1.), colour.rgb * 1.8, float(c.z >> 24) / 255.);
 vMatter = vec2(c.w & 255u, (c.w >> 8) & 255u) / 255.;
 `
 
@@ -282,11 +289,12 @@ export class Crowd {
       who[o + 12] = this.fadeFrom[i]!; who[o + 13] = 1.75 / px; who[o + 15] = late < 1 && late >= 0 ? 1 - late * late * (3 - 2 * late) : 0
       who[o + 19] = 2 * ((seed * 91.7) % 1) - 1 - (this.died[i]! < now ? Math.min((now - this.died[i]!) / 40, 14) : 0)
       who[o + 23] = 1 - 0.45 * tiny
+      who[o + 35] = isWeapon(thing) ? 1 + 0.3 * Math.min(Math.max((100 - px) / 50, 0), 1) : 1
       bodies = put(this.bodies.list, bodies, levels, (avatar * 3 + level) * 2, i)
       if (this.loads[thing * 2 + 1]) {
         const p = (clip * CARRIED.length + thing) * 7, t = this.pose
-        who[o + 24] = t[p]!; who[o + 25] = t[p + 1]!; who[o + 26] = t[p + 2]!; who[o + 27] = this.socket[thing]!
-        who[o + 28] = t[p + 3]!; who[o + 29] = t[p + 4]!; who[o + 30] = t[p + 5]!; who[o + 31] = t[p + 6]!
+        who[o + 36] = t[p]!; who[o + 37] = t[p + 1]!; who[o + 38] = t[p + 2]!; who[o + 39] = this.socket[thing]!
+        who[o + 40] = t[p + 3]!; who[o + 41] = t[p + 4]!; who[o + 42] = t[p + 5]!; who[o + 43] = t[p + 6]!
         things = put(this.things.list, things, this.loads, thing * 2, i)
       }
     }

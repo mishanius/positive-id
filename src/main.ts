@@ -39,7 +39,7 @@ const hud = new Hud(document.querySelector<HTMLElement>('#hud')!, {
 
 // ------------------------------------------------------------------------------------------ quality and the size of the picture
 
-function choose(q: Quality | 'auto'): void { view.setQuality(q === 'auto' ? (phone ? 'low' : 'high') : q) }
+function choose(q: Quality | 'auto'): void { view.setQuality(q === 'auto' ? (phone ? 'medium' : 'high') : q) }
 function fit(): void {
   if (!game) return
   view.resize(innerWidth, innerHeight, devicePixelRatio)
@@ -172,7 +172,7 @@ if (query.has('debug')) {
     picture: () => new Promise((done) => requestAnimationFrame(() => { picture(0); done() })),
   }
   Object.assign(window, { __pid: api })
-  void api.ready.then(() => Object.assign(api, { origin: game!.sim.town.world.city.origin }))
+  void api.ready.then(() => Object.assign(api, { game, origin: game!.sim.town.world.city.origin }))
   void load().then(ready, failed)
 } else load().catch(failed)
 

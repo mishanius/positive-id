@@ -42,7 +42,7 @@ async function main(): Promise<void> {
     view.draw(frame, 0.016); finish()
     const first = Math.round(performance.now() - t), again = performance.now()
     // the first picture settles light and levels, the second is the one to look at
-    for (let i = 0; i < 1 + v.repeat; i++) view.draw(frame, 0.016)
+    for (let i = 0; i < 1 + v.repeat || (!city.settled && i < 60); i++) view.draw(frame, 0.016)
     finish()
     return { first, ms: Math.round((performance.now() - again) / (1 + v.repeat)), ...view.stats(), settled: city.settled, gl: gl.getError(), errors: errors.splice(0) }
   }

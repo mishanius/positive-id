@@ -4,14 +4,14 @@ import { type Buckets, buckets, clamp, flat, insidePolygon, space } from './math
 
 /** The crown of every tree species at scale 1 in metres: height of its middle, half its width, half its height; and the trunk's radius. */
 export const CROWNS: Record<string, readonly [middle: number, wide: number, high: number, trunk: number]> = {
-  date_palm: [8.6, 3.4, 1.9, 0.26],
-  washington_palm: [12.5, 1.9, 1.7, 0.22],
-  ficus: [5.2, 3.6, 2.9, 0.3],
-  broadleaf: [5.0, 3.1, 2.8, 0.2],
-  cypress: [5.6, 0.95, 5.0, 0.16],
-  olive: [3.3, 2.3, 1.8, 0.2],
-  bush: [0.7, 0.85, 0.7, 0.5],
-  hedge: [0.65, 0.9, 0.65, 0.6],
+  date_palm: [9.0, 3.7, 2.0, 0.26],
+  washington_palm: [12.2, 1.75, 1.5, 0.2],
+  ficus: [5.4, 3.6, 2.9, 0.3],
+  broadleaf: [5.2, 3.1, 2.7, 0.2],
+  cypress: [5.6, 1.2, 5.0, 0.16],
+  olive: [3.3, 2.3, 1.95, 0.2],
+  bush: [0.8, 0.92, 0.7, 0.5],
+  hedge: [0.7, 0.95, 0.8, 0.6],
 }
 /** the outer leaves let the view through: only this part of a crown stops it */
 const DENSE = 0.75

@@ -5,7 +5,7 @@ import numpy as np
 import shapely
 from shapely.geometry import LineString, Point
 
-from geo import CLOSE, lines, points, tangent
+from geo import CLOSE, lines, points, polygons, tangent
 
 LENGTH = 3.6        # of the bars, along the road
 BEHIND = 1.3        # people wait this far from the kerb
@@ -87,26 +87,59 @@ def find(net, asphalt, islands, walls) -> list[Crossing]:
     wanted.sort(key=lambda w: w[:2])
 
     out: list[Crossing] = []
-    for level, _, r, at, line in wanted:
+
+    def lay(level, r, at, line, apart=18.0) -> Crossing | None:
+        """A crossing at this place, if kerbs, houses and the other crossings allow it."""
         q, d = line.interpolate(at), tangent(line, at)
         parts = cast(asphalt, islands, q, (d[1], -d[0]))
         if not parts or len(parts) > 3:
-            continue
+            return None
         sizes = [math.dist(a, b) for a, b in parts]
         if min(sizes) < 2.4 or max(sizes) > 15.5 or max(sizes) > 1.5 * r.width + 1.5:
-            continue
+            return None
         n = np.array([d[1], -d[0]])
         ends = (tuple(np.array(parts[0][0]) - n * BEHIND), tuple(np.array(parts[-1][1]) + n * BEHIND))
         whole = LineString(ends)
-        if whole.distance(walls) < 0.3:
-            continue
-        near = False
+        if whole.distance(walls) < 0.3 or not CLOSE.buffer(-4).contains(whole):
+            return None
         for c in out:
-            gap = c.line.distance(whole)
             bent = abs(c.along[0] * d[1] - c.along[1] * d[0])
-            if gap < (3.0 if bent > 0.5 else 18.0) or (level == 2 and c.middle.distance(whole) < 60):
-                near = True
+            if c.line.distance(whole) < (3.0 if bent > 0.5 else apart) or (level == 2 and c.middle.distance(whole) < 60):
+                return None
+        return Crossing(parts, ends, r, q, d)
+
+    for level, _, r, at, line in wanted:
+        c = lay(level, r, at, line)
+        if c:
+            out.append(c)
+    return tie(net, asphalt, islands, out, lay)
+
+
+def tie(net, asphalt, islands, out, lay) -> list[Crossing]:
+    """Every block that streets close in gets a crossing to its neighbours, until all blocks hang together."""
+    blocks = [p for p in polygons(CLOSE.difference(asphalt)) if p.area > 60 and not islands.buffer(0.1).contains(p.representative_point())]
+    tree = shapely.STRtree(blocks)
+    group = list(range(len(blocks)))
+
+    def top(i):
+        while group[i] != i:
+            group[i] = group[group[i]]
+            i = group[i]
+        return i
+
+    def sides(c) -> list[int]:
+        return [int(k[0]) for e in c.ends if len(k := tree.query(Point(e), predicate='within'))]
+    for c in out:
+        s = sides(c)
+        if len(s) == 2:
+            group[top(s[0])] = top(s[1])
+    arms = sorted((a for a in net.arms if a.forward and a.road.rank >= 2 and not a.road.ring and a.line.length > 12), key=lambda a: (a.road.rank, -a.line.length))
+    for a in arms:
+        for share in (0.5, 0.35, 0.65, 0.22, 0.78):
+            c = lay(3, a.road, a.line.length * share, a.line, 6.0)
+            s = sides(c) if c else []
+            if len(s) == 2 and top(s[0]) != top(s[1]):
+                group[top(s[0])] = top(s[1])
+                out.append(c)
                 break
-        if not near:
-            out.append(Crossing(parts, ends, r, q, d))
     return out

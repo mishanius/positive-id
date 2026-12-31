@@ -28,12 +28,12 @@ interface Hour {
 }
 
 export const HOURS: Record<TimeOfDay, Hour> = {
-  morning: { height: 14, azimuth: 118, haze: 0.07, clouds: 0.15, shade: 0.25, air: 9.0e-5, thermalAir: 0.8, warm: 0.2, kept: 0.1, sky: -42, night: 0, gain: [0.5, 4.5], white: 0.76, key: 0.175 },
+  morning: { height: 19, azimuth: 121, haze: 0.07, clouds: 0.15, shade: 0.25, air: 9.0e-5, thermalAir: 0.8, warm: 0.2, kept: 0.1, sky: -42, night: 0, gain: [0.5, 4.5], white: 0.76, key: 0.175 },
   noon: { height: 52, azimuth: 188, haze: 0.12, clouds: 0.25, shade: 0.3, air: 8.0e-5, thermalAir: 0.8, warm: 0.36, kept: 0, sky: -38, night: 0, gain: [0.45, 1.8], white: 0.97, key: 0.2 },
   afternoon: { height: 30, azimuth: 238, haze: 0.1, clouds: 0.3, shade: 0.35, air: 9.5e-5, thermalAir: 0.8, warm: 0.42, kept: 0.08, sky: -38, night: 0, gain: [0.45, 2.6], white: 0.86, key: 0.19 },
-  dusk: { height: 4, azimuth: 262, haze: 0.07, clouds: 0.35, shade: 0, air: 1.0e-4, thermalAir: 0.8, warm: 0.08, kept: 0.45, sky: -41, night: 0.45, gain: [1, 14], white: 0.5, key: 0.12 },
+  dusk: { height: 7, azimuth: 258, haze: 0.07, clouds: 0.35, shade: 0, air: 1.0e-4, thermalAir: 0.8, warm: 0.08, kept: 0.45, sky: -41, night: 0.45, gain: [1, 14], white: 0.5, key: 0.13 },
   night: { height: 40, azimuth: 146, haze: 0.16, clouds: 0.1, shade: 0, air: 6.0e-5, thermalAir: 0.8, warm: 0, kept: 0.7, sky: -45, night: 1, gain: [8, 26], white: 0.3, key: 0.2 },
-  dust: { height: 40, azimuth: 212, haze: 1.5, clouds: 0, shade: 0, air: 7.5e-4, thermalAir: 0.3, warm: 0.18, kept: 0.2, sky: -14, night: 0, gain: [0.6, 2.4], white: 0.35, key: 0.24 },
+  dust: { height: 40, azimuth: 212, haze: 1.5, clouds: 0, shade: 0, air: 7.5e-4, thermalAir: 0.3, warm: 0.18, kept: 0.2, sky: -14, night: 0, gain: [0.6, 2.4], white: 0.55, key: 0.24 },
 }
 
 /** air molecules, for red, green and blue: how much one metre at sea level scatters, and the ozone above */
@@ -105,11 +105,14 @@ export class Sky {
   readonly white = new THREE.Vector3(1, 1, 1)
   private now: TimeOfDay | null = null
   private readonly map: Target = target(512, 256, { minFilter: THREE.LinearMipmapLinearFilter, generateMipmaps: true, wrapS: THREE.RepeatWrapping })
-  private readonly small: Target = target(64, 32)
+  private small: Target | null = null
   private readonly pass = new Pass('sky', skyShader, {
     uSun: shared.sfSunDir, uGround: { value: new THREE.Vector3() }, uTint: { value: new THREE.Vector3(0.6, 0.49, 0.33) }, uHaze: { value: 0.2 }, uClouds: { value: 0 },
     uPower: { value: SUN }, uNight: { value: 0 }, uDust: { value: 0 },
   })
+
+  /** the chip has lost its memory (a phone may do that to a page in the background): draw it again */
+  forget(): void { this.now = null }
 
   set(renderer: THREE.WebGLRenderer, time: TimeOfDay): void {
     if (time === this.now) return
@@ -124,12 +127,14 @@ export class Sky {
     // the city seen from above mirrors about a quarter of what falls on it
     const ground = u.uGround!.value as THREE.Vector3
     ground.copy(sun).multiplyScalar(Math.max(Math.sin(e), 0) * 0.8).addScalar(power * 0.1).multiply(new THREE.Vector3(0.27, 0.25, 0.215))
+    // whole floats are the one kind of number that every chip which can draw them can also read back
+    const exact = renderer.extensions.has('EXT_color_buffer_float'), small = (this.small ??= target(64, 32, { type: exact ? THREE.FloatType : THREE.HalfFloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }))
     const clear = renderer.autoClear
     renderer.autoClear = false
     this.pass.draw(renderer, this.map)
-    this.pass.draw(renderer, this.small)
+    this.pass.draw(renderer, small)
     renderer.autoClear = clear
-    this.light(renderer)
+    this.light(renderer, small, exact)
     shared.sfSky.value = this.map.texture
     shared.sfSkyLod.value = 6.5
     shared.sfNight.value = h.night
@@ -139,9 +144,9 @@ export class Sky {
   }
 
   /** the light of this sky on a surface that faces any way, as nine numbers a colour, and the colours that depend on it */
-  private light(renderer: THREE.WebGLRenderer): void {
-    const w = 64, hh = 32, half = new Uint16Array(w * hh * 4)
-    renderer.readRenderTargetPixels(this.small, 0, 0, w, hh, half)
+  private light(renderer: THREE.WebGLRenderer, small: Target, exact: boolean): void {
+    const w = 64, hh = 32, read = exact ? new Float32Array(w * hh * 4) : new Uint16Array(w * hh * 4), value = (i: number) => (exact ? read[i]! : THREE.DataUtils.fromHalfFloat(read[i]!))
+    renderer.readRenderTargetPixels(small, 0, 0, w, hh, read)
     const sh = shared.sfSh.value, ring = new THREE.Vector3(), all = new THREE.Vector3(), c = new THREE.Vector3()
     for (const v of sh) v.set(0, 0, 0)
     let rings = 0, alls = 0
@@ -149,7 +154,7 @@ export class Sky {
       const b = (1 - (y + 0.5) / hh) * Math.PI, area = ((2 * Math.PI) / w) * (Math.PI / hh) * Math.sin(b)
       for (let x = 0; x < w; x++) {
         const a = ((x + 0.5) / w - 0.5) * 2 * Math.PI, dx = Math.cos(a) * Math.sin(b), dy = Math.cos(b), dz = Math.sin(a) * Math.sin(b), i = (y * w + x) * 4
-        c.set(THREE.DataUtils.fromHalfFloat(half[i]!), THREE.DataUtils.fromHalfFloat(half[i + 1]!), THREE.DataUtils.fromHalfFloat(half[i + 2]!))
+        c.set(value(i), value(i + 1), value(i + 2))
         const basis = [1, dy, dz, dx, dx * dy, dy * dz, 3 * dz * dz - 1, dx * dz, dx * dx - dy * dy]
         basis.forEach((f, k) => sh[k]!.addScaledVector(c, f * area))
         if (dy > 0.05 && dy < 0.35) { ring.add(c); rings++ }
