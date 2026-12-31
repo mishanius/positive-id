@@ -1,0 +1,136 @@
+"""Parking bays: parallel ones cut into the pavement along quiet streets, rows across in the car parks."""
+import math
+
+import numpy as np
+import shapely
+from shapely.affinity import rotate, translate
+from shapely.geometry import LineString, Point, Polygon, box
+
+from geo import CLOSE, HALF, lines, points, polygons, seed_of, tangent, union
+
+ALONG, DEEP = 5.6, 2.2       # parallel
+WIDE, LONG = 2.5, 5.0        # in rows
+
+
+class Bay:
+    __slots__ = ('x', 'y', 'dx', 'dy', 'rect', 'street', 'line')
+
+    def __init__(self, x, y, dx, dy, length, width, street, line=None):
+        """(dx, dy): where the front of the car points."""
+        self.x, self.y, self.dx, self.dy, self.street, self.line = x, y, dx, dy, street, line
+        a, s = np.array([dx, dy]) * length / 2, np.array([-dy, dx]) * width / 2
+        c = np.array([x, y])
+        self.rect = Polygon([c - a - s, c + a - s, c + a + s, c - a + s])
+
+
+def on_streets(net, street, drives_line, walls, crossings, islands) -> list[Bay]:
+    stops = [p.shape for p in points() if p['highway'] == 'bus_stop' and CLOSE.contains(p.shape)]
+    forbidden = union([c.line.buffer(9) for c in crossings] + [s.buffer(13) for s in stops] + [islands.buffer(0.3)])
+    for s in (street, forbidden, drives_line, walls):
+        shapely.prepare(s)
+    out: list[Bay] = []
+    taken = []
+    for a in net.arms:
+        r = a.road
+        if not a.forward or r.ring or r.rank not in (2, 3, 5) or (r.rank == 5 and r.oneway) or a.line.length < 24:
+            continue
+        for side in (1, -1):  # 1: on the right
+            if r.rank == 5 and seed_of(*a.pts[0], side + 5) < 0.35:
+                continue
+            row = 0
+            limit = 3 + int(seed_of(*a.pts[-1], side + 9) * 2)
+            s = 6.0
+            while s < a.line.length - 6.0:
+                if row >= limit:
+                    row, s = 0, s + 2.0      # room for a tree
+                    continue
+                q, d = a.line.interpolate(s + ALONG / 2), tangent(a.line, s + ALONG / 2)
+                n = (d[1] * side, -d[0] * side)
+                off = r.width / 2 + DEEP / 2
+                x, y = q.x + n[0] * off, q.y + n[1] * off
+                f = 1 if side == 1 or r.oneway else -1
+                bay = Bay(x, y, d[0] * f, d[1] * f, ALONG, DEEP, True)
+                inner = bay.rect.buffer(-0.15)
+                bent = abs(np.cross((*d, 0), (*tangent(a.line, s), 0))[2]) > 0.1
+                if (bent or inner.intersects(street) or bay.rect.intersects(forbidden) or bay.rect.distance(drives_line) < 3.4
+                        or bay.rect.distance(walls) < 1.9):
+                    s += 1.4
+                    row = 0
+                    continue
+                out.append(bay)
+                taken.append(bay.rect)
+                row += 1
+                s += ALONG
+    # no bay twice where two streets run close together
+    tree, keep = shapely.STRtree(taken), []
+    dead = set()
+    for i, bay in enumerate(out):
+        if any(j < i and j not in dead and taken[i].intersection(taken[j]).area > 0.2 for j in tree.query(taken[i])):
+            dead.add(i)
+        else:
+            keep.append(bay)
+    return keep
+
+
+def in_lots(net, lots, street, walls, pavement) -> list[Bay]:
+    """Rows on both sides of the mapped aisles, and rows of our own where no aisle is mapped."""
+    out: list[Bay] = []
+    solid = union([street, pavement, walls.buffer(0.7)])
+    shapely.prepare(solid)
+    drives = union([LineString(r.line.coords).buffer(r.width / 2 - 0.1, cap_style='flat') for r in net.roads if r.rank == 1])
+    shapely.prepare(drives)
+    cells: dict[tuple, list] = {}
+
+    def add(bay: Bay, home) -> bool:
+        if bay.rect.intersects(solid) or bay.rect.intersection(drives).area > 0.3 or (home is not None and bay.rect.difference(home).area > 0.8):
+            return False
+        key = (int(bay.x // 6), int(bay.y // 6))
+        for i in (-1, 0, 1):
+            for j in (-1, 0, 1):
+                for other in cells.get((key[0] + i, key[1] + j), ()):
+                    if bay.rect.intersection(other).area > 0.15:
+                        return False
+        cells.setdefault(key, []).append(bay.rect)
+        out.append(bay)
+        return True
+
+    roomy = lots.buffer(1.2)
+    aisles = [r for r in net.roads if r.aisle]
+    for r in aisles:
+        line = r.line.simplify(0.6)
+        c = list(line.coords)
+        for a, b in zip(c, c[1:]):
+            length = math.dist(a, b)
+            if length < 7:
+                continue
+            d = ((b[0] - a[0]) / length, (b[1] - a[1]) / length)
+            for side in (1, -1):
+                n = (d[1] * side, -d[0] * side)
+                for k in range(int((length - 2) / WIDE)):
+                    s = 1.0 + (k + 0.5) * WIDE
+                    off = r.width / 2 + LONG / 2
+                    x, y = a[0] + d[0] * s + n[0] * off, a[1] + d[1] * s + n[1] * off
+                    if not CLOSE.contains(Point(x, y)):
+                        continue
+                    f = 1 if seed_of(x, y, 3) < 0.8 else -1    # most drive in forwards
+                    add(Bay(x, y, n[0] * f, n[1] * f, LONG, WIDE, False), roomy if lots.distance(Point(x, y)) < 8 else None)
+    ways_in = union([r.line for r in aisles])
+    for lot in polygons(lots):
+        if lot.area < 180 or ways_in.distance(lot.representative_point()) < 14 and ways_in.intersection(lot).length > 15:
+            continue
+        rect = list(lot.minimum_rotated_rectangle.exterior.coords)
+        a, b, c = np.array(rect[0]), np.array(rect[1]), np.array(rect[2])
+        if np.hypot(*(b - a)) < np.hypot(*(c - b)):
+            a, b, c = b, c, np.array(rect[3])
+        u, v = (b - a) / np.hypot(*(b - a)), (c - b) / np.hypot(*(c - b))
+        long, deep = np.hypot(*(b - a)), np.hypot(*(c - b))
+        rows, at = [], 0.0
+        while at + LONG <= deep:            # bays, aisle, bays, bays, aisle, bays …
+            k = len(rows) % 2
+            rows.append((at + LONG / 2, -1 if k == 0 else 1))
+            at += LONG + (6.0 if k == 0 else 0.0)
+        for off, f in rows:
+            for i in range(int((long - 1.0) / WIDE)):
+                q = a + u * (0.5 + (i + 0.5) * WIDE) + v * off
+                add(Bay(q[0], q[1], v[0] * f, v[1] * f, LONG, WIDE, False), lot.buffer(0.4))
+    return out

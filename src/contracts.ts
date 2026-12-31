@@ -250,6 +250,8 @@ export interface HudState {
   mode: SensorMode
   zoom: number
   fov: number
+  /** true while the cross rests on an armed person at a zoom where the weapon can be seen; the radio confirms it once */
+  confirmed?: boolean
   lock: { state: 'off' | 'locked' | 'blocked' | 'lost'; /** on screen, 0..1 from the top left */ x: number; y: number; w: number; h: number; /** seconds the view has been blocked */ blockedFor: number }
   laser: { on: boolean; blocked: boolean }
   missiles: { left: number; total: number; inFlight: boolean; tgo: number }

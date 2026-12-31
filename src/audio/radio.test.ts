@@ -1,0 +1,87 @@
+// node --test --experimental-strip-types src/audio/radio.test.ts
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import test from 'node:test'
+import type { GameEvent, HudState } from '../contracts.ts'
+import { Radio } from './radio.ts'
+import { TABLE } from './table.ts'
+
+const state = (): HudState => ({
+  mission: { number: 1, name: '', brief: '', timeLeft: 480 }, phase: 'brief', mode: 'day', zoom: 1, fov: 14, confirmed: false,
+  lock: { state: 'off', x: 0.5, y: 0.5, w: 0, h: 0, blockedFor: 0 }, laser: { on: false, blocked: false }, missiles: { left: 8, total: 8, inFlight: false, tgo: 0 },
+  armed: { left: 3, total: 3 }, unarmedKilled: 0, unarmedLimit: 3, drone: { altitude: 1300, heading: 0, speed: 45 },
+  sight: { azimuth: 0, depression: 0.8, range: 1800, lat: 0, lon: 0 }, footprint: [], messages: [],
+})
+
+/** Plays a mission: `at` changes the state at a time in seconds; everything that is said or heard comes back with its time. */
+function play(seconds: number, at: Record<number, (s: HudState, happen: (e: GameEvent) => void) => void>, s = state(), radio = new Radio()) {
+  const said: { t: number; lines: readonly string[] }[] = [], heard: string[] = [], dt = 1 / 30, times = Object.keys(at).map(Number).sort((a, b) => a - b)
+  for (let i = 0; i < seconds / dt; i++) {
+    const t = i * dt, events: GameEvent[] = []
+    for (const m of s.messages) m.age += dt
+    while (times.length && times[0] <= t) at[times.shift()!](s, (e) => events.push(e))
+    if (s.missiles.inFlight) s.missiles.tgo = Math.max(0, s.missiles.tgo - dt)
+    if (s.phase === 'playing') s.mission.timeLeft -= dt
+    const { say, play: effects } = radio.listen(s, events, dt)
+    for (const c of say) said.push({ t: t + c.after, lines: c.lines })
+    heard.push(...effects)
+  }
+  said.sort((a, b) => a.t - b.t)
+  return { said, heard, words: said.map((c) => c.lines[0]), s, radio }
+}
+const go = (s: HudState): void => { s.phase = 'playing' }
+const fire = (s: HudState): void => { s.missiles.inFlight = true; s.missiles.tgo = 10; s.missiles.left--; s.laser.on = true }
+const land = (s: HudState, happen: (e: GameEvent) => void, armed: number, unarmed: number): void => {
+  s.missiles.inFlight = false; s.laser.on = false
+  happen({ type: 'impact', x: 0, y: 0, z: 0, nx: 0, ny: 1, nz: 0, surface: 'ground' })
+  for (let i = 0; i < armed; i++) { happen({ type: 'death', person: i, armed: true }); s.armed.left-- }
+  for (let i = 0; i < unarmed; i++) { happen({ type: 'death', person: 50 + i, armed: false }); s.unarmedKilled++ }
+}
+
+test('a shot from the lock to the hit', () => {
+  const r = play(24, { 0.5: go, 3: (s) => { s.lock.state = 'locked' }, 5: fire, 15: (s, happen) => { land(s, happen, 1, 0); s.lock.state = 'off' } })
+  assert.deepEqual(r.words, ['start1', 'locked1', 'away1', 'hold1', 'time', 'five', 'good', 'left2'])
+  assert.deepEqual(r.heard, ['lock', 'laser', 'launch', 'impact'])
+  const five = r.said.find((c) => c.lines[0] === 'five')!
+  assert.ok(Math.abs(five.t - 9.8) < 0.1, `five at ${five.t}`)
+})
+
+test('an unarmed person killed is never called a good hit, and each time has its own words', () => {
+  const r = play(60, { 0.5: go, 2: fire, 12: (s, h) => land(s, h, 1, 1), 20: fire, 30: (s, h) => land(s, h, 0, 1), 40: fire, 50: (s, h) => land(s, h, 0, 1) })
+  assert.deepEqual(r.words.filter((w) => /unarmed|good|missed|both/.test(w)), ['unarmed1', 'unarmed2', 'unarmed3'])
+})
+
+test('the fourth ends the mission: nothing is said about it but that it is over', () => {
+  const s = state(); s.unarmedKilled = 3
+  const r = play(30, { 0.5: go, 2: fire, 12: (q, h) => land(q, h, 0, 1), 15: (q) => { q.phase = 'lost'; q.lostBecause = 'unarmed' } }, s)
+  assert.deepEqual(r.words.filter((w) => !/start|time|away|hold|five/.test(w)), ['over'])
+})
+
+test('missed, two at once, a car', () => {
+  const word = (armed: number, car = false): string => play(20, { 0.5: go, 2: fire, 12: (s, h) => { land(s, h, armed, 0); if (car) h({ type: 'wreck', vehicle: 1 }) } }, Object.assign(state(), { armed: { left: 9, total: 9 } })).words.at(-1)!
+  assert.equal(word(0), 'missed1'); assert.equal(word(2), 'both'); assert.equal(word(1), 'good'); assert.equal(word(2, true), 'vehicle')
+})
+
+test('the view is blocked and comes back, or the lock is lost', () => {
+  const r = play(12, { 0.5: go, 3: (s) => { s.lock.state = 'locked' }, 5: (s) => { s.lock.state = 'blocked' }, 6: (s) => { s.lock.state = 'locked' }, 8: (s) => { s.lock.state = 'blocked' }, 9: (s) => { s.lock.state = 'lost' } })
+  assert.deepEqual(r.words.filter((w) => !/start|time|hands/.test(w)), ['locked1', 'blocked1', 'again', 'blocked1', 'lost1'])
+  assert.equal(r.words.filter((w) => w === 'hands').length, 1)
+})
+
+test('a weapon is confirmed when the game says so, and the greeting comes only once', () => {
+  const first = play(14, { 0.5: go, 2: (s) => { s.confirmed = true; s.messages.push({ text: 'WEAPON CONFIRMED', tone: 'good', age: 0 }) }, 4: (s) => { s.confirmed = false }, 5: (s) => { s.confirmed = true } })
+  assert.equal(first.words.filter((w) => w === 'weapon').length, 1)
+  const again = play(14, { 0: (s) => { s.phase = 'brief'; s.mission.timeLeft = 480 }, 0.5: go }, first.s, first.radio)
+  assert.deepEqual(again.words, [])
+})
+
+test('fuel, and the end of it', () => {
+  const s = state(); s.mission.timeLeft = 122
+  const r = play(70, { 0.5: go, 64: (q) => { q.phase = 'lost'; q.lostBecause = 'fuel' } }, s)
+  assert.deepEqual(r.words, ['start1', 'fuel2', 'time', 'fuel1', 'overFuel'])
+})
+
+test('every recorded sound is used somewhere, and nothing else is asked for', () => {
+  const code = ['radio.ts', 'sound.ts'].map((f) => fs.readFileSync(new URL(f, import.meta.url), 'utf8')).join()
+  for (const name of Object.keys(TABLE)) assert.ok(new RegExp(`['. ]${name}\\b`).test(code), `${name} is never played`)
+})

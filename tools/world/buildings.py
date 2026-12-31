@@ -1,0 +1,217 @@
+"""Building outlines, kinds and heights."""
+import math
+
+import shapely
+import shapely.affinity
+from shapely.geometry import LineString, Polygon
+from shapely.ops import split
+
+from geo import CLOSE, FAR, areas, polygons, seed_of, union
+
+FLOOR = 3.05
+TALL = {'commercial': 4.2, 'public': 3.7, 'industrial': 5.5, 'kiosk': 3.0}
+
+
+def shape_of(p: Polygon) -> tuple[float, float, float]:
+    """Length, depth and how full the smallest rectangle around it is."""
+    c = list(p.minimum_rotated_rectangle.exterior.coords)
+    a, b = math.dist(c[0], c[1]), math.dist(c[1], c[2])
+    return max(a, b), min(a, b), p.area / max(a * b, 0.01)
+
+
+def without_yards(p: Polygon) -> list[Polygon]:
+    """An outline has no holes in the format: a house around a yard is cut in two through the yard."""
+    if not p.interiors:
+        return [p]
+    hole = max((Polygon(r) for r in p.interiors), key=lambda h: h.area)
+    if hole.area < 20:
+        return without_yards(Polygon(p.exterior, [r for r in p.interiors if Polygon(r).area >= 20]))
+    c, (x0, y0, x1, y1) = hole.centroid, p.bounds
+    cut = LineString([(c.x, y0 - 1), (c.x, y1 + 1)]) if x1 - x0 > y1 - y0 else LineString([(x0 - 1, c.y), (x1 + 1, c.y)])
+    return [q for part in polygons(split(p, cut)) for q in without_yards(part)]
+
+
+def clean(p: Polygon, tolerance: float) -> list[Polygon]:
+    p = shapely.set_precision(p.simplify(tolerance), 0.01)
+    out = []
+    for q in polygons(p):
+        q = shapely.remove_repeated_points(q, 0.05)
+        out += [r for r in without_yards(q) if r.area >= 12 and r.is_valid]
+    return out
+
+
+def number(text) -> float | None:
+    try:
+        return float(str(text).replace('m', '').strip())
+    except (TypeError, ValueError):
+        return None
+
+
+class House:
+    def __init__(self, p, tags, near):
+        self.p = shapely.geometry.polygon.orient(p, 1.0)
+        self.tags, self.near = tags, near
+        self.seed = round(seed_of(p.centroid.x, p.centroid.y), 4)
+        self.L, self.D, self.fill = shape_of(p)
+        self.kind, self.floors, self.h, self.roof, self.colour, self.known = 'slab', 4, 0.0, 'flat', 0, False
+
+    @property
+    def centre(self):
+        return self.p.centroid
+
+
+def zones() -> dict:
+    land = areas('land')
+    pick = lambda test: union([a.shape for a in land if test(a)]).buffer(0)
+    return {
+        'school': pick(lambda a: a['amenity'] in ('school', 'kindergarten', 'university', 'college')),
+        'public': pick(lambda a: a['amenity'] in ('place_of_worship', 'community_centre', 'clinic', 'library', 'theatre', 'hospital',
+                                                  'townhall', 'arts_centre', 'courthouse', 'police', 'nursing_home', 'mikveh')
+                       or a['leisure'] in ('sports_centre',) or a['tourism'] == 'museum'),
+        'shop': pick(lambda a: a['shop'] is not None or a['landuse'] == 'retail' or a['amenity'] in ('fuel', 'restaurant')),
+        'industry': pick(lambda a: a['landuse'] in ('industrial', 'port', 'container_terminal', 'railway')
+                         or a['man_made'] in ('works', 'wastewater_plant')),
+    }
+
+
+# the quarter of small houses behind the beach: x, y (north) from and to; tiled roofs come in clusters there
+VILLAS = (-20.0, -60.0, 205.0, 690.0)
+CHOICE = {'tower': [0, 5, 0, 3, 0, 4], 'slab': [1, 2, 1, 4, 3, 1, 6, 2, 0, 4], 'villa': [0, 1, 1, 2, 6], 'public': [1, 0, 2, 3],
+          'commercial': [0, 3, 5, 1], 'industrial': [3, 0, 7], 'kiosk': [0, 1, 3]}
+
+
+def decide(house: House, zone: dict) -> None:
+    """Kind and floors: tags first, then size, shape and quarter (typical heights were read off the shadows of whole groups)."""
+    t, p, area = house.tags, house.p, house.p.area
+    b, spot, r = t.get('building', 'yes'), p.representative_point(), house.seed
+    floors, height = number(t.get('building:levels')), number(t.get('height'))
+    slim = house.L / max(house.D, 1)
+    c = house.centre
+    small_quarter = VILLAS[0] < c.x < VILLAS[2] and VILLAS[1] < c.y < VILLAS[3]
+
+    if area < 60 and b != 'house':
+        kind, guess = 'kiosk', 1
+    elif b in ('industrial', 'warehouse', 'manufacture', 'farm_auxiliary', 'hangar') or zone['industry'].contains(spot):
+        kind, guess = 'industrial', 1 if area < 3000 else 2
+    elif b in ('commercial', 'retail', 'supermarket') or zone['shop'].contains(spot):
+        kind, guess = 'commercial', 2 if area > 900 else 1
+    elif b in ('school', 'kindergarten', 'university', 'sports_hall', 'synagogue', 'public', 'townhall', 'hospital', 'train_station',
+               'fire_station', 'sports_centre') or zone['school'].contains(spot) or zone['public'].contains(spot):
+        kind, guess = 'public', 1 if area < 300 else 2 + (area > 700 and r > 0.4)
+    elif b in ('detached', 'house', 'villa', 'semidetached_house'):
+        kind, guess = 'villa', 2
+    elif small_quarter and area < 420:
+        kind, guess = ('villa', 2 if r < 0.62 else 3) if slim < 1.9 else ('slab', 3)
+    elif area > 2100:
+        kind, guess = 'public', 3
+    elif slim > 1.9:
+        kind, guess = 'slab', (4 if r < 0.7 else 5) if area < 420 else 5 + int(r * 2)
+    elif area > 900:
+        kind, guess = 'slab', 7 + int(r * 3)
+    elif area >= 420:
+        kind, guess = 'slab', 8 + int(r ** 1.5 * 5)
+    elif area >= 170:
+        kind, guess = 'slab', 4
+    else:
+        kind, guess = 'villa', 2
+    house.floors = max(1, int(floors or guess))
+    if kind in ('slab', 'commercial', 'public') and house.floors >= 11:
+        kind = 'tower'
+    house.kind, house.known = kind, bool(floors)
+    house.h = height if height and height > 2.5 else 0.0
+    share = 0.25 + 0.65 * seed_of(c.x // 90, c.y // 90, 4)
+    house.roof = 'tiled' if kind == 'villa' and small_quarter and seed_of(c.x, c.y, 3) < share else 'flat'
+
+
+def alike(houses: list[House]) -> None:
+    """Houses of the same shape in one block are one project: they get the same height and the same colours."""
+    group = [h for h in houses if h.kind in ('slab', 'tower', 'villa')]
+    tree, seen = shapely.STRtree([h.p for h in group]), set()
+    for i, h in enumerate(group):
+        if i in seen:
+            continue
+        family, todo = [i], [i]
+        seen.add(i)
+        while todo and len(family) < 14:
+            a = group[todo.pop()]
+            for j in tree.query(a.p.buffer(45), predicate='intersects'):
+                b = group[j]
+                if j not in seen and abs(b.p.area / h.p.area - 1) < 0.05 and abs(b.L / h.L - 1) < 0.07 and b.near == h.near:
+                    seen.add(j)
+                    family.append(j)
+                    todo.append(j)
+        head = next((group[j] for j in family if group[j].known), h)
+        colour = CHOICE[head.kind][int(seed_of(head.centre.x, head.centre.y, 7) * 997) % len(CHOICE[head.kind])]
+        for j in family:
+            b = group[j]
+            if not b.known:
+                b.floors, b.kind = head.floors, head.kind
+            b.colour = colour if b.kind != 'villa' else CHOICE['villa'][int(seed_of(b.centre.x, b.centre.y, 7) * 997) % 5]
+
+
+def on_a_base(p: Polygon) -> tuple[Polygon, list[Polygon]]:
+    """A tower mapped together with its shopping floor: a compact tower where it fits best, the rest is the base."""
+    ring = p.minimum_rotated_rectangle.exterior.coords
+    angle = math.atan2(ring[1][1] - ring[0][1], ring[1][0] - ring[0][0])
+    best = None
+    x0, y0, x1, y1 = p.bounds
+    for i in range(13):
+        for j in range(13):
+            c = Polygon([(-16, -15), (16, -15), (16, 15), (-16, 15)])
+            q = shapely.affinity.translate(shapely.affinity.rotate(c, angle, origin=(0, 0), use_radians=True), x0 + (x1 - x0) * (i + .5) / 13, y0 + (y1 - y0) * (j + .5) / 13)
+            score = q.intersection(p).area - 0.02 * q.centroid.distance(p.centroid)
+            if best is None or score > best[0]:
+                best = (score, q)
+    tower = shapely.set_precision(best[1].intersection(p), 0.01)
+    tower = max(polygons(tower), key=lambda q: q.area)
+    rest = [r for q in polygons(p.difference(tower.buffer(0.02, join_style='mitre'), grid_size=0.01)) for r in without_yards(q) if r.area > 40]
+    return tower, rest
+
+
+def load() -> list[House]:
+    zone = zones()
+    for z in zone.values():
+        shapely.prepare(z)
+    raw = []
+    for f in areas('buildings'):
+        if 'building' not in f.tags or f['building'] in ('no', 'roof', 'ruins', 'construction') or f['layer'] == '-1':
+            continue
+        c = f.shape.centroid
+        if max(abs(c.x), abs(c.y)) > FAR:
+            continue
+        near = CLOSE.intersects(f.shape)
+        for p in clean(f.shape, 0.3 if near else 0.9):
+            if near and (number(f['building:levels']) or 0) >= 12 and p.area > 1500:
+                tower, rest = on_a_base(p)
+                raw.append((tower, f.tags, near))
+                raw += [(q, {'building': 'commercial', 'building:levels': '3'}, near) for q in rest]
+            elif near or p.area > 50:
+                raw.append((p, f.tags, near))
+    # nothing twice: a known tower keeps its ground, then the larger outline
+    tall = lambda t: number(t.get('building:levels')) or 0
+    raw.sort(key=lambda r: (-(tall(r[1]) if tall(r[1]) >= 8 else 0), -r[0].area))
+    tree, out, kept = shapely.STRtree([r[0] for r in raw]), [], [None] * len(raw)
+    for i, (p, tags, near) in enumerate(raw):
+        rest = p
+        for j in sorted(tree.query(p, predicate='intersects')):
+            if j < i and kept[j] is not None:
+                rest = rest.difference(kept[j].buffer(0.02, join_style='mitre'), grid_size=0.01)
+        parts = [p]
+        if rest is not p:
+            parts = [r for q in polygons(rest) for r in without_yards(q) if r.area >= 12]
+            parts = [shapely.remove_repeated_points(q, 0.05) for q in parts if q.area > 0.12 * p.area and q.buffer(-1.2).area > 4]
+            if sum(q.area for q in parts) < 0.35 * p.area:
+                continue
+        kept[i] = union(parts)
+        for q in parts:
+            house = House(q, tags, near)
+            decide(house, zone)
+            out.append(house)
+    alike(out)
+    for h in out:
+        if not h.h:
+            h.h = round(h.floors * TALL.get(h.kind, FLOOR) + (1.0 if h.kind != 'kiosk' else 0.0), 2)
+        if h.kind not in ('slab', 'tower', 'villa'):
+            h.colour = CHOICE[h.kind][int(seed_of(h.centre.x, h.centre.y, 7) * 997) % len(CHOICE[h.kind])]
+    out.sort(key=lambda h: (not h.near, round(h.centre.y), h.centre.x))
+    return out

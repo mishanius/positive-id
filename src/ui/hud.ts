@@ -1,0 +1,175 @@
+import type { CityData, HudState, Quality, SensorMode } from '../contracts.ts'
+import { clamp, el, flag } from './dom.ts'
+import { Hints } from './hints.ts'
+import { SmallMap } from './map.ts'
+import { Menu } from './menu.ts'
+import { nearness, Panel } from './panel.ts'
+import { Sight } from './sight.ts'
+import { Store, type Settings } from './store.ts'
+import { fingers } from './touch.ts'
+import './play.css'
+import './menu.css'
+
+/**
+ * The overlay of the drone camera, and all menus. Made for the phone first, upright and sideways.
+ *
+ *   const hud = new Hud(root, actions)    root: an empty element that fills the window, above the canvas
+ *   hud.loading(0.4, 'Building the city') while loading; the first update() ends the loading screen
+ *   hud.update(state, dt)                 every picture, in every phase
+ *
+ * For the game to read or to call:
+ *   hud.settings.mouseSpeed (1 is normal) and .invertZoom: for the mouse and the wheel only, never for pan() and zoom() from here
+ *   hud.settings.fps                      30 or 60: how many pictures a second a phone should draw
+ *   hud.city(data)                        hands over the loaded CityData for the small map; without it the map loads world/city.json itself
+ *
+ * Who does what:
+ *   start(n) comes from the menu and from "Next mission": the game shows phase 'brief' with that mission
+ *   resume() leaves the brief ("Start") and the pause: the game goes to 'playing' and may ask for pointer lock, it is a real click or tap
+ *   touch is handled here completely (touch listeners on the window, preventDefault, so no mouse events follow): one finger becomes
+ *     pan(), two fingers zoom() and pan(), a short tap lock(x, y); the game only listens to the mouse, the wheel and the keyboard
+ *   the key S (sound), the keys inside menus and vibration are handled here; all other keys belong to the game
+ *   saved settings arrive through quality() and sound() with the first update()
+ * Angles in HudState are read as the contract says: radians, a heading is atan2(dx, dz), so 0 looks south.
+ */
+export interface HudActions {
+  start(mission: number): void
+  resume(): void
+  restart(): void
+  menu(): void
+  quality(q: Quality | 'auto'): void
+  sound(on: boolean): void
+  /** with a place (0..1 from the top left of the picture): lock what is there, the tap of a finger. Without: lock what is under the cross, or let go */
+  lock(x?: number, y?: number): void
+  fire(): void
+  mode(m: SensorMode): void
+  /** held buttons: 1 or -1 while the finger is down, 0 when it is lifted */
+  circle(direction: -1 | 0 | 1): void
+  /** the cross moves over the ground by so many CSS pixels of the picture, to the right and down (a finger that drags the city sends the opposite of its own way); x, y: where the finger is now, in CSS pixels */
+  pan(dx: number, dy: number, x?: number, y?: number): void
+  /** more than 1 zooms in. With a place (0..1 from the top left, like lock): the ground there stays under the fingers. Without: towards the cross */
+  zoom(factor: number, x?: number, y?: number): void
+  /** the pause button for touch. Without it an Escape key press is sent to the window */
+  pause?(): void
+}
+
+export class Hud {
+  readonly settings: Settings
+  private store = new Store()
+  private sight = new Sight()
+  private map = new SmallMap()
+  private hints = new Hints(this.store)
+  private panel: Panel
+  private menu: Menu
+  private shade = el('div.shade')
+  private play: HTMLElement
+  /** fingers instead of a mouse: larger controls, other words */
+  private touch = matchMedia('(pointer: coarse)').matches
+  private phase: HudState['phase'] | '' = ''
+  private mission = 0
+  private mapped = false
+  /** seconds until the counts are written again */
+  private wait = 0
+  private before = { killed: 0, flying: false, locked: false }
+
+  constructor(private root: HTMLElement, private on: HudActions) {
+    this.settings = this.store.settings
+    this.panel = new Panel(on, () => this.stop())
+    this.menu = new Menu(on, this.store, () => this.touch)
+    this.play = el('div.play', this.shade, this.map.root, this.panel.root, this.hints.root, this.sight.root)
+    root.classList.add('hud')
+    root.append(this.play, this.menu.root)
+    fingers(root, () => this.phase === 'playing', on, (what, x, y) => {
+      if (what === 'tap') this.touched(x, y)
+      else this.hints.done(what)
+    })
+    // whoever takes the mouse on a machine with both gets the controls for the mouse, and the other way round
+    addEventListener('pointerdown', (e) => this.hands(e.pointerType !== 'mouse'), true)
+    addEventListener('contextmenu', (e) => { if (this.touch) e.preventDefault() })
+    addEventListener('gesturestart', (e) => e.preventDefault())
+    addEventListener('keydown', (e) => {
+      if (e.code !== 'KeyS' || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return
+      this.settings.sound = !this.settings.sound
+      this.store.save()
+      on.sound(this.settings.sound)
+    })
+    new ResizeObserver(() => this.size()).observe(root)
+    this.size()
+  }
+
+  loading(progress: number, what: string): void { this.menu.loading(progress, what) }
+
+  city(data: CityData): void { this.mapped = true; this.map.load(data) }
+
+  update(s: HudState, dt: number): void {
+    if (s.phase !== this.phase || s.mission.number !== this.mission) this.enter(s)
+    if (s.phase !== 'playing') return
+    const near = nearness(s.fov, this.root.clientWidth, this.root.clientHeight)
+    this.sight.frame(s, near, dt)
+    this.wait -= dt
+    if (this.wait > 0) return
+    this.wait = 0.05
+    this.sight.words(s)
+    this.panel.update(s, near)
+    this.map.draw(s)
+    this.hints.update(s)
+    this.feel(s)
+  }
+
+  private enter(s: HudState): void {
+    if (!this.phase) { this.on.quality(this.settings.quality); this.on.sound(this.settings.sound) }
+    const fresh = s.phase === 'playing' && this.phase !== 'paused'
+    this.phase = s.phase; this.mission = s.mission.number; this.wait = 0
+    flag(this.root, 'playing', s.phase === 'playing')
+    if (fresh) {
+      this.hints.begin(this.touch)
+      this.before = { killed: s.unarmedKilled, flying: false, locked: false }
+      if (!this.mapped) { this.mapped = true; void fetch('world/city.json').then((r) => r.json()).then((c: CityData) => this.map.load(c)).catch(() => { /* the map stays empty */ }) }
+    }
+    this.menu.show(s)
+    this.size()
+  }
+
+  private hands(touch: boolean): void {
+    if (touch === this.touch) return
+    this.touch = touch
+    this.size()
+  }
+
+  private size(): void {
+    const w = this.root.clientWidth, h = this.root.clientHeight, dpr = devicePixelRatio || 1
+    if (!w || !h) return
+    // the size everything else hangs on: text on a phone is 12 pixels, on a large screen it grows with it
+    const u = this.touch ? clamp(Math.min(w, h) / 32, 12, 17) : clamp(Math.min(h, w * 0.5625) / 72, 13, 34)
+    this.root.style.setProperty('--u', `${u.toFixed(2)}px`)
+    flag(this.root, 'touch', this.touch)
+    flag(this.root, 'wide', w > h)
+    this.sight.size(w, h, dpr)
+    this.panel.size()
+    this.map.size(dpr)
+    this.menu.size()
+  }
+
+  private stop(): void {
+    if (this.on.pause) this.on.pause()
+    else dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape' }))
+  }
+
+  /** An answer at once where the finger was, before the lock has decided anything. */
+  private touched(x: number, y: number): void {
+    const e = el('i.touched')
+    e.style.left = `${x}px`; e.style.top = `${y}px`
+    this.play.append(e)
+    setTimeout(() => e.remove(), 400)
+  }
+
+  /** The heavy moment, and what the hand feels. */
+  private feel(s: HudState): void {
+    const b = this.before, locked = s.lock.state === 'locked', flying = s.missiles.inFlight
+    if (s.unarmedKilled > b.killed) this.shade.animate([{ opacity: 0 }, { opacity: 0.55, offset: 0.1 }, { opacity: 0.55, offset: 0.4 }, { opacity: 0 }], { duration: 2600, easing: 'ease-in-out' })
+    if (this.touch) {
+      if (locked && !b.locked && !flying) navigator.vibrate?.(14)
+      if (!flying && b.flying) navigator.vibrate?.(60)
+    }
+    b.killed = s.unarmedKilled; b.locked = locked || s.lock.state === 'blocked'; b.flying = flying
+  }
+}

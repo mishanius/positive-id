@@ -1,0 +1,90 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import type { Vec3 } from '../src/contracts.ts'
+import { MISSIONS } from '../src/game/missions.ts'
+import { settle, still } from '../src/sim/drone.ts'
+import { type Setup, Simulation, type Town } from '../src/sim/simulation.ts'
+import { models, real, small, town } from './town.ts'
+
+const BUSY: Setup = { seed: 5, people: 260, driving: 110, parked: 850, alike: 0.2, gathered: 0.5, night: false, foot: 5, pickups: 1, cars: 1, skill: 1, area: 1e9 }
+const run = (sim: Simulation, seconds: number) => { const c = still(); for (let i = Math.round(seconds * 60); i > 0; i--) sim.step(c) }
+
+test('the same seed and the same hands give the same run, another seed another one', () => {
+  const play = (seed: number): string => {
+    const sim = new Simulation(small, models, { ...BUSY, seed, people: 80, driving: 30, parked: 200 }), c = still()
+    for (let i = 0; i < 60 * 40; i++) {
+      if (i === 100) c.zoom = 6
+      if (i === 200) c.lock = true
+      if (i === 260) c.fire = true
+      if (i === 1200) { c.drag = true; c.fromX = 0.2 }
+      sim.step(c); settle(c)
+    }
+    return JSON.stringify([sim.crowd.list.map((p) => [p.x, p.z, p.clip, p.alive]), sim.traffic.cars.map((q) => [q.x, q.z, q.mode]), sim.drone.target])
+  }
+  const a = play(11)
+  assert.equal(a, play(11)); assert.notEqual(a, play(12))
+})
+
+function nobodyInside(place: Town, setup: Setup, minutes: number, limit: number): void {
+  const sim = new Simulation(place, models, setup)
+  let looks = 0, inWalls = 0, onCars = 0, fast = 0
+  const where: string[] = []
+  for (let s = 0; s < minutes * 60; s++) {
+    run(sim, 1)
+    for (const p of sim.crowd.list) {
+      if (!p.visible || p.car >= 0) continue
+      looks++
+      if (place.world.insideBuilding(p.x, p.z) >= 0) inWalls++
+      if (p.speed > 5.5) fast++
+      sim.traffic.near(p.x, p.z, (c) => {
+        const dx = p.x - c.x, dz = p.z - c.z, k = Math.cos(c.heading), n = Math.sin(c.heading)
+        if (Math.abs(dx * n + dz * k) < c.length / 2 - 0.12 && Math.abs(-dx * k + dz * n) < c.width / 2 - 0.12) { onCars++; where.push(`${p.doing} ${p.goal} ${c.mode} ${c.speed.toFixed(1)} zebra ${p.crossing}`) }
+      })
+    }
+  }
+  console.log(`${minutes} minutes: ${looks} looks at people, ${inWalls} in walls, ${onCars} in cars`)
+  assert.equal(inWalls, 0); assert.equal(fast, 0)
+  assert.ok(onCars <= looks / limit, `${onCars} times in a car: ${where}`)
+}
+test('ten minutes without anybody in a building or on top of a car', () => nobodyInside(town, BUSY, 10, 20000))
+test('the same in the made-up city', () => nobodyInside(small, { ...BUSY, people: 200, driving: 35, parked: 400 }, 4, 8000)) // it has no map of the ground, so drivers do not see who strays onto the road
+
+test('every armed man can be seen at least once every 40 seconds from the circle of the drone', () => {
+  const views: Vec3[] = Array.from({ length: 24 }, (_, i) => { const a = (i / 24) * Math.PI * 2, d = Math.hypot(1500, 1300); return [(Math.cos(a) * 1500) / d, 1300 / d, (Math.sin(a) * 1500) / d] })
+  let longest = 0
+  for (const [n, m] of MISSIONS.entries()) for (let seed = 1; seed <= 3; seed++) {
+    const sim = new Simulation(town, models, { ...m.setup, seed }), since = new Map<number, number>()
+    for (let s = 0; s < 240; s++) {
+      run(sim, 1)
+      for (const p of sim.armed.men) {
+        const y = p.y + 1.2, seen = p.visible && views.some(([x, h, z]) => !town.world.between(p.x, y, p.z, p.x + x * 300, y + h * 300, p.z + z * 300, true))
+        const hidden = seen ? 0 : (since.get(p.id) ?? 0) + 1
+        since.set(p.id, hidden)
+        if (hidden > longest) longest = hidden
+        assert.ok(hidden <= 40, `mission ${n + 1}, seed ${seed}: man ${p.id} hidden for ${hidden} s (${p.doing}, goal ${p.goal}, car ${p.car})`)
+      }
+    }
+  }
+  console.log(`longest time out of sight: ${longest} s`)
+})
+
+test('thirty minutes of traffic without a jam that stays', () => {
+  const sim = new Simulation(town, models, { ...BUSY, people: 120, parked: 500 })
+  let longest = 0, standing = 0, all = 0
+  for (let s = 0; s < 1800; s++) {
+    run(sim, 1)
+    for (const c of sim.traffic.cars) if (c.mode === 'drive') { all++; if (c.speed < 0.2) standing++; longest = Math.max(longest, c.still) }
+  }
+  console.log(`longest wait ${longest.toFixed(0)} s, standing ${((standing / all) * 100).toFixed(0)}% of the time, pushed through ${sim.traffic.forced} times`)
+  assert.ok(longest < 120, `${longest}`)
+})
+
+test('one second of model time costs less than 25 ms with 260 people and 110 cars', () => {
+  const sim = new Simulation(town, models, BUSY)
+  run(sim, 20)
+  const t = performance.now()
+  run(sim, 30)
+  const ms = (performance.now() - t) / 30
+  console.log(`one second costs ${ms.toFixed(1)} ms (${sim.crowd.list.length} persons, ${sim.traffic.cars.length} vehicles${real ? ', real city' : ''})`)
+  assert.ok(ms < 25, `${ms}`)
+})

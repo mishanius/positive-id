@@ -1,0 +1,92 @@
+# Reference: what the real place looks like
+
+Looked at: 24 open photographs of the streets inside our square and around it, and a view of the whole square from the air (only to look at, nothing of it is in
+the repository). **Measured** means: median of the pixels, in the picture's sRGB. **Use** means: linear albedo for our materials; that column is judged, because
+pictures from the air are stretched and make bright things too bright. Positions are in the game's axes (x east, z south).
+
+## 1. Colours
+
+| Surface | Measured (median; dark to light) | Use, linear r g b |
+|---|---|---|
+| Roof, whitened (69% of all roofs) | `#ddd8c4`; `#cac5b3` to `#efecd9` | 0.62 0.60 0.52 |
+| Roof, grey: old white, concrete, gravel (16%) | `#a2a086`; `#76766c` to `#adaa94` | 0.31 0.30 0.24 |
+| Roof, dark bitumen or panels (2%) | `#283b41` | 0.06 0.06 0.06 |
+| Roof, tiles (13%, one quarter only) | `#dea676`; `#b67f5a` to `#f3b386` | 0.42 0.22 0.12 |
+| Wall in the sun | `#dcd2ba`; `#ccc3b3` to `#f3decf` | by colour family, see 2 |
+| Wall in the shade | `#7a7a7e`; `#746d75` to `#7f8387` | the same wall |
+| Asphalt | street `#626160`, from the air `#77705c`; `#504c3c` to `#ab9c83` | 0.13 0.12 0.10, repairs 0.06 |
+| Car park | `#827860` | 0.15 0.14 0.11 |
+| Pavers of the pavements | `#7d7159`; up to `#bda68a` | grey 0.26 0.24 0.20, red 0.28 0.13 0.09, sand 0.42 0.35 0.25 |
+| Plaza, light stone | `#bbae90`; up to `#f0e1c3` | 0.40 0.35 0.26 |
+| Path in a park | `#a7916d` | 0.33 0.26 0.17 |
+| Bare soil, building land | `#a89772`; up to `#ead7b5` | 0.30 0.23 0.14 |
+| Beach sand, dry | `#f1e0bc`; `#e0caa0` to `#f6e6c3` | 0.50 0.42 0.29, wet 0.24 0.19 0.12 |
+| Lawn, watered | `#64775a` | 0.07 0.11 0.035 |
+| Grass, dry, with earth | `#797150`; `#403c27` to `#ccba9a` | 0.20 0.17 0.09 |
+| Tree crown | `#243e22`; `#0b190c` to `#445b41` | 0.030 0.050 0.020 for the whole crown, single leaves twice that |
+| Sea, deep / over sand | `#05302f` / `#397659`; foam `#c1c2a2` | 0.010 0.030 0.040 / 0.05 0.16 0.15 |
+
+- **Everything pale is warm, everything dark is nearly neutral.** No pure white and no pure grey: whites lean to cream, asphalt to dust.
+- **Sun to shade:** a wall in the sun is 3.3 times as bright as one in the shade (linear), and the shade is a little bluer. That is much softer than a game's usual shadow: bright ground lights it.
+- **Green is very dark** next to the houses: crowns reflect about a twentieth of what a white roof does. That contrast is what makes the place look real from above.
+- **Air:** from the drone photographs, contrast falls by a fifth to a third within 1 to 5 km; the veil is blue-grey, near `#a8b4c0`, and almost white at the horizon.
+
+## 2. Walls
+
+Colour families of `Building.colour`, linear: 0 white 0.66 0.64 0.58 · 1 cream 0.60 0.54 0.42 · 2 warm sand 0.48 0.40 0.29 · 3 pale grey 0.46 0.46 0.44 · 4 cream, lower floors stone
+0.50 0.44 0.34 · 5 white with bands 0.24 0.24 0.25 · 6 pale peach 0.58 0.46 0.36 · 7 raw concrete 0.30 0.29 0.27. Cream and sand are by far the most common among the older houses; white belongs to the towers by the sea.
+- **Floor height** 3.05 m. The facade repeats in columns of 2.8 to 3.6 m and does not change from floor to floor.
+- **Old blocks (4 to 9 floors):** rough plaster, stained under sills and slabs. Every window has a **roller shutter** (white, beige or grey aluminium, many half down). Most balconies are **closed** with
+  aluminium frames and sliding glass, each flat in its own way, so no two floors match. One or two air conditioners per flat hang on the wall, with pipes. Slatted screens hide the laundry. Slab edges show as thin lines.
+- **Newer blocks:** cream stone slabs up to the second floor or to the top, wide balconies that keep the same place on every floor, glass or solid rails.
+- **Towers by the sea and in the centre (17 to 41 floors):** white and light grey; balconies across the full width give strong horizontal stripes; some turn or shift from floor to floor; a darker, set-back top; one tower of dark glass.
+- **Ground floor:** open columns with cars, or a lobby behind plants; along the shopping streets shops with awnings and signs (no real names in the game).
+- **Windows** are small against the wall: 1.0 to 1.5 m wide in bedrooms, 0.6 m in bathrooms, 2 to 3.5 m of glass behind a balcony. In the day they are dark, not blue.
+
+## 3. Roofs
+
+- Flat, with a parapet that is a little darker or lighter than the roof and throws a thin shadow line. White paint, worn through to grey in patches; brown rings where water stood.
+- **Solar water heaters** on every roof up to about 9 floors: a white lying tank over a dark tilted panel, all looking south, in rows along the house. About 8 to 12 on a long block, 4 to 8 on a compact one, 1 or 2 on a villa.
+- One or two **stair heads** (a box 2.5 to 3 m high) near the middle, a lift house on taller ones; between them 2 to 6 boxes: air conditioners, tanks, vents; a few dishes and thin masts.
+- **Towers** have few or no solar heaters: machine houses, big air conditioners, a helipad-like empty middle, a high rim.
+- **Malls and halls:** large light roofs with 8 to 12 big machines in a grid and ribs of light strips.
+- **Villas:** hip roofs of orange tiles with flat white parts (stairs, terraces), white pergolas, garden walls of 1.5 to 2 m, a car in front.
+
+## 4. Streets
+
+- **Boulevards:** two lanes each way, a green strip of 3 to 8 m between them with **palms every 8 to 10 m** and low bushes or flowers, light grey double-headed lamps every 25 to 30 m, pavements of brick-red pavers.
+- **Kerbs** are painted blocks: **red and white** round every junction, roundabout and bus stop, **blue and white** along paid parking, bare concrete elsewhere. The paint is fresh and saturated: it is the first thing one recognises.
+- **Side streets:** two or three cars wide between two rows of parked cars; the rows stop at crossings and for trees. Dark round ficus crowns nearly touch across the road.
+- **Cars:** white, silver and grey most of all, then black, a few red and blue ones. Yellow number plates (no readable numbers in the game).
+- Steel bollards at corners, blue and white railings along some pavements, big green bins, thin cables between old houses, yard walls, hedges cut flat.
+- **Crossings** have wide white bars and a strip of studded pavers on both sides.
+
+## 5. Green, sand and sea
+
+- **Crowns cover** 34% of the ground between the houses in the north-east, 28% in the east and in the park, 25% in the south-east, 20% by the towers, 17% near the beach. Lawn is rare (3 to 4%); most open ground is dry
+  grass, pavers and pale earth. With few trees in the game: large crowns, close to houses and along streets, open ground left open.
+- **The park** is a pattern of groves and dry meadows, light curved paths, a round open-air theatre, blue and orange courts.
+- **The beach** is wide (65 to 120 m), flat and nearly empty of plants, darker in a strip of 5 to 8 m at the water, with a walk of light and red pavers behind it and a **red running track** along the boulevard. Low dunes lie between it and the villas in the north.
+- **The sea** breaks in 2 to 4 white lines over the sand bars: turquoise close to the beach, deep blue-green behind.
+
+## 6. What stands where (x, z)
+
+| Place | Around | Houses |
+|---|---|---|
+| Beach, promenade, dunes | from x -220 in the north (z -600) to x -600 at z 170 | kiosks |
+| Villas with tiled roofs | x -150 to 200, z -450 to 80 | 2 and 3 floors, close together, gardens |
+| Old blocks | x 200 to 600, z -600 to 150 | long ones 4 to 6 floors, compact ones 8 to 12 |
+| Coastal park | x -415 to 20, z -70 to 570 | open-air theatre at -131, -2 |
+| Towers by the marina | x -520 to -250, z 180 to 610 | 10 and 22 floors with low row houses between them |
+| Centre | x 60 to 400, z 420 to 680 | towers of 14 to 41 floors, two malls; a round hall and squares at -87, 617 |
+
+Seven roundabouts; the boulevard along the coast runs from north to south through the middle, a second one from the centre to the east.
+
+## 7. How to read `city.json`
+
+- `curbs`: walking along `p`, the raised side is on the **left** (seen from above). The stones hide the step of 0.14 m; `ground.bin` has no wall there.
+- Ground: road and parking 0, everything beside it 0.14, sand 0.14 at its edges, up to 0.5 in the middle and down to -0.3 at the water. Ground goes on under the houses. No triangle crosses a line of the 100 m grid (x and z multiples of 100).
+- `marks`: `heading` is the driving direction (for lines: along the line), `length` along it, `width` across. A row of give-way triangles is one mark.
+- `lanes`: `yield` never forms a circle. It lists lanes that cross or join this one and go first; look back from them for cars on their way there. Each lane has a `next`: nobody has to vanish. Turning places lie outside the square.
+- `props`: lamps, bus stops, signs, bins look at the road; awnings and scaffolds away from their wall; traffic lights at the drivers who wait; benches where a sitting person looks.
+- `trees`: at scale 1 a ficus crown is 7 m wide, broadleaf 6, date palm 7, Washington palm 4, olive 4.6, cypress 1.9, bush and hedge 1.8.

@@ -1,0 +1,383 @@
+import type { Vec3 } from '../contracts.ts'
+import { CLIP, type Crowd, type Person, PROP } from './crowd.ts'
+import type { Life } from './life.ts'
+import type { Rng } from './math.ts'
+import { type Car, KIND, type Traffic } from './traffic.ts'
+import type { Walks } from './walks.ts'
+import type { World } from './world.ts'
+import { flat } from './math.ts'
+
+export interface Band {
+  foot: number
+  /** pickups with two men standing in the bed, and cars like any other with two men inside */
+  pickups: number; cars: number
+  /** 0: they walk in the open and show their weapons; 1: they also hide under trees and in doorways, meet, and run for cover */
+  skill: 0 | 1
+  /** metres around the middle of the mission in which they stay */
+  area: number
+}
+
+/** An armed man's intention. */
+const PATROL = 0, SHADE = 1, DOORWAY = 2, MEET = 3, COVER = 4, CAR = 5
+
+/** What one car with armed men is doing. */
+interface Ride {
+  car: Car; men: Person[]; open: boolean
+  /** when somebody leans out next, and until when he does */
+  next: number; until: number; side: number; shown: number
+  /** when it stops next to let them out; when they are out they come back at `back` */
+  stop: number; out: boolean; back: number
+}
+
+/** directions of the drone's circle that are tried for a clear view */
+const WAYS = 16
+const LOOKS: Vec3[] = Array.from({ length: WAYS }, (_, i) => {
+  const a = (i / WAYS) * Math.PI * 2, r = 1500, h = 1300, d = flat(r, h)
+  return [(Math.cos(a) * r) / d, h / d, (Math.sin(a) * r) / d]
+})
+
+/** The armed men: on patrol, meeting, hiding, in cars. Nothing marks them, but the player always gets a fair chance to see each of them. */
+export class Armed {
+  readonly men: Person[] = []
+  readonly rides: Ride[] = []
+  /** where the drone is: cover means out of its sight */
+  eye: Vec3 = [0, 1300, 1500]
+  /** middle of the mission */
+  x = 0; z = 0
+
+  private crowd: Crowd; private life: Life; private traffic: Traffic; private walks: Walks; private world: World; private rng: Rng
+  private band: Band = { foot: 0, pickups: 0, cars: 0, skill: 0, area: 1e9 }
+  private time = 0
+  /** per man: seconds since he could last be seen from somewhere, and since when he is careful */
+  private hidden = new Map<number, number>()
+  private shows: Uint8Array
+
+  constructor(crowd: Crowd, life: Life, traffic: Traffic, walks: Walks, world: World, rng: Rng) {
+    this.crowd = crowd; this.life = life; this.traffic = traffic; this.walks = walks; this.world = world; this.rng = rng
+    this.shows = new Uint8Array(walks.count).fill(255)
+  }
+
+  /** From how many of the 16 directions a man at this point can be seen, leaves counted as cover. */
+  views(x: number, z: number, y = 1.2, step = 1): number {
+    let n = 0
+    for (let i = 0; i < WAYS; i += step) { const [dx, dy, dz] = LOOKS[i]; if (!this.world.between(x, y, z, x + dx * 260, y + dy * 260, z + dz * 260, true)) n++ }
+    return n
+  }
+
+  private openness(node: number): number {
+    if (this.shows[node] === 255) this.shows[node] = this.views(this.walks.x[node], this.walks.z[node])
+    return this.shows[node]
+  }
+
+  // ------------------------------------------------------------------------------------------ the start
+
+  populate(band: Band, x: number, z: number): void {
+    this.band = band; this.x = x; this.z = z
+    this.come(band)
+  }
+
+  /** More of them, some time later: they come out of houses, and by car from far away. Tells how many. */
+  reinforce(more: { foot: number; pickups: number; cars: number }): number {
+    const before = this.men.length
+    this.come(more)
+    for (const p of this.men.slice(before)) {
+      if (p.car >= 0) continue
+      const doors = this.life.doors.filter((d) => flat(d.x - p.x, d.z - p.z) < 90)
+      if (!doors.length) continue
+      const d = this.rng.pick(doors)
+      p.visible = false; p.doing = 'inside'; p.endX = d.x; p.endZ = d.z; p.x = d.x; p.z = d.z; p.goalIndex = d.node; p.until = this.time + this.rng.range(3, 16)
+    }
+    return this.men.length - before
+  }
+
+  private come(band: { foot: number; pickups: number; cars: number }): void {
+    const { rng } = this, places: [number, number][] = []
+    for (let i = 0; i < band.foot; i++) {
+      let node = -1
+      for (let tries = 0; tries < 400; tries++) {
+        const n = this.anywhere(), nx = this.walks.x[n], nz = this.walks.z[n], apart = tries < 200 ? 110 : 50
+        if (this.openness(n) < 7 - tries / 80 || places.some(([a, b]) => flat(a - nx, b - nz) < apart)) continue
+        node = n
+        break
+      }
+      if (node < 0) node = this.anywhere()
+      places.push([this.walks.x[node], this.walks.z[node]])
+      const p = this.arm(this.walks.x[node], this.walks.z[node])
+      this.patrol(p)
+    }
+    for (let i = 0; i < band.pickups + band.cars; i++) {
+      const open = i < band.pickups, car = this.traffic.create(open ? KIND.pickup : rng.pick([KIND.sedan, KIND.suv, KIND.suv]))
+      car.armed = true; car.keen = 0.82; car.polite = true
+      if (!this.traffic.drop(car, (lane) => this.inArea(lane))) this.traffic.drop(car)
+      const men = [this.arm(car.x, car.z), this.arm(car.x, car.z)]
+      const windows = this.places(car, 'window'), beds = this.places(car, 'bed')
+      men.forEach((p, k) => {
+        this.enter(p, car)
+        if (open) { p.place = beds[k % beds.length] ?? -1; p.visible = true; p.prop = k ? PROP.rifle : rng.pick([PROP.rifle, PROP.machinegun]) } else p.prop = PROP.rifle
+      })
+      this.rides.push({ car, men, open: open || !windows.length, next: rng.range(5, 14), until: 0, side: 0, shown: 0, stop: rng.range(35, 70), out: false, back: 0 })
+    }
+  }
+
+  private inArea(lane: number): boolean {
+    this.traffic.lanes.at(lane, this.traffic.lanes.ways[lane].length / 2)
+    return flat(this.traffic.lanes.x - this.x, this.traffic.lanes.z - this.z) < this.band.area
+  }
+
+  places(car: Car, kind: 'bed' | 'window' | 'seat'): number[] {
+    return this.traffic.placesOf(car).map((p, i) => (p.kind === kind ? i : -1)).filter((i) => i >= 0)
+  }
+
+  private arm(x: number, z: number): Person {
+    const p = this.crowd.add(x, z, true)
+    p.prop = [PROP.rifle, PROP.launcher, PROP.machinegun][this.rng.weighted([78, 11, 11])]
+    this.men.push(p)
+    this.hidden.set(p.id, 0)
+    return p
+  }
+
+  private enter(p: Person, car: Car): void {
+    this.crowd.release(p)
+    p.car = car.id; p.place = -1; p.visible = false; p.doing = 'ride'
+    car.people.push(p.id)
+  }
+
+  private anywhere(): number {
+    const near = (n: number) => flat(this.walks.x[n] - this.x, this.walks.z[n] - this.z) < this.band.area
+    for (let i = 0; i < 40; i++) {
+      // the clever ones stay where people are
+      const n = this.band.skill && this.rng.chance(0.85) ? this.life.somewhere() : this.rng.pick(this.walks.main)
+      if (near(n)) return n
+    }
+    return this.walks.nearest(this.x, this.z, 400)
+  }
+
+  // ------------------------------------------------------------------------------------------ intentions on foot
+
+  private go(p: Person, node: number, goal: number, x?: number, z?: number): boolean {
+    const start = this.life.nodeOf(p), path = start >= 0 && node >= 0 ? this.walks.path(start, node, p.id * 13) : null
+    if (!path) return false
+    p.goal = goal; p.goalIndex = node; p.doing = 'walk'
+    this.crowd.route(p, path, x, z)
+    return true
+  }
+
+  /** Off to somewhere else, on a way where he is seen: the more open of a few. */
+  private patrol(p: Person): void {
+    // the clever ones stay in the crowd they are in, most of the time
+    const start = this.life.nodeOf(p), stays = this.band.skill > 0 && this.rng.chance(0.75), least = stays ? 15 : 45, most = stays ? 80 : 260
+    let best: number[] | null = null, liking = -1
+    for (let tries = 0, found = 0; tries < 24 && found < 4 && start >= 0; tries++) {
+      const node = this.anywhere(), d = flat(this.walks.x[node] - p.x, this.walks.z[node] - p.z)
+      if (d < least || d > (tries < 16 ? most : 260)) continue
+      const path = this.walks.path(start, node, p.id * 13 + tries)
+      if (!path || path.length < 2) continue
+      found++
+      let open = 0
+      for (const n of path) open += this.openness(n)
+      open /= path.length
+      if (open > liking) { liking = open; best = path }
+    }
+    if (!best) { p.doing = 'look'; p.want = 0; p.until = this.time + 3; return }
+    p.goal = PATROL; p.goalIndex = best[best.length - 1]; p.doing = 'walk'
+    this.crowd.route(p, best)
+  }
+
+  /** What to do after arriving. */
+  private choose(p: Person): void {
+    const { rng, walks } = this
+    if (this.band.skill && (this.hidden.get(p.id) ?? 0) < 8) {
+      const plan = rng.weighted([50, 18, 14, 18])
+      if (plan === SHADE) {
+        const spots = walks.near(p.x, p.z, 70).filter((n) => walks.shade[n] && this.openness(n) < 10)
+        if (spots.length && this.go(p, rng.pick(spots), SHADE)) return
+      } else if (plan === DOORWAY) {
+        const doors = this.life.doors.filter((d) => flat(d.x - p.x, d.z - p.z) < 80)
+        if (doors.length) { const d = rng.pick(doors); if (this.go(p, d.node, DOORWAY, d.x, d.z)) return }
+      } else if (plan === MEET) {
+        const other = this.men.find((o) => o !== p && o.alive && o.car < 0 && o.doing === 'walk' && o.goal === PATROL && flat(o.x - p.x, o.z - p.z) < 220)
+        if (other) {
+          const spot = walks.nearest((p.x + other.x) / 2, (p.z + other.z) / 2, 120, (n) => this.openness(n) > 5 && walks.degree(n) > 1)
+          if (spot >= 0 && this.go(p, spot, MEET, walks.x[spot] - 0.6, walks.z[spot])) { this.go(other, spot, MEET, walks.x[spot] + 0.6, walks.z[spot]); return }
+        }
+      }
+    }
+    this.patrol(p)
+  }
+
+  /** Ten times a second for everybody on foot. */
+  think(p: Person): void {
+    const { rng } = this, now = this.time
+    this.watch(p)
+    switch (p.doing) {
+      case 'walk': {
+        const leg = p.leg, run = p.goal === COVER
+        if (this.crowd.follow(p, run ? 3.1 : p.comfort, run)) { this.arrive(p); break }
+        if (p.stuck > 12) { this.patrol(p); break }
+        // at a corner he stops and looks round
+        if (!run && p.goal !== CAR && !p.road && p.leg !== leg && p.leg > 1 && p.zebra < 0 && p.leg < p.path.length && this.walks.degree(p.path[p.leg - 1]) > 2 && now - p.rested > 14 && rng.chance(0.3)) this.lookRound(p, rng.chance(0.22) ? 'aim' : 'look')
+        break
+      }
+      case 'look': case 'aim':
+        if (p.doing === 'look' && rng.chance(0.09)) p.face = p.heading + rng.range(-1.3, 1.3)
+        if (now > p.until) { if (p.leg < p.path.length + (p.end ? 1 : 0)) p.doing = 'walk'; else this.choose(p) }
+        break
+      case 'meet': case 'hide':
+        p.want = 0
+        if (now > p.until) this.choose(p)
+        break
+      case 'inside':
+        if (now > p.until) { p.visible = true; p.x = p.endX; p.z = p.endZ; p.y = this.world.ground.height(p.x, p.z); p.heading = Math.atan2(this.walks.x[p.goalIndex] - p.x, this.walks.z[p.goalIndex] - p.z); this.patrol(p) }
+        break
+      case 'cover':
+        p.want = 0
+        if (now > p.until) this.patrol(p)
+        // the drone has moved on and can see him again: to the other side of the house
+        else if (Math.floor(now * 10) % 10 === 0 && this.inSight(p.x, p.z) && rng.chance(0.5)) this.takeCover(p)
+        break
+    }
+  }
+
+  private lookRound(p: Person, how: 'look' | 'aim'): void {
+    p.doing = how; p.want = 0; p.rested = this.time
+    p.face = p.heading + this.rng.range(-1, 1); p.until = this.time + (how === 'aim' ? this.rng.range(2, 3.5) : this.rng.range(2, 5))
+  }
+
+  private arrive(p: Person): void {
+    const { rng } = this, now = this.time
+    p.want = 0
+    if (p.goal === SHADE) { p.doing = 'hide'; p.until = now + rng.range(8, 18) }
+    else if (p.goal === MEET) { p.doing = 'meet'; p.face = Math.atan2(this.walks.x[p.goalIndex] - p.x, this.walks.z[p.goalIndex] - p.z); p.until = now + rng.range(12, 28) }
+    else if (p.goal === COVER) { p.doing = 'cover'; p.until = now + rng.range(12, 24) }
+    else if (p.goal === DOORWAY) {
+      this.crowd.release(p)
+      p.visible = false; p.doing = 'inside'; p.until = now + rng.range(7, 18)
+    } else if (p.goal === CAR) {
+      const ride = this.rides.find((r) => r.men.includes(p))
+      if (ride && ride.car.mode !== 'wreck' && flat(ride.car.x - p.x, ride.car.z - p.z) < 5) this.enter(p, ride.car)
+      else this.patrol(p)
+    } else if (rng.chance(0.6)) this.lookRound(p, 'look')
+    else this.choose(p)
+  }
+
+  /** Nobody may stay out of sight for long: after 18 seconds he goes to where he can be seen. */
+  private watch(p: Person): void {
+    if (Math.floor(this.time * 10) % 10 !== p.id % 10) return
+    const seen = p.visible && this.views(p.x, p.z, p.y + 1.2, 2) > 0, old = this.hidden.get(p.id) ?? 0
+    this.hidden.set(p.id, seen ? 0 : old + 1)
+    if (seen || old < 18 || p.goal === CAR) return
+    if (p.doing === 'inside') { p.until = 0; return }
+    const spot = this.walks.nearest(p.x, p.z, 90, (n) => this.openness(n) >= 6)
+    if (spot >= 0 && !(p.doing === 'walk' && p.goal === PATROL && p.goalIndex === spot)) this.go(p, spot, PATROL)
+  }
+
+  /** Can the drone see this point now? */
+  private inSight(x: number, z: number): boolean { return !this.world.between(x, 1.2, z, this.eye[0], this.eye[1], this.eye[2], true) }
+
+  private takeCover(p: Person): void {
+    const { walks } = this
+    let best = -1, near = Infinity
+    for (const n of walks.near(p.x, p.z, 95)) {
+      const d = flat(walks.x[n] - p.x, walks.z[n] - p.z)
+      if (d < near && d > 4 && this.openness(n) >= 2 && !this.inSight(walks.x[n], walks.z[n])) { near = d; best = n }
+    }
+    if (best < 0 || !this.go(p, best, COVER)) this.patrol(p)
+  }
+
+  // ------------------------------------------------------------------------------------------ in cars
+
+  step(dt: number): void {
+    this.time += dt
+    for (const r of this.rides) if (r.car.mode === 'drive') this.ride(r)
+  }
+
+  private ride(r: Ride): void {
+    const { rng } = this, now = this.time, { car } = r, men = r.men.filter((p) => p.alive)
+    if (Math.floor(now * 60) % 60 === 0) for (const p of men) if (p.car >= 0) this.hidden.set(p.id, p.visible && this.views(p.x, p.z, p.y + 1, 2) > 0 ? 0 : (this.hidden.get(p.id) ?? 0) + 1)
+    if (!men.length) { this.traffic.hurdles.splice(0, this.traffic.hurdles.length, ...this.traffic.hurdles.filter((h) => h !== car)); car.halt = Math.min(car.halt, now); car.keen = 1.1; return }
+    if (r.out) {
+      if (now > r.back) for (const p of men) if (p.car < 0 && p.goal !== CAR) this.callBack(p, car)
+      if (men.every((p) => p.car === car.id)) this.driveOn(r)
+      else { car.halt = now + 1; if (now > r.back + 45) { r.men = men.filter((p) => p.car === car.id); this.driveOn(r) } }
+      return
+    }
+    if (!r.open) this.lean(r, men)
+    // now and then it stops at the side of the street; from cars like any other the men get out
+    if (now > r.stop && r.until < now) {
+      const w = this.traffic.lanes.ways[car.lane]
+      if (w.kind !== 'lane' || w.length < 45 || car.s < 14 || car.s > w.length - 28 || w.zebras.some((z) => Math.abs(z.s - car.s) < 12) || car.speed > 14) return
+      if (car.halt < now) { car.halt = now + 4; return }
+      if (car.speed > 0.1) { car.halt = now + 1; return }
+      this.traffic.hurdles.push(car)
+      if (r.open || !this.getOut(r, men)) { car.halt = now + rng.range(8, 14); r.out = true; r.back = car.halt - 1 }
+    }
+  }
+
+  private driveOn(r: Ride): void {
+    const { hurdles } = this.traffic, i = hurdles.indexOf(r.car)
+    if (i >= 0) hurdles.splice(i, 1)
+    r.out = false; r.car.halt = this.time + (r.open ? 0.5 : 2); r.stop = this.time + this.rng.range(45, 90); r.next = this.time + this.rng.range(6, 14)
+  }
+
+  /** Every 10 to 15 seconds one of them leans out of a rear window with his rifle, in turns, and best where he can be seen. */
+  private lean(r: Ride, men: Person[]): void {
+    const { rng } = this, now = this.time, windows = this.places(r.car, 'window')
+    if (r.until > 0) {
+      if (now < r.until) return
+      for (const p of men) { p.visible = false; p.place = -1 }
+      r.until = 0; r.next = now + rng.range(7, 11)
+      return
+    }
+    if (now < r.next || !windows.length) return
+    // who has been inside for longest is next
+    const p = men.reduce((a, b) => ((this.hidden.get(b.id) ?? 0) > (this.hidden.get(a.id) ?? 0) ? b : a)), views = this.views(r.car.x, r.car.z, 1.6, 2)
+    if (views < ((this.hidden.get(p.id) ?? 0) > 20 ? 1 : 4)) return
+    p.place = windows[r.side++ % windows.length]; p.visible = true; p.clip = CLIP.leanWindow; p.phase = 0
+    r.until = now + rng.range(3.5, 6)
+  }
+
+  /** They get out, walk a little, and come back. */
+  private getOut(r: Ride, men: Person[]): boolean {
+    const { rng, walks } = this, { car } = r, s = Math.sin(car.heading), k = Math.cos(car.heading), right = car.width / 2 + 0.45
+    const x = car.x - k * right, z = car.z + s * right, start = walks.nearest(x, z, 16)
+    if (start < 0) return false
+    const goals = walks.near(x, z, 60).filter((n) => flat(walks.x[n] - x, walks.z[n] - z) > 18 && this.openness(n) >= 6)
+    if (!goals.length) return false
+    const goal = rng.pick(goals)
+    men.forEach((p, i) => {
+      this.life.leaveCar(p, x - s * (i * 1.3 - 0.4), z - k * (i * 1.3 - 0.4))
+      p.side = 0.2 + i * 0.7
+      if (!this.go(p, goal, PATROL)) this.patrol(p)
+    })
+    car.people = car.people.filter((id) => !men.some((p) => p.id === id))
+    r.out = true; r.back = this.time + rng.range(26, 45)
+    return true
+  }
+
+  private callBack(p: Person, car: Car): void {
+    const s = Math.sin(car.heading), k = Math.cos(car.heading), right = car.width / 2 + 0.5, x = car.x - k * right, z = car.z + s * right
+    if (!this.go(p, this.walks.nearest(x, z, 16), CAR, x, z)) p.goal = PATROL
+  }
+
+  // ------------------------------------------------------------------------------------------ after an explosion
+
+  fright(x: number, z: number): void {
+    const { rng } = this
+    for (const p of this.men) {
+      const d = flat(p.x - x, p.z - z)
+      if (!p.alive || p.car >= 0 || !p.visible || d > 150) continue
+      if (this.band.skill) this.takeCover(p)
+      else if (p.doing === 'walk') { this.lookRound(p, 'look'); p.face = Math.atan2(x - p.x, z - p.z); p.until = this.time + rng.range(2, 4) }
+    }
+    if (this.band.skill) for (const r of this.rides) if (flat(r.car.x - x, r.car.z - z) < 150) { r.car.halt = Math.min(r.car.halt, this.time); r.car.keen = 1.2; r.stop = this.time + rng.range(40, 60) }
+  }
+
+  /** His car is gone: he stays on foot. */
+  onFoot(p: Person): void { if (p.alive && p.car < 0 && p.goal === CAR) this.patrol(p) }
+
+  /** Can he be seen well from this side: in the open, not under leaves, not from behind a wall? */
+  static seen(world: World, p: Person, from: Vec3): boolean {
+    return p.alive && p.visible && !world.between(p.x, p.y + 1.2, p.z, from[0], from[1], from[2], true)
+  }
+}
+

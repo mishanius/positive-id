@@ -1,0 +1,79 @@
+/** The sea: slow swell, foam where it breaks on the beach, the sun's glitter; a calm cool plain for the thermal camera. */
+import * as THREE from 'three'
+import type { CityData } from '../contracts.ts'
+import { surfaceMaterial } from './surface.ts'
+
+/** the coast runs north to south: one position of the shore for every metre or so along it is enough */
+const SAMPLES = 2048, REACH = 3400
+
+function shoreOf(position: Float32Array, index: Uint32Array): THREE.DataTexture {
+  const x = new Float32Array(SAMPLES).fill(-1e5), at = (z: number) => ((z + REACH) / (2 * REACH)) * SAMPLES - 0.5
+  for (let t = 0; t < index.length; t += 3) for (let e = 0; e < 3; e++) {
+    let a = index[t + e]! * 3, b = index[t + ((e + 1) % 3)]! * 3
+    if (position[a + 2]! > position[b + 2]!) [a, b] = [b, a]
+    const za = at(position[a + 2]!), zb = at(position[b + 2]!)
+    for (let i = Math.max(0, Math.ceil(za)); i <= Math.min(SAMPLES - 1, Math.floor(zb)); i++) {
+      const k = zb > za ? (i - za) / (zb - za) : 0
+      x[i] = Math.max(x[i]!, position[a]! + (position[b]! - position[a]!) * k)
+    }
+  }
+  const texture = new THREE.DataTexture(x, SAMPLES, 1, THREE.RedFormat, THREE.FloatType)
+  texture.minFilter = texture.magFilter = THREE.NearestFilter
+  texture.needsUpdate = true
+  return texture
+}
+
+export class Water {
+  private constructor(readonly object: THREE.Object3D) {}
+
+  static async load(data: CityData, base: string): Promise<Water | null> {
+    const layer = data.ground?.find((g) => g.layer === 'water')
+    if (!layer) return null
+    const file = await (await fetch(`${base}world/ground.bin`)).arrayBuffer()
+    const position = new Float32Array(file, layer.vertexByte, layer.vertices * 3), index = new Uint32Array(file, layer.indexByte, layer.indices)
+    const geometry = new THREE.BufferGeometry()
+    geometry.setAttribute('position', new THREE.BufferAttribute(position, 3))
+    geometry.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(position.length).map((_, i) => (i % 3 === 1 ? 1 : 0)), 3))
+    geometry.setIndex(new THREE.BufferAttribute(index, 1))
+    const { material } = surfaceMaterial({
+      name: 'sea', world: true, uniforms: { tShore: { value: shoreOf(position, index) } },
+      fragmentHead: /* glsl */ `
+        uniform sampler2D tShore;
+        float shoreX(float z) { float k = clamp((z + ${REACH}.) / ${2 * REACH}. * ${SAMPLES}. - .5, 0., ${SAMPLES - 1}.), f = fract(k); int i = int(k); return mix(texelFetch(tShore, ivec2(i, 0), 0).r, texelFetch(tShore, ivec2(min(i + 1, ${SAMPLES - 1}), 0), 0).r, f); }
+        /* slope of a train of waves: direction, length in metres, height in metres */
+        vec2 wave(vec2 p, vec2 d, float l, float h, float bend) { float k = 6.2831853 / l, a = dot(p, d) * k - sqrt(9.81 * k) * sfTime + bend; return d * k * h * cos(a) * exp(sin(a) - 1.); }`,
+      surface: /* glsl */ `
+        vec2 p = vWorld.xz; float shore = shoreX(p.y), slant = shoreX(p.y + 12.) - shoreX(p.y - 12.), off = (shore - p.x) / sqrt(1. + slant * slant / 576.); // metres from the beach
+        vec2 bent = p + (vec2(sfNoise(p * .011), sfNoise(p * .011 + 50.)) - .5) * 46.; float deep = smoothstep(0., 190., off);
+        // two long trains of swell from the west; everything shorter is irregular, or a pattern shows from above. What is finer than a pixel becomes roughness
+        vec2 g = vec2(0.); float lost = 0.;
+        for (int i = 0; i < 2; i++) { float fi = float(i), l = 38. - 15. * fi, seen = smoothstep(.3, .1, sfPixel / l), group = .3 + 1.2 * sfNoise(p * .008 + fi * 31. + sfTime * .015); g += wave(bent, vec2(cos(.15 + .5 * fi), sin(.15 + .5 * fi)), l, .2 * group, fi * 2.) * seen; }
+        float l = 13., steep = .085;
+        for (int i = 0; i < 5; i++) {
+          float turn = .1 + .7 * sin(float(i) * 2.4), seen = smoothstep(.34, .1, sfPixel / l); vec2 d = vec2(cos(turn), sin(turn));
+          if (seen > 0.) { vec2 q = vec2(dot(bent, d) - sfTime * sqrt(1.56 * l), dot(bent, vec2(-d.y, d.x)) * .38) / l + float(i) * 13.7; float n0 = sfNoise(q); g += (d * (sfNoise(q + vec2(.16, 0.)) - n0) + vec2(-d.y, d.x) * .4 * (sfNoise(q + vec2(0., .16)) - n0)) * steep * 9. * seen; }
+          lost += steep * steep * (1. - seen); l *= .48; steep *= .93;
+        }
+        g *= mix(1., .5, smoothstep(.42, .7, sfFbm(p * .006 + sfTime * .003))); // calmer lanes in the wind
+        s.normal = normalize(vec3(-g.x, 1., -g.y)); s.roughness = clamp(sqrt(sqrt(.0004 + lost * .55)), .05, .5);
+        // sand shines through where it is shallow, and clouds of it hang in the water
+        float cloud = sfFbm(p * .012 + 3.), reef = smoothstep(.52, .68, sfFbm(vec2(p.x * .022, p.y * .011) + 70.)) * smoothstep(20., 60., off) * smoothstep(420., 160., off), silt = sfFbm(vec2(p.x * .03, p.y * .008) + 20.); vec3 shallow = vec3(.105, .155, .14), mid = vec3(.03, .085, .095), sea = vec3(.008, .034, .05);
+        s.albedo = mix(mix(shallow, mid, smoothstep(6., 60., off + 40. * (silt - .5))), sea, clamp(deep * 1.3 - .1 + .5 * (cloud - .5), 0., 1.)) * (.85 + .3 * cloud) * (1. - .45 * reef);
+        // breakers: three uneven lines that start, run up the beach and die out; the foam behind them is torn into lace
+        float tear = sfFbm(p * vec2(.42, .2) + vec2(sfTime * .1, 0.)), lace = 1. - abs(2. * sfFbm(p * mix(.75, .3, smoothstep(.06, .3, sfPixel)) + vec2(sfTime * .12, 0.)) - 1.), foam = 0.;
+        for (int j = 0; j < 3; j++) {
+          float fj = float(j), z = p.y + fj * 91., way = fract(sfTime * (.085 + .012 * fj) + sfNoise(vec2(z * .009, fj * 5.)) * 2.7), here = 9. + 21. * fj + 16. * (sfNoise(vec2(z * .013, fj * 7. + sfTime * .015)) - .5) + 13. * (1. - way) + 3. * (tear - .5);
+          float behind = off - here, some = smoothstep(.4, .62, sfNoise(vec2(z * .019 - sfTime * .02, fj * 13.)) + .12 * (1. - fj)) * smoothstep(0., .18, way) * smoothstep(1., .7, way);
+          foam = max(foam, some * smoothstep(-.35, .15, behind) * max(smoothstep(.8 + 2.2 * sfNoise(vec2(z * .05, fj * 3.)), .1, behind) * (.5 + .5 * tear), smoothstep(13., 1., behind) * smoothstep(.66, .92, lace) * .8));
+        }
+        float wash = 1.4 + 2.4 * sin(sfTime * .38 + 7. * sfNoise(vec2(p.y * .02, 1.))) + 2. * tear; foam = max(foam, smoothstep(1., .15, abs(off - wash - 1.)) * .75);
+        foam = max(foam, .5 * smoothstep(.8, .95, lace) * smoothstep(48., 6., off));
+        foam *= .88; float bubbles = mix(1., .55 + .7 * sfNoise(p * 14.), smoothstep(.1, .02, sfPixel)); foam = clamp(foam * bubbles, 0., 1.);
+        s.albedo = mix(s.albedo, vec3(.6, .63, .63), foam); s.roughness = mix(s.roughness, .8, foam); s.normal = normalize(mix(s.normal, vNormal, foam * .6));
+        s.sunWarm = 0.; s.mirror = mix(.34, .08, foam); s.heat = mix(-.5, -1.4, foam) + .5 * (cloud - .5) + .5 * smoothstep(80., 0., off);`,
+    })
+    const mesh = new THREE.Mesh(geometry, material)
+    mesh.frustumCulled = false
+    return new Water(mesh)
+  }
+}

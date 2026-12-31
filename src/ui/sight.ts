@@ -1,0 +1,107 @@
+import type { HudState } from '../contracts.ts'
+import { clamp, draw, el, flag, put } from './dom.ts'
+import { tick } from './glyphs.ts'
+
+/** Seconds a missile flies, the whole turn of the ring. */
+const FLIGHT = 10
+const quick = (t: number): number => 1 - (1 - clamp(t, 0, 1)) ** 4
+
+/**
+ * The middle of the picture: the open cross, the gate of four corners round the target, the ring of the flight, and the
+ * few words around them. Everything that moves here is moved by a transform, so nothing is painted again while playing.
+ */
+export class Sight {
+  readonly root = el('div.sight')
+  private arms = [0, 90, 180, 270].map((turn) => {
+    const a = draw('0 0 14 40', '<path d="M7 0V40M4 13H10M4 26H10" class="ink"/><path d="M7 0V40M4 13H10M4 26H10" class="line"/>', 'arm')
+    a.dataset.turn = String(turn)
+    return a
+  })
+  private pip = el('i.pip')
+  private corners = [[1, 1], [-1, 1], [-1, -1], [1, -1]].map(() => draw('0 0 20 20', '<path d="M0 17V0H17" class="ink"/><path d="M0 17V0H17" class="line"/>', 'corner'))
+  private gate = el('div.gate', ...this.corners)
+  private arc: SVGPathElement
+  private ring = draw('-52 -52 104 104', '<circle r="48" class="ink"/><circle r="48" class="faint"/><path d="M0-48A48 48 0 0 1 0 48A48 48 0 0 1 0-48" class="arc" pathLength="100"/>', 'ring')
+  private sure = el('p.sure', tick(), 'WEAPON CONFIRMED')
+  private laser = el('p.laser')
+  private message = el('p.message')
+
+  private w = 1; private h = 1; private dpr = 1
+  /** size of the cross against a phone, and how far its arms stand off the middle */
+  private k = 1; private gap = -1
+  private box = { x: 0.5, y: 0.5, w: 0, h: 0 }
+  private lock: HudState['lock']['state'] = 'off'
+  private moved = 1
+  private shut = -1
+  private calm = matchMedia('(prefers-reduced-motion: reduce)')
+
+  constructor() {
+    this.root.append(this.gate, ...this.arms, this.pip, this.ring, this.sure, this.laser, this.message)
+    this.arc = this.ring.querySelector('.arc')!
+    this.message.setAttribute('role', 'status')
+  }
+
+  size(w: number, h: number, dpr: number): void {
+    this.w = w; this.h = h; this.dpr = dpr; this.gap = -1
+    this.k = clamp((Math.min(w, h) / 390) ** 0.65, 0.9, 3.2)
+    // on a coarse screen a line of one pixel is only sharp when it lies on a pixel, not between two
+    const half = dpr === 1 ? 0.5 : 0
+    this.root.style.setProperty('--k', this.k.toFixed(3))
+    this.root.style.setProperty('--x', `${this.snap(w / 2) + half}px`)
+    this.root.style.setProperty('--y', `${this.snap(h / 2) + half}px`)
+  }
+
+  private snap(v: number): number { return Math.round(v * this.dpr) / this.dpr }
+
+  /** Every picture. `near` is 0 for the widest view and 1 for the narrowest. */
+  frame(s: HudState, near: number, dt: number): void {
+    // the arms open as the picture gets closer, so that they never lie on the hands of the person in the middle
+    const gap = this.snap(this.k * (9 + 25 * near))
+    if (gap !== this.gap) {
+      this.gap = gap
+      for (const a of this.arms) a.style.transform = `rotate(${a.dataset.turn}deg) translate(-50%, ${gap}px)`
+      flag(this.root, 'near', near > 0.6)
+    }
+    this.follow(s.lock, dt)
+    const flying = s.missiles.inFlight
+    if (flying || this.shut >= 0) {
+      const done = flying ? clamp(1 - s.missiles.tgo / FLIGHT, 0, 1) : 1, shut = Math.round(done * 200) / 2
+      if (shut !== this.shut) { this.arc.setAttribute('stroke-dasharray', `${shut} 200`); this.shut = shut }
+      if (!flying) this.shut = -1
+    }
+  }
+
+  private follow(l: HudState['lock'], dt: number): void {
+    const held = l.state === 'locked' || l.state === 'blocked'
+    if (l.state !== this.lock) {
+      if (held !== (this.lock === 'locked' || this.lock === 'blocked')) this.moved = 0
+      this.gate.dataset.state = this.lock = l.state
+    }
+    if (held) this.box = { x: l.x, y: l.y, w: l.w, h: l.h }
+    else if (this.moved >= 1) return
+    this.moved = Math.min(1, this.moved + dt / (held ? 0.19 : 0.26))
+    const e = quick(this.moved), still = this.calm.matches
+    const scale = still ? 1 : held ? 1.9 - 0.9 * e : 1 + 0.35 * e
+    const pad = 2 * this.k, least = 46 * this.k
+    const w = (Math.max(least, this.box.w * this.w + pad * 2) * scale) / 2, h = (Math.max(least, this.box.h * this.h + pad * 2) * scale) / 2
+    const x = this.box.x * this.w, y = this.box.y * this.h
+    const a = this.snap(x - w), b = this.snap(x + w), c = this.snap(y - h), d = this.snap(y + h)
+    const place = [[a, c, 1, 1], [b, c, -1, 1], [b, d, -1, -1], [a, d, 1, -1]]
+    this.corners.forEach((q, i) => { const [px, py, sx, sy] = place[i]; q.style.transform = `translate(${px}px, ${py}px) scale(${sx}, ${sy})` })
+    this.gate.style.opacity = (held ? e : 1 - e).toFixed(2)
+  }
+
+  /** Words and colours, a few times a second. */
+  words(s: HudState): void {
+    flag(this.root, 'flying', s.missiles.inFlight)
+    flag(this.root, 'on', s.laser.on)
+    flag(this.root, 'off', s.laser.blocked)
+    flag(this.root, 'sure', !!s.confirmed)
+    if (s.laser.on) put(this.laser, s.laser.blocked ? 'LASER BLOCKED' : 'LASER ON: HOLD THE CROSS')
+    const m = s.messages.reduce<HudState['messages'][number] | null>((a, b) => (!a || b.age < a.age ? b : a), null)
+    // the confirmation has its own place at the cross
+    const show = !!m && m.age < 1.8 + m.text.length * 0.05 && m.text.toUpperCase() !== 'WEAPON CONFIRMED'
+    if (show) { put(this.message, m.text); if (this.message.dataset.tone !== m.tone) this.message.dataset.tone = m.tone }
+    flag(this.message, 'show', show)
+  }
+}

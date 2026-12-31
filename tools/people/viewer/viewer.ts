@@ -1,0 +1,86 @@
+/**
+ * Shows people as the drone sees them. One finished picture for each address:
+ *   ?who=walk:rifle:0,idle:umbrella:2   clip : thing : avatar : seed : seconds, from left to right (everything after the clip may be left out)
+ *   &px=130     height of a standing person in pixels     &gap=1.6  metres between them   &row=8  people in one row
+ *   &down=45    how steeply the camera looks down          &turn=30  which way they face, degrees; `each` turns them all round
+ *   &mode=day|whot|bhot   &time=noon|morning|…   &phone=1   &many=300  a crowd to measure the speed
+ */
+import * as THREE from 'three'
+import { CARRIED, CLIPS, type Carried, type CityData, type Clip, type CrowdState, type FrameState, type SensorMode, type TimeOfDay, type TrafficState } from '../../../src/contracts.ts'
+import { Crowd } from '../../../src/view/people/crowd.ts'
+import { surfaceMaterial } from '../../../src/view/surface.ts'
+import { GameView } from '../../../src/view/view.ts'
+
+const q = new URLSearchParams(location.search), num = (k: string, d: number) => (q.has(k) ? Number(q.get(k)) : d)
+const N = 512, f32 = () => new Float32Array(N), u8 = () => new Uint8Array(N)
+const crowd: CrowdState = { count: 0, x: f32(), y: f32(), z: f32(), heading: f32(), clip: u8(), phase: f32(), avatar: u8(), seed: f32(), prop: u8(), visible: u8().fill(1), alive: u8().fill(1) }
+const traffic: TrafficState = { count: 0, x: f32(), y: f32(), z: f32(), heading: f32(), kind: u8(), colour: new Uint32Array(N), speed: f32(), steer: f32(), roll: f32(), heat: f32(), braking: u8(), wrecked: u8() }
+
+function people(from: number): void {
+  const list = (q.get('who') ?? 'walk').split(','), row = num('row', 8), gap = num('gap', 1.6), rows = Math.ceil(list.length / row), turn = q.get('turn') ?? '0'
+  // the camera stands in the south for from=0, so "right" on the picture is east
+  const right = [Math.cos(from), -Math.sin(from)] as const, away = [-Math.sin(from), -Math.cos(from)] as const
+  list.forEach((text, i) => {
+    const [clip, thing, avatar, seed, phase] = text.split(':'), u = ((i % row) - (Math.min(row, list.length) - 1) / 2) * gap, v = ((rows - 1) / 2 - Math.floor(i / row)) * num('deep', 2.6)
+    crowd.x[i] = right[0] * u + away[0] * v; crowd.z[i] = right[1] * u + away[1] * v
+    // 0 looks at the camera
+    crowd.heading[i] = from + ((turn === 'each' ? (i * 360) / list.length : Number(turn)) * Math.PI) / 180
+    crowd.clip[i] = CLIPS.indexOf(clip as Clip); crowd.prop[i] = Math.max(CARRIED.indexOf((thing || 'none') as Carried), 0)
+    crowd.avatar[i] = Number(avatar || 0); crowd.seed[i] = Number(seed || ((i * 0.377 + 0.13) % 1)); crowd.phase[i] = Number(phase || num('t', 0.3))
+  })
+  crowd.count = list.length
+}
+
+function many(n: number, avatars: number): void {
+  let s = 5
+  const r = () => (s = (s * 16807) % 2147483647) / 2147483647
+  for (let i = 0; i < n; i++) {
+    crowd.x[i] = (r() - 0.5) * num('wide', 200); crowd.z[i] = (r() - 0.5) * num('wide', 200); crowd.heading[i] = r() * 6.28
+    crowd.clip[i] = Math.floor(r() * 8); crowd.prop[i] = r() < 0.4 ? Math.floor(r() * CARRIED.length) : 0; crowd.avatar[i] = Math.floor(r() * avatars); crowd.seed[i] = r(); crowd.phase[i] = r() * 3
+  }
+  crowd.count = n
+}
+
+async function main(): Promise<void> {
+  const canvas = document.querySelector('canvas')!, errors: string[] = []
+  const ground = surfaceMaterial({
+    name: 'test ground',
+    surface: `vec2 t = vWorld.xz / vec2(.2, .1); t.x += .5 * mod(floor(t.y), 2.); vec2 f = fract(t); float joint = smoothstep(.0, .06, min(f.x, 1. - f.x)) * smoothstep(0., .12, min(f.y, 1. - f.y));
+      s.albedo = vec3(.33, .31, .28) * (.82 + .3 * sfHash(floor(t)) * smoothstep(.09, .02, sfPixel)) * (.8 + .35 * sfFbm(vWorld.xz * .7)) * mix(1., mix(.6, 1., joint), smoothstep(.06, .015, sfPixel));
+      s.sunWarm = 11.; s.roughness = .9;`,
+  })
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000).rotateX(-Math.PI / 2), ground.material)
+  floor.customDepthMaterial = ground.depth
+  let all!: Crowd, spent = 0, times = 0
+  const view = new GameView(async () => {
+    all = await Crowd.load('./', { phone: q.has('phone') })
+    return {
+      objects: [floor, all.object],
+      update: (frame, camera, ppm) => { const t = performance.now(); all.update(frame.crowd, camera, ppm); spent += performance.now() - t; times++ },
+    }
+  })
+  view.still = true
+  view.resize(innerWidth, innerHeight, num('dpr', 1))
+  view.setQuality((q.get('quality') as 'high') ?? 'high')
+  await view.init(canvas, {} as CityData, () => {})
+  view.renderer.debug.onShaderError = (gl, program, vs, fs) => { errors.push(`${gl.getProgramInfoLog(program)}\n${gl.getShaderInfoLog(vs)}\n${gl.getShaderInfoLog(fs)}`) }
+  view.renderer.setSize(Math.round(innerWidth * num('dpr', 1)), Math.round(innerHeight * num('dpr', 1)), false)
+  const from = (num('from', 0) * Math.PI) / 180, down = (num('down', 45) * Math.PI) / 180, range = num('range', 1650), tall = innerHeight * num('dpr', 1)
+  if (q.has('many')) many(num('many', 300), num('avatars', 4))
+  else people(from)
+  const fov = (2 * Math.atan(tall / 2 / (num('px', 130) / 1.75) / range) * 180) / Math.PI, y = num('y', 0.85)
+  const frame: FrameState = {
+    time: 3, timeOfDay: (q.get('time') as TimeOfDay) ?? 'noon', crowd, traffic, events: [],
+    camera: { position: [Math.sin(from) * Math.cos(down) * range, y + Math.sin(down) * range, Math.cos(from) * Math.cos(down) * range], target: [0, y, 0], fov, mode: (q.get('mode') as SensorMode) ?? 'day' },
+    missile: { active: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, tgo: 0 }, laser: { on: false, x: 0, y: 0, z: 0 },
+  }
+  const gl = view.renderer.getContext(), px = new Uint8Array(4), look = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px)
+  view.draw(frame, 0.016); look()
+  spent = times = 0
+  const t0 = performance.now(), n = num('n', 6)
+  for (let i = 0; i < n; i++) { frame.time += 0.016; for (let k = 0; k < crowd.count; k++) crowd.phase[k]! += q.has('many') ? 0.016 : 0; view.draw(frame, 0.016) }
+  look()
+  const wall = performance.now() - t0
+  Object.assign(window, { result: { ms: +(wall / n).toFixed(1), update: +(spent / times).toFixed(3), fov: +fov.toFixed(3), ...view.stats(), errors, gl: gl.getError() } })
+}
+main().catch((e: Error) => Object.assign(window, { result: { failed: e.stack } }))

@@ -1,0 +1,144 @@
+"""What lies where: the shapes of streets, pavements, paths, lawns and sand, inside the square and in the scenery."""
+import math
+
+import shapely
+from shapely.geometry import Polygon, box
+
+import crossings
+import lanes
+import parking
+import roads
+from geo import CLOSE, NEAR, areas, polygons, sea, union, ways
+
+WORLD = box(-15000, -15000, 15000, 15000)
+FOOT = {'footway': 2.4, 'path': 2.0, 'pedestrian': 6.0, 'steps': 3.0, 'cycleway': 2.6, 'corridor': 2.4}
+FAR_ROADS = NEAR + 2300.0
+
+
+def width_of_pavement(road: roads.Road) -> float:
+    if road.ring or road.rank >= 5:
+        return 3.6
+    return {3: 2.8, 2: 2.0}.get(road.rank, 3.0)
+
+
+class Layout:
+    def __init__(self, net: roads.Net, houses: list):
+        self.net, self.houses = net, houses
+        self.water = sea()
+        self.far_roads = [r for r in roads.load(FAR_ROADS) if not r.aisle and (r.rank >= 2 or r.line.length > 90)]
+        near = [h for h in houses if h.near]
+        self.walls = union([h.p for h in near])
+        frame = CLOSE.buffer(60)
+        land = [a for a in areas('land') if a.shape.intersects(frame)]
+        pick = lambda test: union([a.shape for a in land if test(a)]).buffer(0)
+        streets = [r for r in net.roads if r.rank >= 2]
+        off_walls = self.walls.buffer(0.3, join_style='mitre')
+
+        # ---- carriageways, the green between them, crossings, lanes
+        street = roads.asphalt(net, NEAR + 60, True).difference(off_walls)
+        islands = self.find_islands(street)
+        self.crossings = crossings.find(net, street, islands, self.walls)
+        self.lanes = lanes.build(net, lambda r: r.rank >= 2, self.walls, self.crossings)
+        turning = union([l.line.buffer(2.3) for l in self.lanes if l.uturn])
+        self.street = union([street, turning])
+        self.islands = islands.difference(turning)
+
+        # ---- bays, then the pavement behind them
+        drive_lines = union([r.line for r in net.roads if r.rank == 1])
+        self.bays = parking.on_streets(net, self.street, drive_lines, self.walls, self.crossings, self.islands)
+        self.strips = union([b.rect.buffer(0.02, join_style='mitre') for b in self.bays]).difference(self.street)
+        self.low = union([self.street, self.strips])
+        behind = union([roads.strip(r, width_of_pavement(r)) for r in streets] + [b.rect.buffer(2.4, quad_segs=3) for b in self.bays])
+        self.pavement = behind.buffer(4, quad_segs=6).buffer(-4, quad_segs=6).difference(union([self.low, self.islands]))
+        self.drives = union([p for p in polygons(roads.asphalt(net, NEAR + 60, False).difference(union([off_walls, self.low, self.pavement])))
+                             if p.area > 8])
+        self.asphalt = union([self.street, self.drives])
+        self.lots = pick(lambda a: a['amenity'] == 'parking' and a['parking'] not in ('underground', 'multi-storey')
+                         ).difference(union([self.walls.buffer(1.5, join_style='mitre'), self.asphalt, self.pavement, self.strips]))
+        self.lots = union([p for p in polygons(self.lots.buffer(-0.5).buffer(0.5)) if p.area > 30])
+        self.rows = parking.in_lots(net, self.lots, self.low, self.walls, self.pavement)
+        self.lots = union([self.lots] + [b.rect for b in self.rows]).difference(self.asphalt)
+
+        # ---- people's places
+        self.beach = pick(lambda a: a['natural'] in ('beach', 'sand')).difference(self.water)
+        self.court = pick(lambda a: a['leisure'] == 'pitch' and (a['sport'] or '') not in ('soccer',) and a.shape.area < 2500)
+        self.field = pick(lambda a: a['leisure'] == 'pitch' and ((a['sport'] or '') == 'soccer' or a.shape.area >= 2500))
+        self.playground = pick(lambda a: a['leisure'] == 'playground')
+        foot = [w for w in ways('highways') if w['highway'] in FOOT and w.shape.intersects(frame) and w['area'] != 'yes'
+                and w['footway'] not in ('sidewalk', 'crossing', 'traffic_island') and not (w['tunnel'] or w['bridge'])]
+        self.foot = [f for f in foot if f['surface'] not in ('sand', 'dirt', 'unpaved', 'ground')]
+        self.trails = [f for f in foot if f not in self.foot]
+        self.promenade = union([f.shape.buffer(3.4) for f in self.foot if f['highway'] == 'pedestrian' and f.shape.distance(self.beach) < 60])
+        self.path = union([f.shape.buffer(FOOT[f['highway']] / 2, quad_segs=4) for f in self.foot])
+        square = [w for w in areas('highways') if w['highway'] in ('pedestrian', 'footway')] + [a for a in land if a['place'] == 'square']
+        self.plaza = union([a.shape for a in square] + [self.promenade]
+                           + [h.p.buffer(7, join_style='mitre') for h in near if h.kind == 'commercial'])
+
+        # ---- the rest
+        self.park = pick(lambda a: a['leisure'] in ('park', 'garden', 'dog_park') or a['landuse'] in ('grass', 'recreation_ground', 'village_green'))
+        self.school = pick(lambda a: a['amenity'] in ('school', 'kindergarten'))
+        self.apron = union([h.p.buffer(1.6, join_style='mitre') for h in near])
+        homes = [h for h in near if h.kind in ('slab', 'tower', 'villa')]
+        self.garden = union([h.p.buffer(16) for h in homes]).buffer(8).buffer(-8)
+        self.door_paths = Polygon()
+
+    def find_islands(self, street):
+        """Kerbed ground closed in by carriageways, without a house on it."""
+        out = []
+        for p in polygons(street):
+            for ring in p.interiors:
+                h = Polygon(ring)
+                if h.area < 9000 and not h.intersects(self.walls) and (2 * h.area / h.length < 13 or h.area < 1300):
+                    out.append(h)
+        return union(out)
+
+    def near(self) -> list:
+        thin = union([m for m in polygons(self.islands) if 2 * m.area / m.length < 1.9])
+        return [
+            ('pavement', self.walls),
+            ('water', self.water),
+            ('asphalt', self.asphalt),
+            ('parking', union([self.strips, self.lots])),
+            ('pavement', thin),
+            ('grass', self.islands.buffer(-0.45)),
+            ('pavement', self.islands),
+            ('court', self.court),
+            ('playground', self.playground),
+            ('plaza', self.promenade),
+            ('pavement', self.pavement),
+            ('plaza', self.plaza),
+            ('path', union([self.path, self.door_paths])),
+            ('pavement', self.apron),
+            ('sand', self.beach),
+            ('grass', union([self.park, self.field, self.garden])),
+            ('plaza', self.school),
+            ('soil', CLOSE),
+        ]
+
+    def scenery(self) -> list:
+        """Outside: the same idea with fewer corners."""
+        frame = box(-FAR_ROADS, -FAR_ROADS, FAR_ROADS, FAR_ROADS)
+        ring = frame.difference(CLOSE)
+        easy = lambda s, t=1.5: s.simplify(t)
+        far_roads = self.far_roads
+        asphalt = easy(union([r.line.simplify(0.8).buffer(r.width / 2 + 0.4, quad_segs=2) for r in far_roads]), 0.7)
+        land = areas('land')
+        pick = lambda test, t=2.0: easy(union([a.shape for a in land if test(a)]).buffer(0), t)
+        homes = union([h.p.buffer(9, join_style='mitre') for h in self.houses if not h.near])
+        paved = easy(union([r.line.simplify(0.8).buffer(r.width / 2 + 3.4, quad_segs=2) for r in far_roads if r.rank >= 2]), 0.9)
+        water = union([self.water] + [a.shape for a in land if a['natural'] == 'water'])
+        piers = union([w.shape.buffer(5, cap_style='flat') for w in ways('land') if w['man_made'] in ('pier', 'breakwater')]
+                      + [a.shape for a in land if a['man_made'] in ('breakwater', 'pier')])
+        return [
+            ('plaza', easy(piers, 0.8)),
+            ('water', easy(water, 1.0)),
+            ('asphalt', asphalt),
+            ('parking', pick(lambda a: a['amenity'] == 'parking' and a['parking'] not in ('underground', 'multi-storey'))),
+            ('pavement', paved),
+            ('grass', pick(lambda a: a['leisure'] in ('park', 'garden', 'pitch') or a['landuse'] in ('grass', 'orchard', 'cemetery', 'forest'))),
+            ('sand', pick(lambda a: a['natural'] in ('beach', 'sand'), 4.0)),
+            ('pavement', easy(union([a.shape for a in land if a['landuse'] in ('industrial', 'port', 'container_terminal')]), 2.0)),
+            ('grass', easy(homes.buffer(6).buffer(-6), 2.0).intersection(ring)),
+            ('grass', pick(lambda a: a['landuse'] in ('farmland', 'meadow'), 4.0)),
+            ('soil', WORLD),
+        ]

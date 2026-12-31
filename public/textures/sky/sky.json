@@ -1,0 +1,24 @@
+{
+ "clear": {
+  "file": "sky/clear.hdr",
+  "sunU": 0.6006,
+  "sunElevation": 43.2,
+  "sunPeak": 31773,
+  "skyMedian": [
+   0.151,
+   0.228,
+   0.386
+  ]
+ },
+ "partly_cloudy": {
+  "file": "sky/partly_cloudy.hdr",
+  "sunU": 0.5947,
+  "sunElevation": 48.2,
+  "sunPeak": 22822,
+  "skyMedian": [
+   0.275,
+   0.345,
+   0.52
+  ]
+ }
+}

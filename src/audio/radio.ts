@@ -1,0 +1,124 @@
+import type { GameEvent, HudState } from '../contracts.ts'
+import type { SoundName } from './table.ts'
+
+/** What the radio wants to say: any of these lines. */
+export interface Cue {
+  lines: SoundName[]
+  /** 3 cuts off whatever is being said, 2 cuts off 1 and 0, 1 waits its turn, 0 is only said into silence */
+  rank: 0 | 1 | 2 | 3
+  /** seconds until it is said, and how long it may wait for its turn after that */
+  after: number
+  patience: number
+}
+export interface Orders { say: Cue[]; play: SoundName[] }
+
+const cue = (rank: Cue['rank'], lines: SoundName[], after = 0, patience = 1.2): Cue => ({ rank, lines, after, patience })
+
+/**
+ * Listens to the game and decides what the two voices say and which effects are heard. No sound in here, so it can be tested.
+ * The controller speaks about the mission, the pilot beside you about the camera and the flight. Both stay calm and are never in the way.
+ */
+export class Radio {
+  private seen = { phase: '', mission: 0, mode: '', lock: 'off', blocked: false, flying: false, left: 0, armed: 0, killed: 0, time: 0, heading: 0 }
+  /** what the last missile did, collected for a moment before anybody speaks about it */
+  private blast: { armed: number; unarmed: number; car: boolean; wait: number } | null = null
+  private announced = false
+  private warned = false
+  private held = 0
+  private hands = false
+  private turnedAt = -99
+  private turning = 0
+  private clock = 0
+  private greeted = new Set<number>()
+
+  /** the messages of the game that have been heard already */
+  private known = new WeakSet<HudState['messages'][number]>()
+
+  /** Every picture. */
+  listen(s: HudState, events: GameEvent[], dt: number): Orders {
+    const say: Cue[] = [], play: SoundName[] = [], w = this.seen
+    this.clock += dt
+    const news = s.messages.filter((m) => !this.known.has(m) && m.age < 0.5)
+    const fresh = (start: string): boolean => news.some((m) => m.text.startsWith(start))
+    for (const m of news) this.known.add(m)
+    const playing = s.phase === 'playing'
+
+    if (s.phase !== w.phase) {
+      if (playing && w.phase !== 'paused') this.begin(s, say)
+      if (s.phase === 'won') say.push(cue(3, ['clear1', 'clear2'], 0.4, 3))
+      if (s.phase === 'lost') say.push(cue(3, [s.lostBecause === 'fuel' ? 'overFuel' : 'over'], 0.4, 3))
+    }
+    // the key R starts again without leaving the picture: the clock is back and all messages are gone
+    else if (playing && s.mission.timeLeft > w.time + 0.5 && !s.messages.length) this.begin(s, say)
+    if (playing) {
+      if (w.phase === 'playing' && s.mode !== w.mode) play.push('film')
+      this.lock(s, say, play)
+      this.flight(s, events, dt, say, play)
+      if (fresh('WEAPON CONFIRMED')) say.push(cue(2, ['weapon', 'eyes'], 0.1))
+      if (fresh('REPORT')) say.push(cue(1, ['report'], 0, 2))
+      if (fresh('WAVE')) say.push(cue(1, ['wave'], 0.2, 4))
+      if (w.phase === 'playing') {
+        for (const [at, line] of [[120, 'fuel2'], [60, 'fuel1']] as const) if (w.time > at && s.mission.timeLeft <= at) say.push(cue(1, [line], 0, 6))
+        this.turn(s, dt, say)
+      }
+    }
+    Object.assign(w, { phase: s.phase, mission: s.mission.number, mode: s.mode, lock: s.lock.state, blocked: s.laser.blocked, flying: s.missiles.inFlight, left: s.missiles.left, armed: s.armed.left, killed: s.unarmedKilled, time: s.mission.timeLeft, heading: s.drone.heading })
+    return { say, play }
+  }
+
+  private begin(s: HudState, say: Cue[]): void {
+    const n = s.mission.number
+    this.blast = null; this.announced = this.hands = false; this.held = 0; this.turning = 0
+    // who starts again knows the city: the greeting is for the first time only
+    if (this.greeted.has(n)) return
+    this.greeted.add(n)
+    say.push(cue(1, [(['start1', 'start2', 'start3', 'start4', 'start5', 'start6'] as const)[Math.min(6, Math.max(1, n)) - 1]], 0.9, 4))
+    if (n === 1) say.push(cue(0, ['time'], 8, 8))
+    else if (n === 2 || n === 3 || n === 5) say.push(cue(0, ['civilians'], 9, 8))
+  }
+
+  private lock(s: HudState, say: Cue[], play: SoundName[]): void {
+    const now = s.lock.state, was = this.seen.lock
+    if (now === 'locked' && was !== 'locked') {
+      if (was === 'blocked') { if (this.warned) say.push(cue(1, ['again'], 0.1)) }
+      else { play.push('lock'); say.push(cue(1, ['locked1', 'locked2'], 0.12, 0.6)); this.held = 0 }
+      this.warned = false
+    }
+    if (now === 'blocked' && was !== 'blocked') { this.warned = true; say.push(cue(2, s.laser.on ? ['beam', 'blocked1'] : ['blocked1', 'blocked2'], 0, 0.6)) }
+    if (now === 'lost' && was !== 'lost') say.push(cue(2, ['lost1', 'lost2'], 0, 0.8))
+  }
+
+  private flight(s: HudState, events: GameEvent[], dt: number, say: Cue[], play: SoundName[]): void {
+    const m = s.missiles, w = this.seen
+    // a friendly word once a mission, when somebody is held for a while and nobody has seen a weapon yet
+    if (s.lock.state === 'locked' && !m.inFlight && !s.confirmed) { this.held += dt; if (this.held > 3.5 && !this.hands) { this.hands = true; say.push(cue(0, ['hands'])) } }
+
+    if (m.inFlight && !w.flying) { play.push('laser', 'launch'); say.push(cue(3, ['away1', 'away2'], 0.35)); this.announced = false }
+    if (m.inFlight && m.tgo < 6.9 && m.tgo > 6 && !this.announced) { this.announced = true; if (!s.laser.blocked && s.lock.state !== 'blocked') say.push(cue(1, ['hold1', 'hold2'], 0, 0.8)) }
+    if (m.inFlight && w.flying && m.tgo <= 5.2 && m.tgo + dt > 5.2) say.push(cue(2, ['five'], 0, 0.3))
+
+    for (const e of events) {
+      if (e.type === 'impact') { play.push('impact'); this.blast ??= { armed: 0, unarmed: 0, car: false, wait: 0.9 } }
+      if (e.type === 'wreck' && this.blast) this.blast.car = true
+      if (e.type === 'death' && this.blast) { if (e.armed) this.blast.armed++; else this.blast.unarmed++ }
+    }
+    const b = this.blast
+    if (!b || (b.wait -= dt) > 0) return
+    this.blast = null
+    if (s.unarmedKilled > s.unarmedLimit) return // the mission ends, and that is said then
+    if (b.unarmed) say.push(cue(3, [(['unarmed1', 'unarmed2', 'unarmed3'] as const)[Math.min(3, s.unarmedKilled) - 1]], 0.5))
+    else if (!b.armed) say.push(cue(3, ['missed1', 'missed2']))
+    else say.push(cue(3, b.car ? ['vehicle'] : b.armed === 2 ? ['both'] : ['good', 'down']))
+    const more = b.unarmed ? 2.6 : 0.3
+    if (b.armed && (s.armed.left === 1 || s.armed.left === 2)) say.push(cue(1, [s.armed.left === 1 ? 'left1' : 'left2'], more, 4))
+    if (m.left === 1 && s.armed.left > 0) say.push(cue(1, ['last'], more + 0.4, 5))
+  }
+
+  /** The pilot answers when the player asks for another side: the circle has changed its direction. */
+  private turn(s: HudState, dt: number, say: Cue[]): void {
+    if (dt <= 0) return
+    const d = s.drone.heading - this.seen.heading, rate = Math.atan2(Math.sin(d), Math.cos(d)) / dt, way = Math.abs(rate) < 0.004 ? 0 : Math.sign(rate)
+    if (way && this.turning && way !== this.turning && this.clock - this.turnedAt > 25) { this.turnedAt = this.clock; say.push(cue(0, ['turn'])) }
+    if (way) this.turning = way
+  }
+}

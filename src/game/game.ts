@@ -1,0 +1,258 @@
+import type { HudState, SensorMode, TimeOfDay, Vec3 } from '../contracts.ts'
+import { settle, still, WIDE } from '../sim/drone.ts'
+import { RAD } from '../sim/math.ts'
+import { Simulation, STEP, type Town } from '../sim/simulation.ts'
+import type { Sizes } from '../sim/sizes.ts'
+import { MENU, MISSIONS, wave } from './missions.ts'
+
+type Tone = HudState['messages'][number]['tone']
+/** the mission is lost when more than this many unarmed people are dead */
+const LIMIT = 3
+const MODES: SensorMode[] = ['day', 'whot', 'bhot']
+/** seconds between the last hit and the end of the mission: the player wants to see it */
+const ENDING = 3
+const WHERE = ['RIGHT', 'UP RIGHT', 'UP', 'UP LEFT', 'LEFT', 'DOWN LEFT', 'DOWN', 'DOWN RIGHT']
+
+/** One evening at the camera: missions, rules, score, and everything the overlay shows. */
+export class Game {
+  sim!: Simulation
+  /** what the hands do; main.ts and the interface write into it */
+  readonly control = still()
+  mode: SensorMode = 'day'
+  light: TimeOfDay = 'morning'
+  readonly hud: HudState
+
+  private town: Town
+  private sizes: Sizes
+  private width = 1920; private height = 1080
+  private seconds = 0
+  private shots = 0; private hits = 0; private armedKilled = 0
+  private wave = 1
+  /** counts down after the decisive hit */
+  private ending = -1
+  private pending: { at: number; text: string; tone: Tone }[] = []
+  /** seconds since the player last found or hit somebody */
+  private lonely = 0
+  private confirmed = new Set<number>()
+  private lockWas = 'off'
+  private menuTime = 0
+  private corner: Vec3 = [0, 0, 0]
+
+  constructor(town: Town, sizes: Sizes) {
+    this.town = town; this.sizes = sizes
+    this.hud = {
+      mission: { number: 0, name: '', brief: '', timeLeft: 0 }, phase: 'menu', mode: 'day', zoom: 1, fov: 14, confirmed: false,
+      lock: { state: 'off', x: 0.5, y: 0.5, w: 0, h: 0, blockedFor: 0 }, laser: { on: false, blocked: false }, missiles: { left: 0, total: 0, inFlight: false, tgo: 0 },
+      armed: { left: 0, total: 0 }, unarmedKilled: 0, unarmedLimit: LIMIT, drone: { altitude: 0, heading: 0, speed: 0 },
+      sight: { azimuth: 0, depression: 0, range: 0, lat: 0, lon: 0 }, footprint: [0, 0, 0, 0, 0, 0, 0, 0], messages: [],
+    }
+    this.menu()
+  }
+
+  screen(width: number, height: number): void { this.width = width; this.height = height; this.sim.screen(width, height) }
+
+  // ------------------------------------------------------------------------------------------ from screen to screen
+
+  menu(): void {
+    const h = this.hud
+    this.sim = new Simulation(this.town, this.sizes, { ...MENU, seed: fresh() })
+    this.sim.screen(this.width, this.height)
+    h.phase = 'menu'; h.mission = { number: 0, name: '', brief: '', timeLeft: 0 }
+    delete h.result; delete h.lostBecause
+    this.light = 'afternoon'; this.menuTime = 0
+    this.reset(0)
+  }
+
+  /** The mission is ready and waits for the player. Every start has another seed, so no two games are the same. */
+  start(number: number, seed = fresh()): void {
+    const n = Math.min(Math.max(1, Math.round(number)), MISSIONS.length), m = MISSIONS[n - 1], h = this.hud
+    this.sim = new Simulation(this.town, this.sizes, { ...m.setup, seed })
+    this.sim.screen(this.width, this.height)
+    this.light = m.light
+    h.phase = 'brief'; h.mission = { number: n, name: m.name, brief: m.brief, timeLeft: m.minutes * 60 }
+    h.missiles.left = h.missiles.total = m.missiles
+    delete h.result; delete h.lostBecause
+    this.wave = 1
+    this.mode = m.light === 'night' ? 'whot' : 'day'
+    this.reset(this.sim.armed.men.length)
+  }
+
+  private reset(armed: number): void {
+    const h = this.hud
+    this.seconds = this.shots = this.hits = this.armedKilled = this.lonely = 0
+    this.ending = -1; this.pending = []; this.confirmed.clear(); this.lockWas = 'off'
+    h.armed.left = h.armed.total = armed; h.unarmedKilled = 0; h.messages.length = 0
+    h.missiles.inFlight = false; h.laser.on = h.laser.blocked = false
+    settle(this.control); this.control.circle = 0
+    this.show()
+  }
+
+  resume(): void { if (this.hud.phase === 'brief' || this.hud.phase === 'paused') this.hud.phase = 'playing' }
+  pause(): void { if (this.hud.phase === 'playing') this.hud.phase = 'paused' }
+  restart(): void { if (this.hud.mission.number) this.start(this.hud.mission.number) }
+
+  setMode(m: SensorMode): void { this.mode = m }
+  nextMode(): void { this.mode = MODES[(MODES.indexOf(this.mode) + 1) % 3] }
+
+  fire(): void {
+    const h = this.hud
+    if (h.phase !== 'playing' || this.ending >= 0 || this.sim.missile.active) return
+    if (h.missiles.left > 0) this.control.fire = true
+  }
+
+  // ------------------------------------------------------------------------------------------ time
+
+  /** One step of 1/60 s. */
+  step(): void {
+    const h = this.hud, { sim, control } = this
+    if (h.phase === 'paused') return
+    if (h.phase !== 'playing') { settle(control); control.circle = 0 }
+    if (h.phase === 'menu') this.wander()
+    const before = sim.events.length
+    if (control.fire) { h.missiles.left--; this.shots++ }
+    sim.step(control)
+    settle(control)
+    if (h.phase === 'playing') this.rules(before)
+    for (const m of h.messages) m.age += STEP
+    while (h.messages.length && h.messages[0].age > 6) h.messages.shift()
+    for (let i = 0; i < this.pending.length; i++) if (this.pending[i].at <= sim.time) { const [m] = this.pending.splice(i--, 1); this.say(m.text, m.tone) }
+  }
+
+  private say(text: string, tone: Tone, later = 0): void {
+    if (later > 0) { this.pending.push({ at: this.sim.time + later, text, tone }); return }
+    this.hud.messages.push({ text, tone, age: 0 })
+    if (this.hud.messages.length > 5) this.hud.messages.shift()
+  }
+
+  private rules(before: number): void {
+    const h = this.hud, { sim } = this
+    let armed = 0, unarmed = 0, impact = false
+    for (let i = before; i < sim.events.length; i++) {
+      const e = sim.events[i]
+      if (e.type === 'impact') impact = true
+      if (e.type === 'death') { if (e.armed) armed++; else unarmed++ }
+    }
+    this.seconds += STEP
+    h.mission.timeLeft = Math.max(0, h.mission.timeLeft - STEP)
+    this.armedKilled += armed; h.unarmedKilled += unarmed; h.armed.left -= armed
+    if (impact) {
+      if (armed) { this.hits++; this.lonely = 0 }
+      if (unarmed) this.say(unarmed === 1 ? 'UNARMED PERSON KILLED' : `${unarmed} UNARMED PEOPLE KILLED`, 'bad')
+      if (armed) this.say(armed === 1 ? 'TARGET HIT' : `${armed} TARGETS HIT`, 'good', unarmed ? 1.6 : 0)
+      else if (!unarmed) this.say('MISSED', 'warn')
+      if (armed && h.armed.left > 0) this.say(`${h.armed.left} ARMED LEFT`, 'info', unarmed ? 3.4 : 1.8)
+    }
+    this.watchLock()
+    this.report()
+
+    if (this.ending >= 0) { if ((this.ending -= STEP) < 0) this.finish(); return }
+    const lost = h.unarmedKilled > LIMIT ? 'unarmed' : sim.missile.active || h.armed.left <= 0 ? undefined : h.missiles.left <= 0 ? 'missiles' : h.mission.timeLeft <= 0 ? 'fuel' : undefined
+    if (lost) { h.lostBecause = lost; this.ending = lost === 'fuel' ? 0.5 : ENDING }
+    else if (h.armed.left <= 0) { if (h.mission.number === MISSIONS.length) this.nextWave(); else this.ending = ENDING }
+  }
+
+  private watchLock(): void {
+    const { drone } = this.sim
+    if (drone.state !== this.lockWas) {
+      if (drone.state === 'locked') this.say('LOCKED', 'info')
+      else if (drone.state === 'blocked') this.say('VIEW BLOCKED', 'warn')
+      else if (drone.state === 'lost') this.say('LOCK LOST', 'warn')
+      this.lockWas = drone.state
+    }
+    const sure = this.sim.resting >= 1
+    this.hud.confirmed = sure
+    if (sure && !this.confirmed.has(this.sim.suspect)) { this.confirmed.add(this.sim.suspect); this.lonely = 0; this.say('WEAPON CONFIRMED', 'good') }
+  }
+
+  /** Who searches for long without success gets a report by radio: how far, and in which direction of the picture. */
+  private report(): void {
+    const { sim } = this, patience = this.hud.mission.number <= 2 ? 40 : 75
+    if (sim.missile.active || sim.drone.mark) return
+    this.lonely += STEP
+    if (this.lonely < patience) return
+    let best = -1, near = Infinity
+    const [x, , z] = sim.drone.target
+    for (const p of sim.armed.men) {
+      const d = Math.hypot(p.x - x, p.z - z)
+      if (p.alive && p.visible && d < near) { near = d; best = p.id }
+    }
+    if (best < 0) return
+    this.lonely = patience - 30
+    const p = sim.crowd.list[best], [vx, , vz] = sim.drone.view, h = Math.hypot(vx, vz), dx = p.x - x, dz = p.z - z
+    const up = (dx * vx + dz * vz) / h, right = (-dx * vz + dz * vx) / h
+    if (near < 25) this.say('REPORT: ARMED MAN CLOSE TO YOUR CROSS', 'info')
+    else this.say(`REPORT: ARMED MAN ${Math.round(near / 10) * 10} M ${WHERE[(Math.round(Math.atan2(up, right) / (Math.PI / 4)) + 8) % 8]}`, 'info')
+  }
+
+  private nextWave(): void {
+    const w = wave(++this.wave), h = this.hud
+    const n = this.sim.armed.reinforce(w)
+    h.armed.left += n; h.armed.total += n
+    h.missiles.left += w.missiles; h.missiles.total = h.missiles.left; h.mission.timeLeft += w.seconds
+    this.say(`WAVE ${this.wave}: ${n} ARMED MEN, ${w.missiles} NEW MISSILES`, 'info', 3)
+    this.lonely = 0
+  }
+
+  private finish(): void {
+    const h = this.hud, won = !h.lostBecause, targets = Math.max(1, h.armed.total), minutes = MISSIONS[h.mission.number - 1].minutes * 60
+    const score = Math.max(0, Math.round(this.armedKilled * 1000 + (won ? h.missiles.left * 250 + h.mission.timeLeft * 5 : 0) - h.unarmedKilled * 1500))
+    // no innocent dead is what counts; the best grade also needs a steady hand and little time
+    const endless = h.mission.number === MISSIONS.length
+    const grade = endless ? (this.wave > 6 ? 'S' : this.wave > 4 ? 'A' : this.wave > 2 ? 'B' : this.wave > 1 ? 'C' : 'D')
+      : !won ? 'D' : h.unarmedKilled > 1 ? 'C' : h.unarmedKilled ? 'B' : this.shots <= targets && h.mission.timeLeft > minutes * 0.4 ? 'S' : 'A'
+    h.result = { shots: this.shots, hits: this.hits, armedKilled: this.armedKilled, unarmedKilled: h.unarmedKilled, seconds: Math.round(this.seconds), score, grade }
+    h.phase = won ? 'won' : 'lost'
+    this.ending = -1
+  }
+
+  // ------------------------------------------------------------------------------------------ behind the menu
+
+  /** A calm camera over the living city: from place to place, near and far, day and thermal in turns. */
+  private wander(): void {
+    const { sim } = this, { life, crowd } = sim, t = (this.menuTime += STEP), scene = Math.floor(t / 14), into = t - scene * 14
+    if (into < STEP * 1.5) {
+      const walking = crowd.list.filter((p) => p.visible && p.car < 0 && p.doing === 'walk'), who = walking.length ? walking[(scene * 37) % walking.length] : null
+      const [x, z] = who && scene % 2 ? [who.x, who.z] : life.hearts[scene % Math.max(1, life.hearts.length)] ?? [0, 0]
+      sim.drone.place(x, z, scene * 1.9, scene % 2 ? 2.6 : 8)
+      this.mode = scene % 4 === 1 ? 'whot' : scene % 4 === 3 ? 'bhot' : 'day'
+    }
+    this.control.pinch = 1 + (scene % 2 ? 0.045 : -0.03) * STEP
+    this.control.drag = true; this.control.fromX = 0.006 * STEP
+  }
+
+  // ------------------------------------------------------------------------------------------ what the overlay shows
+
+  /** Fills the state for the interface, once a picture. */
+  show(): HudState {
+    const h = this.hud, { sim } = this, { drone, missile } = sim, [px, py, pz] = drone.position, [tx, , tz] = drone.target, [vx, vy, vz] = drone.view
+    h.mode = this.mode; h.fov = drone.fov; h.zoom = WIDE / drone.short
+    h.lock.state = drone.state; h.lock.blockedFor = drone.blockedFor
+    this.gate()
+    h.laser.on = missile.active; h.laser.blocked = missile.active && drone.blockedFor > 0.2
+    h.missiles.inFlight = missile.active; h.missiles.tgo = missile.active ? missile.tgo : 0
+    const heading = Math.atan2(px - drone.centre[0], pz - drone.centre[1])
+    h.drone.altitude = py; h.drone.speed = Math.abs(drone.speed); h.drone.heading = heading - Math.sign(drone.speed) * Math.PI / 2
+    h.sight.azimuth = Math.atan2(vx, vz); h.sight.depression = Math.asin(-vy); h.sight.range = drone.range
+    const { origin } = this.town.world.city
+    h.sight.lat = origin.lat - tz / 111320; h.sight.lon = origin.lon + tx / (111320 * Math.cos(origin.lat * RAD))
+    const w = this.width / this.height / 2, c = this.corner
+    for (let i = 0; i < 4; i++) {
+      drone.ray(i === 0 || i === 3 ? -w : w, i < 2 ? -0.5 : 0.5, c)
+      const t = c[1] < -0.02 ? Math.min(-py / c[1], 6000) : 6000
+      h.footprint[i * 2] = px + c[0] * t; h.footprint[i * 2 + 1] = pz + c[2] * t
+    }
+    return h
+  }
+
+  /** The frame around the locked target: its middle and its size as shares of the picture. */
+  private gate(): void {
+    const { drone, traffic } = this.sim, { lock } = this.hud, m = drone.mark
+    const size = m?.kind === 'car' ? traffic.cars[m.id].length * 1.1 : 2.3
+    lock.h = size / drone.height; lock.w = (lock.h * this.height) / this.width
+    drone.project(drone.aim[0], drone.aim[1], drone.aim[2], this.corner)
+    lock.x = 0.5 + (this.corner[0] * this.height) / this.width; lock.y = 0.5 + this.corner[1]
+  }
+}
+
+/** Another seed for every start. */
+const fresh = (): number => Math.floor(Math.random() * 1e9)

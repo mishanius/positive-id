@@ -1,0 +1,87 @@
+/**
+ * Between the drawn city and the cameras: contact shade, and what a blast does to the things around it. Scorched ground, thrown dust,
+ * the light of the flash, heat that stays, and the shadow of the smoke are laid on by position, so that they lie on everything alike.
+ */
+import * as THREE from 'three'
+import { SHADE } from './fx/cloud.ts'
+import { Pass, type Target } from './pass.ts'
+import { shared } from './surface.ts'
+
+export const MARKS = 12, SMOKES = 4
+
+const shader = /* glsl */ `
+uniform sampler2D tColour, tDepth; uniform vec4 uLens;
+#ifdef DAY
+uniform sampler2D tShade; uniform float uSame, uStrength;
+#endif
+#ifdef BLASTS
+uniform sampler2D tSmoke; uniform vec3 uEye, uAhead, uRight, uUp, uBurst; uniform float uFlash, uLaser, uTime, uLight; uniform vec4 uFire[${SMOKES}]; uniform vec3 uSpot; uniform mat3 sfShadowAxes; uniform int uMarks;
+uniform vec4 uMark[${MARKS}]; uniform vec4 uMarkUp[${MARKS}]; uniform vec4 uSmokeBox[${SMOKES}];
+float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+float noise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y); }
+float cloudy(vec2 p) { return noise(p) * .5 + noise(p * 2.1 + 7.) * .3 + noise(p * 4.7 + 3.) * .2; }
+#endif
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy); vec4 c = texelFetch(tColour, p, 0); float d = texelFetch(tDepth, p, 0).r, z = uLens.x * uLens.y / (uLens.y - d * (uLens.y - uLens.x));
+#ifdef DAY
+  { float zz = z - uLens.z; vec2 s = vec2(textureSize(tShade, 0)), q = uvAt * s - .5, f = fract(q); ivec2 b = ivec2(floor(q)), top = ivec2(s) - 1; float v = 0., w = 0.;
+    for (int i = 0; i < 4; i++) { ivec2 e = ivec2(i & 1, i >> 1); vec2 h = texelFetch(tShade, clamp(b + e, ivec2(0), top), 0).rg; float k = (e.x == 1 ? f.x : 1. - f.x) * (e.y == 1 ? f.y : 1. - f.y) * (.001 + clamp(1.5 - abs(h.g - zz) / uSame, 0., 1.)) + 1e-5; v += h.r * k; w += k; }
+    c.rgb *= mix(mix(1., v / w, uStrength), 1., clamp(c.a, 0., 1.)); }
+#endif
+#ifdef BLASTS
+  vec2 at = uvAt * 2. - 1.; vec3 P = uEye + z * (uAhead + at.x * uRight + at.y * uUp);
+  for (int i = 0; i < uMarks; i++) {
+    vec3 v = P - uMark[i].xyz, up = uMarkUp[i].xyz; float R = uMark[i].w, h = dot(v, up), r = length(v) / R; if (r > 3.2) continue;
+    vec3 side = abs(up.y) > .7 ? vec3(1., 0., 0.) : vec3(0., 1., 0.), a = normalize(cross(side, up)), b = cross(up, a); vec2 q = vec2(dot(v, a), dot(v, b)); float turn = atan(q.y, q.x), seed = float(i) * 17.3 + uMark[i].x, flat_ = smoothstep(.55, .12, abs(h));
+    // streaks away from the middle, torn edges, and pale dust farther out
+    float rays = noise(vec2(turn * 7. + seed, r * 1.3)) * .6 + noise(vec2(turn * 19. + seed, r * 2.)) * .4, spots = cloudy(q * 2.3 + seed);
+    float black = smoothstep(1.02, .3, r + (rays - .5) * .75 + (spots - .5) * .5) * flat_, pale = smoothstep(3., .7, r + (rays - .5) * 1.5) * flat_ * (.45 + .55 * spots);
+#ifdef DAY
+    float l = dot(c.rgb, vec3(.2126, .7152, .0722)); c.rgb = mix(c.rgb, l * vec3(1.12, 1., .86) * 1.12 + .004, pale * .42); c.rgb *= mix(1., mix(.1, .3, spots), black * .93);
+#else
+    // the ground cools slowly, in spots
+    float age = uMarkUp[i].w; c.r += flat_ * (black * (26. * exp(-age / 7.) + 9. * exp(-age / 60.) + 1.5) * (.5 + spots) + 60. * exp(-age / 1.6) * smoothstep(.55, .1, r) + pale * 1.2 * exp(-age / 20.));
+#endif
+  }
+#ifdef DAY
+  vec3 l = sfShadowAxes * P;
+  for (int i = 0; i < ${SMOKES}; i++) { vec4 b = uSmokeBox[i]; vec2 q = (l.xy - b.xy) / b.zw; if (max(abs(q.x), abs(q.y)) < 1.) { float t = texture(tSmoke, vec2(q.x * .5 + .5, (clamp(q.y * .5 + .5, .02, .98) + float(i)) / ${SMOKES}.)).r; c.rgb *= 1. - clamp(c.a, 0., 1.) * (1. - t); } }
+  // a fire lights what is around it: brighter than daylight close by, and all there is at night
+  for (int i = 0; i < ${SMOKES}; i++) if (uFire[i].w > 0.) { vec3 v = P - uFire[i].xyz; float r2 = dot(v, v), flicker = .8 + .2 * sin(uTime * 11. + float(i)) * sin(uTime * 17.3); c.rgb += c.rgb / uLight * vec3(1., .42, .11) * uFire[i].w * flicker * .7 / (1. + r2 * .13); }
+  if (uFlash > 0.) { float r = distance(P, uBurst); c.rgb += (c.rgb * 3. + .02) * vec3(1., .78, .5) * uFlash / (1. + r * r * .02); }
+#else
+  if (uFlash > 0.) { float r = distance(P, uBurst); c.r += uFlash * 90. / (1. + r * r * .015); }
+  if (uLaser > 0.) { float r = distance(P, uSpot); c.r += uLaser * (52. * exp(-r * r * 60.) + 7. * exp(-r * r * 7.)); }
+#endif
+#endif
+  o = vec4(c.rgb, 1.);
+}`
+
+export class Join {
+  readonly uniforms = {
+    tColour: { value: null as THREE.Texture | null }, tDepth: { value: null as THREE.Texture | null }, tShade: { value: null as THREE.Texture | null }, tSmoke: { value: null as THREE.Texture | null }, uLens: { value: new THREE.Vector4() },
+    uSame: { value: 1 }, uStrength: { value: 1 }, uEye: { value: new THREE.Vector3() }, uAhead: { value: new THREE.Vector3() }, uRight: { value: new THREE.Vector3() }, uUp: { value: new THREE.Vector3() },
+    /** the last blast: where, and how bright its light still is */
+    uBurst: { value: new THREE.Vector3() }, uFlash: { value: 0 }, uSpot: { value: new THREE.Vector3() }, uLaser: { value: 0 }, uTime: shared.sfTime, sfShadowAxes: shared.sfShadowAxes,
+    /** where it burns, and how hard; the light that lies on everything without it */
+    uFire: { value: Array.from({ length: SMOKES }, () => new THREE.Vector4()) }, uLight: { value: 1 },
+    uMarks: { value: 0 }, uMark: { value: Array.from({ length: MARKS }, () => new THREE.Vector4()) }, /** outward direction, age */ uMarkUp: { value: Array.from({ length: MARKS }, () => new THREE.Vector4()) },
+    /** in the light's view: centre and half size */
+    uSmokeBox: { value: Array.from({ length: SMOKES }, () => new THREE.Vector4(0, 0, 1e-3, 1e-3)) },
+  }
+  readonly smoke = new THREE.DataTexture(new Uint8Array(SHADE * SHADE * SMOKES), SHADE, SHADE * SMOKES, THREE.RedFormat)
+  private readonly passes = [['DAY'], ['DAY', 'BLASTS'], ['BLASTS']].map((d) => new Pass(`join ${d.join(' ')}`, d.map((x) => `#define ${x}\n`).join('') + shader, this.uniforms))
+
+  constructor() {
+    this.smoke.minFilter = this.smoke.magFilter = THREE.LinearFilter; this.smoke.unpackAlignment = 1; this.smoke.needsUpdate = true
+    this.uniforms.tSmoke.value = this.smoke
+  }
+
+  draw(renderer: THREE.WebGLRenderer, from: Target, into: Target, camera: THREE.PerspectiveCamera, off: number, day: boolean, blasts: boolean): void {
+    const u = this.uniforms, e = camera.matrixWorld.elements, t = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))
+    u.tColour.value = from.texture; u.tDepth.value = from.depthTexture; u.uLens.value.set(camera.near, camera.far, off, 0)
+    u.uEye.value.copy(camera.position); u.uAhead.value.set(-e[8]!, -e[9]!, -e[10]!)
+    u.uRight.value.set(e[0]!, e[1]!, e[2]!).multiplyScalar(t * camera.aspect); u.uUp.value.set(e[4]!, e[5]!, e[6]!).multiplyScalar(t)
+    this.passes[day ? (blasts ? 1 : 0) : 2]!.draw(renderer, into)
+  }
+}

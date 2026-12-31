@@ -7,6 +7,35 @@ the target until the missile arrives.
 **What makes it good:** the picture. It has to look like real footage from a drone's stabilised camera, by day and in
 thermal, and stay sharp and rich when you zoom from a whole district down to one person on a pavement.
 
+## 0. The feeling: you operate the camera, and it is easy
+
+The screen **is** the camera picture, from the first second of a mission to the last. No view from outside, no drone to look at, no map to click on. And it is
+**light and easy** to use, for somebody who has never played such a game:
+- **The camera goes where the mouse goes,** at once and smoothly, slower the further you zoom in. No weight, no lag to fight. Let go, and it holds its spot of ground.
+- **Zoom is quick and always sharp.** Changing the picture (day, white hot, black hot) is instant. Brightness sets itself.
+- **Few controls:** mouse, wheel, click to lock, space to fire, 1 2 3 for the picture, Q and E for the drone's circle. Nothing else is needed.
+- **The lock helps:** a click near a person or a car is enough, it holds on calmly, through a tree or a lamp post too; only a building in the way breaks it.
+- **The game helps you to be sure:** keep the cross on an armed man for a second when zoomed in, and the radio says "Weapon confirmed."
+- **It starts easy** and gets harder slowly: the first missions have few people, open streets, armed men who show their weapons, plenty of missiles and time.
+- The picture lives: the drone circles, the view slowly turns, houses slide in front of what you are watching.
+
+## 0b. Made for the phone
+
+The game is played **on a phone**, in the browser, upright or sideways, with the thumbs. A computer works too, but the phone decides. Reference phones: Galaxy S22 (1080 x 2340,
+120 Hz) with Chrome and iPhone 17 Pro with Safari; a four year old middle-class phone still has to run it.
+- **Both ways of holding it.** Upright is as good as sideways; nobody is asked to turn the phone. The picture fills the whole screen under the notch and the bars.
+- **Fingers:** one finger drags the city under the cross, like a map (the ground sticks to the finger). Two fingers zoom around their middle. **A tap on a person or a car
+  locks it.** One large round button fires; it sits under the right thumb. Smaller ones: the three pictures, unlock, the drone's circle left and right, and a zoom slider under the left thumb, so
+  one hand is enough. Every button is at least 48 x 48 CSS pixels, with 8 between them.
+- **Zoom means the short side** of the screen: at the narrow end a standing person is at least 110 CSS pixels tall on a phone held upright too. In code: `short` is the
+  field of view across the short side (0.45 to 30 degrees); the vertical `fov` of the camera follows from it and from the shape of the screen.
+- **Cool and even:** 30 pictures a second on phones by default (60 can be chosen), never more than 60 on a computer; 20 behind the menu, 0 when the page is hidden. The size of the picture
+  adapts before the rate drops. Ten minutes of play must not make the phone hot.
+- **Light to load:** the first playable picture after at most 30 MB; graphics memory under 350 MB on a phone (textures at 512 there); no more than 900,000 triangles and 200 draw calls in the worst view on a phone.
+- **A page that behaves like an app:** no scrolling, no page zoom, no text selection, no pull to refresh; safe areas; `100dvh`; web app manifest and icons for the home screen; the screen stays on while playing; pause when
+  the page is hidden or a call comes in; sound starts with the first tap; small vibration on lock and hit where the phone offers it.
+- Never a blur filter of the page over the moving picture: it makes phones slow and hot.
+
 ## 1. Rules of the game
 
 1. The player sees only through the camera: a wide view of the city down to a 15 m wide patch of street.
@@ -94,8 +123,8 @@ left, **unarmed killed 0 / 3**, time left, camera mode, zoom. A small map with t
 | `src/audio` | sound |
 | `tools/world`, `tools/people`, `tools/models` | offline: make the files in `public/` |
 
-**Budget** (1920 x 1080 on a laptop with an M1 Pro: 60 pictures a second): up to 3 million triangles and 400 draw calls in the worst view, 60 MB of
-download, 700 MB of graphics memory. A slower machine gets fewer pixels first, then fewer shadows, never fewer people.
+**Budget:** chapter 0b for phones. A computer may use twice as much: up to 2.5 million triangles and 350 draw calls in the worst view, 45 MB of download altogether, 700 MB of
+graphics memory. A slower machine gets fewer pixels first, then simpler shadows, never fewer people.
 
 ## 7. Credits
 Map data © OpenStreetMap contributors (ODbL), shown on the title screen. Every model, texture, sound and typeface is listed with

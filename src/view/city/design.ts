@@ -1,0 +1,283 @@
+/**
+ * What a house looks like, worked out from its outline, floors, colour and seed: a small grammar of columns that run up the walls.
+ * The detailed mesh (detail.ts), the simple one (simple.ts) and the roof (roof.ts) are three drawings of the same design.
+ */
+import type { Building } from '../../contracts.ts'
+import { clean, edgeDistance, signedArea } from './poly.ts'
+import { hash, Rand } from './rand.ts'
+import type { RGB } from './mesh.ts'
+
+export const K = {
+  blank: 0, window: 1, small: 2, laundry: 3, balcony: 4, stair: 5, glass: 6, shop: 7, lobby: 8, open: 9, gate: 10, garden: 11,
+} as const
+export type Kind = (typeof K)[keyof typeof K]
+
+/** An opening in a column: from the left edge of the column and from the floor, in metres. */
+export type Hole = readonly [a0: number, b0: number, a1: number, b1: number]
+export interface Column { kind: Kind; u0: number; u1: number; seed: number; hole: Hole | null; accent: boolean }
+export interface Wall {
+  ox: number; oz: number; tx: number; tz: number; length: number
+  up: Column[]
+  low: Column[]
+  /** does the house turn away at the start and the end of this wall (an outer corner)? */
+  outer: [boolean, boolean]
+  /** a balcony goes round the corner at the start and the end */
+  wrap: [boolean, boolean]
+  /** hidden behind the house next door */
+  hidden: boolean
+}
+export interface Style {
+  wall: RGB; accent: RGB; trim: RGB; stone: RGB
+  /** the lowest floors that are clad in stone; 99: all */
+  stoneFloors: number
+  /** 0 none, 1 painted, 2 standing out from the wall */
+  band: 0 | 1 | 2
+  frame: RGB; shutter: RGB
+  rail: 'solid' | 'bars' | 'glass' | 'half'
+  railColour: RGB
+  balcony: number
+  ground: 'flats' | 'open' | 'shops' | 'solid'
+  /** 0 white paint, 1 bitumen sheets, 2 gravel, 3 concrete tiles */
+  deck: 0 | 1 | 2 | 3
+  /** old house: every flat has changed its own windows, closed its balcony, hung up its air conditioner */
+  mixed: boolean
+}
+export interface Design {
+  b: Building
+  p: number[]
+  walls: Wall[]
+  style: Style
+  seed: number
+  /** height of the lowest floor, of one floor, and of the roof surface */
+  base: number; rise: number; deck: number
+  area: number
+  /** where stairs come out on the roof: x, z, direction of the wall they lie at */
+  stairs: { x: number; z: number; tx: number; tz: number }[]
+}
+
+/** What the grammar has to know about the surroundings. */
+export interface Site {
+  /** is there a house at this point */
+  built(x: number, z: number): boolean
+  /** seed of the first house with the same outline near by: houses of one estate are built from one plan */
+  plan(index: number): number
+  doors: Map<number, { x: number; z: number; heading: number }[]>
+}
+
+const srgb = (hex: number): RGB => [((hex >> 16) & 255) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255]
+const shade = (c: RGB, k: number): RGB => [Math.min(1, c[0] * k), Math.min(1, c[1] * k), Math.min(1, c[2] * k)]
+
+const WALL: RGB[] = [srgb(0xdedbd3), srgb(0xd8cdb6), srgb(0xc9b391), srgb(0xc4c3bf), srgb(0xd6cab3), srgb(0xdbd9d4), srgb(0xd9c1a8), srgb(0x9c9992)]
+const STONE: RGB[] = [srgb(0xcdbf9f), srgb(0xc4b08c), srgb(0xd3c8ae), srgb(0xbfae90)]
+
+function makeStyle(b: Building, r: Rand): Style {
+  const c = b.colour & 7, tall = b.floors > 9, old = b.kind === 'slab' && r.chance(0.72)
+  const wall = shade(WALL[c]!, r.range(0.955, 1.03))
+  const accent = c === 5 ? srgb(0x8f9092) : r.pick([shade(wall, 0.86), srgb(0xb3b1ab), srgb(0xa58d74), srgb(0xb98f74), shade(wall, 0.8), srgb(0xc9b896)])
+  const railDice = r.next()
+  const rail = tall ? (railDice < 0.42 ? 'glass' : railDice < 0.62 ? 'solid' : railDice < 0.82 ? 'half' : 'bars') : railDice < 0.62 ? 'solid' : railDice < 0.8 ? 'half' : railDice < 0.94 ? 'bars' : 'glass'
+  return {
+    wall, accent, stone: shade(r.pick(STONE), r.range(0.96, 1.05)),
+    trim: c === 5 ? srgb(0x9a9b9c) : r.chance(0.5) ? shade(wall, 1.05) : r.pick([srgb(0xe2dfd8), srgb(0xb9b6ae), shade(wall, 0.88)]),
+    stoneFloors: c === 4 ? 1 + r.int(3) : tall && c !== 3 && c !== 7 && r.chance(0.5) ? 99 : 0,
+    band: c === 5 ? 2 : r.chance(0.42) ? 0 : r.chance(0.55) ? 2 : 1,
+    frame: old ? srgb(0xd9d8d4) : r.pick([srgb(0xdcdbd7), srgb(0xa7a9aa), srgb(0x5b4c40), srgb(0x44474a)]),
+    shutter: r.pick([srgb(0xd9d5ca), srgb(0xcfc8b8), srgb(0xdedcd6), srgb(0xb7b3a8)]),
+    rail,
+    railColour: rail === 'glass' ? r.pick([srgb(0x8fa09e), srgb(0xa9b3b2), srgb(0x6f8286)]) : r.pick([srgb(0xd7d5cf), srgb(0x8c8f90), srgb(0x5a5d5f), srgb(0xb9b6ae)]),
+    balcony: tall ? r.range(1.6, 2.05) : r.range(1.35, 1.8),
+    ground: b.kind === 'commercial' ? 'shops' : tall ? 'solid' : b.kind === 'slab' ? (r.chance(0.42) ? 'open' : 'flats') : 'flats',
+    deck: b.kind === 'commercial' || b.kind === 'industrial' ? 1 : (r.pick([0, 0, 0, 1, 1, 2, 3]) as 0 | 1 | 2 | 3),
+    mixed: old,
+  }
+}
+
+// one letter a column, from the corner (or the stairs) inwards
+const TALL = ['BBWS', 'BWSW', 'WBBS', 'BWLS', 'WSBB', 'BBWL', 'BWWS']
+const FRONT = ['LSWB', 'SLWW', 'LWBB', 'SWWB', 'LSBB', 'WLSW']
+const BACK = ['BWWS', 'BBWS', 'BWSW', 'WBBW', 'BBWW']
+const SIDE = ['.S', 'W.', 'S.W', '.W', '..', '.SW']
+const LETTER: Record<string, Kind> = { B: K.balcony, W: K.window, S: K.small, L: K.laundry, '.': K.blank }
+
+export function makeDesign(b: Building, index: number, site: Site): Design {
+  const plan = site.plan(index), r = new Rand(plan), p = clean(b.p), n = p.length
+  const style = makeStyle(b, r)
+  const rise = Math.min(5.5, Math.max(2.7, (b.h - 1) / Math.max(1, b.floors))), base = 0.15, deck = base + rise * b.floors
+  const own = hash(index, Math.floor(b.seed * 1e6))
+  const area = signedArea(p)
+
+  let longest = 0
+  for (let i = 0; i < n; i += 2) longest = Math.max(longest, Math.hypot(p[(i + 2) % n]! - p[i]!, p[(i + 3) % n]! - p[i + 1]!))
+  const pattern = { tall: r.pick(TALL), front: r.pick(FRONT), back: r.pick(BACK), side: r.pick(SIDE), nook: r.pick(['S', 'S.', 'LS', 'W']) }
+  const accentOn = r.pick([K.stair, K.small, K.laundry, K.blank, K.stair, -1, -1])
+  const window = { w: r.range(1.35, 1.75), sill: r.range(0.88, 1.02), top: r.range(2.2, 2.34), shift: r.pick([0, 0, 0.25, -0.25]) }
+  const doors = site.doors.get(index) ?? []
+  const walls: Wall[] = [], stairs: Design['stairs'] = []
+  const flats = b.kind === 'tower' || b.kind === 'slab'
+
+  for (let i = 0; i < n; i += 2) {
+    const ox = p[i]!, oz = p[i + 1]!, ex = p[(i + 2) % n]!, ez = p[(i + 3) % n]!, length = Math.hypot(ex - ox, ez - oz)
+    const tx = (ex - ox) / length, tz = (ez - oz) / length, nx = -tz, nz = tx
+    const turn = (ax: number, az: number, bx: number, bz: number) => -ax * bz + az * bx
+    const px = ox - p[(i + n - 2) % n]!, pz = oz - p[(i + n - 1) % n]!, qx = p[(i + 4) % n]! - ex, qz = p[(i + 5) % n]! - ez
+    const outer: [boolean, boolean] = [turn(px, pz, tx, tz) > 0.3 * Math.hypot(px, pz), turn(tx, tz, qx, qz) > 0.3 * Math.hypot(qx, qz)]
+    const at = (u: number, d: number): boolean => site.built(ox + tx * u + nx * d, oz + tz * u + nz * d)
+    const hidden = at(length * 0.25, 0.7) && at(length * 0.5, 0.7) && at(length * 0.75, 0.7)
+
+    const count = Math.max(1, Math.round(length / (b.kind === 'industrial' ? 5 : b.kind === 'commercial' ? 4.2 : b.kind === 'public' ? 3.6 : 3.2)))
+    const w = length / count
+    // columns that hold a door
+    const doorAt = doors.map((d) => ({ u: (d.x - ox) * tx + (d.z - oz) * tz, d: Math.abs((d.x - ox) * nx + (d.z - oz) * nz) })).filter((d) => d.d < 2.5 && d.u > -0.5 && d.u < length + 0.5)
+      .map((d) => Math.min(count - 1, Math.max(0, Math.floor(d.u / w))))
+    let kinds: Kind[]
+    if (hidden || length < 1.7) kinds = Array(count).fill(K.blank)
+    else if (flats) kinds = flatColumns(count, length, longest, b.floors > 9, doorAt, pattern, outer)
+    else if (b.kind === 'villa') kinds = letters(length > 7 ? 'WBWS'.slice(0, count) : r.pick(['WS', 'SW', '.W', 'W']), count, false)
+    else if (b.kind === 'public') kinds = Array.from({ length: count }, (_, k) => (length < 6 ? K.blank : k % 5 === 4 ? K.blank : K.glass))
+    else if (b.kind === 'commercial') kinds = Array.from({ length: count }, (_, k) => (length < 6 ? K.blank : hash(plan, i * 31 + k) % 5 === 0 ? K.blank : K.glass))
+    else if (b.kind === 'industrial') kinds = Array.from({ length: count }, (_, k) => (k % 3 === 1 ? K.small : K.blank))
+    else kinds = Array(count).fill(K.blank)
+
+    // a balcony needs air in front of it
+    kinds = kinds.map((k, c) => {
+      if (k !== K.balcony) return k
+      const u0 = c * w, u1 = u0 + w, d = style.balcony + 1
+      if (at(u0 + 0.2, d) || at((u0 + u1) / 2, d) || at(u1 - 0.2, d) || at((u0 + u1) / 2, d * 0.5)) return K.window
+      return w < 2.2 ? K.window : k
+    })
+    if (!outer[0] && i > 0 && kinds[0] === K.balcony && walls[walls.length - 1]!.up.at(-1)?.kind === K.balcony) kinds[0] = K.window
+
+    const make = (kind: Kind, c: number, low: boolean): Column => {
+      const seed = hash(own, i * 4099 + c) & 0xffff
+      return { kind, u0: c * w, u1: (c + 1) * w, seed, hole: holeOf(kind, w, rise, window, low, b), accent: kind === accentOn }
+    }
+    const up = kinds.map((k, c) => make(k, c, false))
+    const low = kinds.map((k, c) => make(groundKind(k, c, b, style, hidden || length < 1.7, doorAt, length, longest, r), c, true))
+    walls.push({ ox, oz, tx, tz, length, up, low, outer, wrap: [false, false], hidden })
+    kinds.forEach((k, c) => { if (k === K.stair || (b.floors > 9 && doorAt.includes(c))) stairs.push({ x: ox + tx * (c + 0.5) * w, z: oz + tz * (c + 0.5) * w, tx, tz }) })
+  }
+
+  // two balconies that meet at an outer corner become one
+  walls.forEach((a, i) => {
+    const c = walls[(i + 1) % walls.length]!
+    const square = Math.abs(a.tx * c.tx + a.tz * c.tz) < 0.12
+    if (a.outer[1] && square && a.up.at(-1)?.kind === K.balcony && c.up[0]?.kind === K.balcony) { a.wrap[1] = true; c.wrap[0] = true }
+  })
+  return { b, p, walls, style, seed: own, base, rise, deck, area, stairs }
+}
+
+const letters = (s: string, count: number, mirror: boolean): Kind[] =>
+  Array.from({ length: count }, (_, k) => LETTER[s[(mirror ? Math.min(k, count - 1 - k) : k) % s.length]!]!)
+
+function flatColumns(
+  count: number, length: number, longest: number, tall: boolean, doors: number[],
+  pattern: { tall: string; front: string; back: string; side: string; nook: string }, outer: [boolean, boolean],
+): Kind[] {
+  if (length < 5.5 || (!outer[0] && !outer[1] && length < 9)) return letters(pattern.nook, count, false)
+  if (tall) return letters(length > longest * 0.45 ? pattern.tall : pattern.side, count, true)
+  if (length < 0.55 * longest && length < 15) return letters(pattern.side, count, true)
+  if (doors.length || pattern.back === pattern.front) {
+    const at = doors.length ? doors : [Math.floor(count / 2)]
+    return Array.from({ length: count }, (_, k) => {
+      const d = Math.min(...at.map((s) => Math.abs(s - k)))
+      return d === 0 ? K.stair : LETTER[pattern.front[(d - 1) % pattern.front.length]!]!
+    })
+  }
+  // the garden side: units of 6 to 8 columns, mirrored about their middle
+  const units = Math.max(1, Math.round(length / 21)), size = count / units
+  return Array.from({ length: count }, (_, k) => {
+    const middle = (Math.floor(k / size) + 0.5) * size
+    return LETTER[pattern.back[Math.floor(Math.abs(k + 0.5 - middle)) % pattern.back.length]!]!
+  })
+}
+
+function groundKind(k: Kind, c: number, b: Building, s: Style, bare: boolean, doors: number[], length: number, longest: number, r: Rand): Kind {
+  if (bare) return K.blank
+  const front = doors.length > 0 || length > 0.7 * longest
+  if (b.kind === 'kiosk') return front && length > 1.8 ? K.shop : K.blank
+  if (b.kind === 'industrial') return doors.includes(c) || (front && c % 2 === 0) ? K.gate : K.blank
+  if (doors.includes(c)) return K.lobby
+  if (s.ground === 'shops') return front || r.chance(0.35) ? K.shop : K.blank
+  if (s.ground === 'open') return doors.some((d) => Math.abs(d - c) === 1) ? K.blank : K.open
+  if (s.ground === 'solid') return k === K.balcony ? (r.chance(0.5) ? K.glass : K.window) : k === K.stair ? K.blank : k
+  if (k === K.balcony) return K.garden
+  return k === K.stair ? K.window : k
+}
+
+function holeOf(k: Kind, w: number, rise: number, win: { w: number; sill: number; top: number; shift: number }, low: boolean, b: Building): Hole | null {
+  const mid = (wide: number, v0: number, v1: number, shift = 0): Hole => {
+    const x = Math.min(wide, w - 0.5), s = Math.max(-1, Math.min(1, shift)) * Math.max(0, (w - x) / 2 - 0.25)
+    return [w / 2 - x / 2 + s, v0, w / 2 + x / 2 + s, v1]
+  }
+  switch (k) {
+    case K.window: return mid(b.kind === 'villa' ? 1.3 : win.w, win.sill, win.top, win.shift)
+    case K.small: return b.kind === 'industrial' ? mid(3.2, rise - 1.2, rise - 0.4) : mid(0.72, 1.42, 2.22, win.shift * 2)
+    case K.laundry: return mid(Math.min(2.1, w - 0.8), 0.42, 2.62)
+    case K.balcony: case K.garden: return mid(Math.min(2.7, w - 0.6), 0.06, 2.26)
+    case K.stair: return mid(1.15, 1.2, 2.5)
+    case K.glass: return b.kind === 'public' && !low ? [0.18, 0.95, w - 0.18, rise - 0.55] : [0.1, low ? 0.3 : 0.75, w - 0.1, rise - 0.5]
+    case K.shop: return [0.14, 0.08, w - 0.14, Math.min(2.65, rise - 0.6)]
+    case K.lobby: return mid(Math.min(2.6, w - 0.5), 0.02, 2.45)
+    case K.gate: return [0.45, 0.02, w - 0.45, Math.min(3.4, rise * b.floors - 0.8)]
+    default: return null
+  }
+}
+
+/** What the people in one flat have done to their window or balcony: how far the shutter is down (0..1), and more by its bits. */
+export function shutterDown(h: number): number {
+  const a = (h & 255) / 255
+  return a < 0.4 ? 0 : a < 0.62 ? 0.22 + 0.3 * (((h >>> 8) & 255) / 255) : a < 0.75 ? 0.62 + 0.25 * (((h >>> 8) & 255) / 255) : 1
+}
+
+/** A grid over the outlines: which house stands here? */
+export class Footprints {
+  private cells = new Map<number, number[]>()
+  private list: number[][]
+  private boxes: Float64Array
+  constructor(buildings: Building[]) {
+    this.list = buildings.map((b) => b.p); this.boxes = new Float64Array(buildings.length * 4)
+    buildings.forEach((b, i) => {
+      let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity
+      for (let k = 0; k < b.p.length; k += 2) { x0 = Math.min(x0, b.p[k]!); x1 = Math.max(x1, b.p[k]!); z0 = Math.min(z0, b.p[k + 1]!); z1 = Math.max(z1, b.p[k + 1]!) }
+      this.boxes.set([x0, x1, z0, z1], i * 4)
+      for (let gx = x0 >> 5; gx <= x1 >> 5; gx++) for (let gz = z0 >> 5; gz <= z1 >> 5; gz++) {
+        const key = gx * 65536 + gz, cell = this.cells.get(key)
+        if (cell) cell.push(i); else this.cells.set(key, [i])
+      }
+    })
+  }
+  at(x: number, z: number): number {
+    for (const i of this.cells.get((x >> 5) * 65536 + (z >> 5)) ?? []) {
+      const b = this.boxes
+      if (x < b[i * 4]! || x > b[i * 4 + 1]! || z < b[i * 4 + 2]! || z > b[i * 4 + 3]!) continue
+      const p = this.list[i]!
+      let c = false
+      for (let k = 0, j = p.length - 2; k < p.length; j = k, k += 2) {
+        const zi = p[k + 1]!, zj = p[j + 1]!
+        if (zi > z !== zj > z && x < ((p[j]! - p[k]!) * (z - zi)) / (zj - zi) + p[k]!) c = !c
+      }
+      if (c) return i
+    }
+    return -1
+  }
+}
+
+/** Same kind, floors, colour, number of corners, area and girth within 260 m: built from the same plan. */
+export function findPlans(buildings: Building[]): Int32Array {
+  const plan = new Int32Array(buildings.length), first = new Map<string, number[]>()
+  buildings.forEach((b, i) => {
+    plan[i] = hash(Math.floor(b.seed * 1e6), 77)
+    if (!b.near || b.p.length < 6) return
+    let girth = 0
+    for (let k = 0, j = b.p.length - 2; k < b.p.length; j = k, k += 2) girth += Math.hypot(b.p[k]! - b.p[j]!, b.p[k + 1]! - b.p[j + 1]!)
+    const key = [b.kind, b.floors, b.colour, b.p.length, Math.round(Math.log(Math.abs(signedArea(b.p))) * 14), Math.round(Math.log(girth) * 20)].join()
+    const same = first.get(key)
+    if (!same) { first.set(key, [i]); return }
+    const twin = same.find((k) => Math.hypot(buildings[k]!.p[0]! - b.p[0]!, buildings[k]!.p[1]! - b.p[1]!) < 260)
+    if (twin === undefined) same.push(i); else plan[i] = plan[twin]!
+  })
+  return plan
+}
+
+/** Distance from the roof's edge, for whoever puts things on it. */
+export const roomOnRoof = (d: Design, x: number, z: number): number => edgeDistance(d.p, x, z)

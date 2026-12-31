@@ -1,0 +1,76 @@
+/**
+ * Pictures and measurements of the interface bench, taken with Playwright on a machine with a browser.
+ *   DIST=<built bench> OUT=<folder> CHROME=<browser> node shots.mjs [size,size|all] [state,state|all] [still,still]
+ * Every page is measured too: size of the buttons, space between them, size of the text, what lies under the notch, what is cut off.
+ */
+import { chromium } from 'playwright-core'
+import fs from 'node:fs'
+import http from 'node:http'
+import path from 'node:path'
+
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.woff2': 'font/woff2', '.jpg': 'image/jpeg', '.png': 'image/png', '.svg': 'image/svg+xml', '.ogg': 'audio/ogg', '.mp3': 'audio/mpeg' }
+const server = http.createServer((q, s) => {
+  const file = path.join(process.env.DIST, decodeURIComponent(q.url.split('?')[0]).replace(/\/$/, '/index.html'))
+  fs.readFile(file, (e, d) => { s.writeHead(e ? 404 : 200, { 'content-type': TYPES[path.extname(file)] ?? 'application/octet-stream' }); s.end(e ? '' : d) })
+}).listen(0)
+const url = `http://127.0.0.1:${server.address().port}/src/ui/dev.html`
+
+const SIZES = {
+  upright: { w: 390, h: 844, dpr: 2, touch: true, notch: true }, sideways: { w: 844, h: 390, dpr: 2, touch: true, notch: true },
+  small: { w: 360, h: 740, dpr: 2, touch: true }, bars: { w: 360, h: 640, dpr: 2, touch: true }, large: { w: 932, h: 430, dpr: 2, touch: true, notch: true },
+  tablet: { w: 768, h: 1024, dpr: 1, touch: true }, tabletside: { w: 1180, h: 820, dpr: 1, touch: true },
+  laptop: { w: 1280, h: 720, dpr: 1 }, desk: { w: 1920, h: 1080, dpr: 1 }, big: { w: 2560, h: 1440, dpr: 1 },
+}
+const STATES = ['loading', 'menu', 'menu-how', 'menu-settings', 'menu-credits', 'brief', 'search', 'sure', 'locked', 'blocked', 'lost', 'flight', 'flightblocked', 'hit', 'killed', 'late', 'report', 'empty', 'paused', 'won', 'lostunarmed', 'lostfuel']
+const [sizes = 'upright', states = 'all', stills = 'bright'] = process.argv.slice(2)
+const pick = (text, all) => (text === 'all' ? all : text.split(','))
+
+const measure = ({ notch, touch }) => {
+  const out = [], w = innerWidth, h = innerHeight, portrait = h > w
+  const safe = notch ? (portrait ? [59, 0, 34, 0] : [0, 59, 21, 59]) : [0, 0, 0, 0]
+  const shown = (e) => { for (let p = e; p; p = p.parentElement) { const c = getComputedStyle(p); if (c.visibility === 'hidden' || c.display === 'none' || +c.opacity < 0.05) return false } return true }
+  const name = (e) => (e.textContent || e.getAttribute('aria-label') || e.className).trim().slice(0, 24)
+  const boxes = [...document.querySelectorAll('.hud button, .hud .lens, .hud .choice label')].filter(shown).map((e) => ({ e, n: name(e), r: e.getBoundingClientRect() })).filter((b) => b.r.width && b.r.bottom > 0 && b.r.top < h)
+  if (touch) for (const b of boxes) if (b.r.width < 47.5 || b.r.height < 47.5) out.push(`button ${b.n}: ${b.r.width.toFixed(0)} x ${b.r.height.toFixed(0)}`)
+  const joined = (a, b) => a.e.parentElement === b.e.parentElement && /film|rows|list|choice/.test(a.e.parentElement.className)
+  if (touch) for (const [i, a] of boxes.entries()) for (const b of boxes.slice(i + 1)) {
+    if (joined(a, b)) continue
+    const gap = Math.max(Math.max(a.r.left, b.r.left) - Math.min(a.r.right, b.r.right), Math.max(a.r.top, b.r.top) - Math.min(a.r.bottom, b.r.bottom))
+    if (gap < 7.5) out.push(`space ${a.n} / ${b.n}: ${gap.toFixed(0)}`)
+  }
+  const walk = document.createTreeWalker(document.querySelector('.hud'), NodeFilter.SHOW_TEXT)
+  const sizes = new Set()
+  while (walk.nextNode()) {
+    const t = walk.currentNode, e = t.parentElement
+    if (!t.textContent.trim() || !shown(e)) continue
+    const range = document.createRange(); range.selectNodeContents(t)
+    const r = range.getBoundingClientRect(), scroller = e.closest('.scroll, .rows')
+    if (!r.width || (scroller && (r.bottom > scroller.getBoundingClientRect().bottom + 1 || r.top < scroller.getBoundingClientRect().top - 1))) continue
+    const size = parseFloat(getComputedStyle(e).fontSize); sizes.add(+size.toFixed(1))
+    if (size < 11.95) out.push(`text ${t.textContent.trim().slice(0, 24)}: ${size}`)
+    if (r.top < safe[0] - 0.5 || r.right > w - safe[1] + 0.5 || r.bottom > h - safe[2] + 0.5 || r.left < safe[3] - 0.5) out.push(`edge ${t.textContent.trim().slice(0, 24)}: ${[r.left, r.top, r.right, r.bottom].map((v) => v.toFixed(0))}`)
+  }
+  if (document.documentElement.scrollWidth > w || document.documentElement.scrollHeight > h) out.push(`page scrolls: ${document.documentElement.scrollWidth} x ${document.documentElement.scrollHeight}`)
+  return { faults: out, sizes: [...sizes].sort((a, b) => a - b) }
+}
+
+const browser = await chromium.launch({ executablePath: process.env.CHROME, args: ['--use-angle=gl-egl', '--ignore-gpu-blocklist', '--enable-gpu', '--autoplay-policy=no-user-gesture-required'] })
+let bad = 0
+for (const size of pick(sizes, Object.keys(SIZES))) {
+  const v = SIZES[size]
+  const context = await browser.newContext({ viewport: { width: v.w, height: v.h }, deviceScaleFactor: v.dpr, hasTouch: !!v.touch, isMobile: !!v.touch })
+  const page = await context.newPage()
+  page.on('pageerror', (e) => { bad++; console.log(size, 'ERROR', e.message.slice(0, 300)) })
+  page.on('console', (m) => { if (m.type() === 'error') console.log(size, 'console:', m.text().slice(0, 200)) })
+  for (const still of stills.split(',')) for (const state of pick(states, STATES)) {
+    await page.goto(`${url}?state=${state}&still=${still}${v.notch ? '&notch=1' : ''}${/won|menu/.test(state) ? '&played=some' : ''}`)
+    await page.evaluate(() => document.fonts.ready)
+    await page.waitForTimeout(state === 'killed' ? 700 : 650)
+    const m = await page.evaluate(measure, { notch: !!v.notch, touch: !!v.touch })
+    if (m.faults.length) { bad++; console.log(`${size} ${state} ${still}: ${m.faults.join(' | ')}`) }
+    await page.screenshot({ path: `${process.env.OUT}/${size}-${state}-${still}.png` })
+  }
+  await context.close()
+}
+await browser.close(); server.close()
+console.log(bad ? `${bad} pages with faults` : 'no faults')

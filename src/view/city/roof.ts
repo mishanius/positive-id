@@ -1,0 +1,326 @@
+/** Roofs: what a drone sees most. The same plan of stair heads and equipment serves the detailed and the simple house. */
+import type { Design } from './design.ts'
+import { Frame, MAT, type MeshWriter, type RGB } from './mesh.ts'
+import { boxAround, centre, edgeDistance, inset, inside, mainAxis, signedArea, triangulate } from './poly.ts'
+import { hash, part, Rand } from './rand.ts'
+
+export interface RoofItem { name: string; x: number; y: number; z: number; heading: number; scale?: number }
+/** a small house on the roof: axes of its frame, extent along u and d, height over the roof */
+interface Head { ox: number; oz: number; tx: number; tz: number; u0: number; u1: number; d0: number; d1: number; high: number; lift: boolean }
+interface Pipe { x0: number; z0: number; x1: number; z1: number; r: number; dark: boolean }
+export interface RoofPlan { heads: Head[]; items: RoofItem[]; pipes: Pipe[]; axis: number }
+
+const plans = new WeakMap<Design, RoofPlan>()
+export function roofPlan(d: Design): RoofPlan {
+  let plan = plans.get(d)
+  if (!plan) plans.set(d, (plan = d.b.roof === 'tiled' ? tiledPlan(d) : flatPlan(d)))
+  return plan
+}
+
+/** the point farthest from all edges */
+function pole(p: number[]): { x: number; z: number; r: number } {
+  const c = boxAround(p, 0), best = { x: c.x, z: c.z, r: 0 }
+  for (let i = -8; i <= 8; i++) for (let k = -8; k <= 8; k++) {
+    const x = c.x + (c.a * i) / 9, z = c.z + (c.b * k) / 9
+    if (!inside(p, x, z)) continue
+    const r = edgeDistance(p, x, z) - 0.02 * Math.hypot(i, k)
+    if (r > best.r) { best.x = x; best.z = z; best.r = r }
+  }
+  return best
+}
+
+function flatPlan(d: Design): RoofPlan {
+  const { p, b } = d, r = new Rand(hash(d.seed, 501)), axis = mainAxis(p), heads: Head[] = [], items: RoofItem[] = [], pipes: Pipe[] = []
+  const y = d.deck, tall = b.floors > 9, flats = b.kind === 'tower' || b.kind === 'slab', ax = Math.cos(axis), az = Math.sin(axis)
+  if (b.kind === 'kiosk' || d.area < 28) return { heads, items: d.area > 14 && r.chance(0.6) ? [{ name: 'ac_unit_big', ...at(pole(p)), y, heading: -axis, scale: 0.8 }] : [], pipes, axis }
+
+  const fits = (h: Head): boolean => [[h.u0, h.d0], [h.u1, h.d0], [h.u0, h.d1], [h.u1, h.d1]].every(([u, e]) => {
+    const x = h.ox + h.tx * u! - h.tz * e!, z = h.oz + h.tz * u! + h.tx * e!
+    return inside(p, x, z)
+  })
+  if (tall) {
+    const c = centre(p), q = inside(p, c[0], c[1]) && edgeDistance(p, c[0], c[1]) > 4.2 ? { x: c[0], z: c[1], r: edgeDistance(p, c[0], c[1]) } : pole(p)
+    const a = Math.min(q.r * 0.72, r.range(3.4, 4.6)), e = Math.min(q.r * 0.6, r.range(2.5, 3.3))
+    heads.push({ ox: q.x, oz: q.z, tx: ax, tz: az, u0: -a, u1: a, d0: -e, d1: e, high: 3.2, lift: true })
+    if (a > 2) heads.push({ ox: q.x, oz: q.z, tx: ax, tz: az, u0: -a * 0.5, u1: a * 0.35, d0: -e * 0.7, d1: e * 0.6, high: 5.2, lift: true })
+  } else {
+    for (const s of d.stairs) {
+      for (const deep of [5.6, 4.6, 3.6, 2.8]) {
+        const h: Head = { ox: s.x, oz: s.z, tx: s.tx, tz: s.tz, u0: -1.6, u1: 1.6, d0: -deep, d1: -0.24, high: 2.45, lift: false }
+        if (!fits({ ...h, d0: -deep - 0.8, d1: -0.3 })) continue
+        heads.push(h); break
+      }
+    }
+    if (!heads.length && (flats || b.kind === 'public') && b.floors > 1) {
+      const q = pole(p)
+      if (q.r > 2.6) heads.push({ ox: q.x, oz: q.z, tx: ax, tz: az, u0: -1.6, u1: 1.6, d0: -Math.min(2.4, q.r - 0.6), d1: Math.min(2.4, q.r - 0.6), high: 2.45, lift: false })
+    }
+  }
+
+  // ------------------------------------------------------------------ equipment
+  const taken: { x: number; z: number; r: number }[] = []
+  const free = (x: number, z: number, room: number): boolean => {
+    if (!inside(p, x, z) || edgeDistance(p, x, z) < room + 0.45) return false
+    for (const h of heads) {
+      const dx = x - h.ox, dz = z - h.oz, u = dx * h.tx + dz * h.tz, e = -dx * h.tz + dz * h.tx
+      if (u > h.u0 - room - 0.25 && u < h.u1 + room + 0.25 && e > h.d0 - room - 0.25 && e < h.d1 + room + 0.25) return false
+    }
+    return taken.every((t) => Math.hypot(t.x - x, t.z - z) > t.r + room)
+  }
+  const put = (name: string, x: number, z: number, heading: number, room: number, scale?: number): void => {
+    items.push({ name, x, y, z, heading, ...(scale ? { scale } : {}) }); taken.push({ x, z, r: room })
+  }
+  const box = boxAround(p, axis)
+  /** places on a grid along direction `h`, nearest to the stairs first: pipes are kept short */
+  const grid = (h: number, across: number, along: number, room: number): { x: number; z: number; row: number }[] => {
+    const fx = Math.sin(h), fz = Math.cos(h), out: { x: number; z: number; row: number; k: number }[] = [], R = Math.hypot(box.a, box.b), o = [r.range(0, across), r.range(0, along)]
+    for (let i = -Math.ceil(R / across); i <= R / across; i++) for (let k = -Math.ceil(R / along); k <= R / along; k++) {
+      const u = i * across + o[0]!, v = k * along + o[1]!, x = box.x + fz * u + fx * v, z = box.z - fx * u + fz * v
+      if (!free(x, z, room)) continue
+      const near = heads.length ? Math.min(...heads.map((q) => Math.hypot(q.ox - q.tz * (q.d0 + q.d1) / 2 - x, q.oz + q.tx * (q.d0 + q.d1) / 2 - z))) : 0
+      out.push({ x, z, row: k, k: Math.floor(near / 4.5) * 4 + Math.abs(k) + r.range(0, 2.6) })
+    }
+    return out.sort((a, c) => a.k - c.k)
+  }
+
+  if (b.floors <= 10 && (flats || b.kind === 'villa')) {
+    // all glass looks south; where the house is nearly in line with the sun, the rows follow the walls
+    const off = nearSouth(axis), south = Math.abs(off) < 0.42 ? off : r.range(-0.05, 0.05)
+    const want = Math.round(Math.min(30, Math.max(3, (b.floors * d.area) / 128)) * r.range(0.8, 1.1)), double = r.chance(0.2)
+    const spots = grid(south, 2.28, 3.05, 1.12)
+    let done = 0
+    for (const s of spots) {
+      if (done >= want || !taken.every((t) => Math.hypot(t.x - s.x, t.z - s.z) > 2.05) || r.chance(0.06)) continue
+      const two = double && r.chance(0.6)
+      put(two ? 'solar_heater_double' : 'solar_heater', s.x, s.z, south + r.range(-0.045, 0.045), 0.95, r.range(0.94, 1.04)); done++
+      const h = heads.length ? heads.reduce((a, c) => (Math.hypot(a.ox - s.x, a.oz - s.z) < Math.hypot(c.ox - s.x, c.oz - s.z) ? a : c)) : null
+      if (h) {
+        // first along the row, then to the stairs, a hand's width from the next pipe
+        const o = (done % 9) * 0.09, bx = s.x - Math.sin(south) * 1.25, bz = s.z - Math.cos(south) * 1.25
+        const hx = h.ox - (h.tz * (h.d0 + h.d1)) / 2, hz = h.oz + (h.tx * (h.d0 + h.d1)) / 2
+        const u = (hx - bx) * ax + (hz - bz) * az + o, mx = bx + ax * u, mz = bz + az * u
+        if (inside(p, mx, mz)) pipes.push({ x0: bx, z0: bz, x1: mx, z1: mz, r: 0.028, dark: r.chance(0.35) }, { x0: mx, z0: mz, x1: hx + ax * o, z1: hz + az * o, r: 0.028, dark: r.chance(0.35) })
+      }
+    }
+  }
+  const spread = (name: string, n: number, room: number, heading: () => number, scale?: () => number): void => {
+    for (let i = 0, tries = 0; i < n && tries < n * 14; tries++) {
+      const x = box.x + ax * r.range(-box.a, box.a) - az * r.range(-box.b, box.b), z = box.z + az * r.range(-box.a, box.a) + ax * r.range(-box.b, box.b)
+      if (free(x, z, room)) { put(name, x, z, heading(), room, scale?.()); i++ }
+    }
+  }
+  const straight = (): number => -axis + (Math.PI / 2) * r.int(4)
+  if (tall || b.kind === 'commercial' || b.kind === 'public') {
+    const want = tall ? 5 + r.int(9) : Math.min(26, Math.round(d.area / (b.kind === 'public' ? 170 : 75)))
+    for (const s of grid(-axis, 2.1, 1.7, 0.8)) { if (items.length >= want) break; if (r.chance(0.85) && free(s.x, s.z, 0.72)) put('ac_unit_big', s.x, s.z, -axis + (r.chance(0.5) ? Math.PI : 0), 0.72) }
+  }
+  if (tall) spread('water_tank', 2 + r.int(3), 1.0, straight)
+  else if (flats && d.style.mixed && r.chance(0.45)) spread('water_tank', 1 + r.int(3), 0.8, straight)
+  spread('vent_pipe', Math.min(14, 2 + Math.round(d.area / 60)), 0.25, () => 0, () => r.range(0.8, 1.2))
+  spread('satellite_dish', flats ? Math.min(7, 1 + Math.round(b.floors * r.range(0.2, 0.8))) : r.int(2), 0.4, () => 0.62 + r.range(-0.12, 0.12))
+  spread('antenna', 1 + r.int(2), 0.3, straight)
+  if (d.area > 130) spread('roof_hatch', 1, 0.6, straight)
+  if (flats && !tall && d.style.mixed && r.chance(0.3)) spread('laundry_line', 1, 1.6, straight)
+  for (const h of heads) if (h.high > 2 && r.chance(0.7)) {
+    const u = r.range(h.u0 + 0.4, h.u1 - 0.4), e = r.range(h.d0 + 0.4, h.d1 - 0.4)
+    if (!heads.some((q) => q !== h && q.high > h.high)) items.push({ name: r.chance(0.65) ? 'antenna' : 'satellite_dish', x: h.ox + h.tx * u - h.tz * e, z: h.oz + h.tz * u + h.tx * e, y: y + h.high, heading: 0.62 })
+  }
+  return { heads, items, pipes, axis }
+
+  function at(q: { x: number; z: number }): { x: number; z: number } { return { x: q.x, z: q.z } }
+}
+
+/** the direction of the house's walls that is nearest to south, as a heading */
+function nearSouth(axis: number): number {
+  const q = Math.PI / 2
+  return -(axis - Math.round(axis / q) * q)
+}
+
+// ---------------------------------------------------------------------------------------------- drawing
+
+/** an inset outline, or null where the house is too narrow for it */
+export function sound(p: number[], d: number): number[] | null {
+  const q = inset(p, d), n = p.length
+  for (let i = 0; i < n; i += 2) {
+    const j = (i + 2) % n
+    if ((p[j]! - p[i]!) * (q[j]! - q[i]!) + (p[j + 1]! - p[i + 1]!) * (q[j + 1]! - q[i + 1]!) <= 0) return null
+  }
+  return signedArea(q) > signedArea(p) * 0.3 ? q : null
+}
+
+export function roof(w: MeshWriter, d: Design, close: boolean): void {
+  if (d.b.roof === 'tiled') { tiledRoof(w, d, close); return }
+  const { p, style: s } = d, plan = roofPlan(d), y = d.deck, top = d.b.h, n = p.length, c = Math.cos(plan.axis), k = Math.sin(plan.axis), o = boxAround(p, plan.axis)
+  const lie = (x: number, h: number, z: number, dirt: number): number => w.add(x, h, z, 0, 1, 0, (x - o.x) * c + (z - o.z) * k, -(x - o.x) * k + (z - o.z) * c, dirt)
+  w.dirt = 0; w.ao = 1; w.warm = 0
+
+  const inner = sound(p, 0.2), edge = inner && sound(p, 0.95)
+  const deck = (): void => { w.paint(MAT.deck, [0.7, 0.7, 0.7], s.deck, d.seed) }
+  deck()
+  const floor = edge ?? inner ?? p, first = w.count
+  for (let i = 0; i < n; i += 2) lie(floor[i]!, y, floor[i + 1]!, edge ? 0 : 0.35)
+  const t = triangulate(floor)
+  for (let i = 0; i < t.length; i += 3) w.tri(first + t[i]!, first + t[i + 1]!, first + t[i + 2]!)
+  if (edge && inner) for (let i = 0; i < n; i += 2) {
+    const j = (i + 2) % n
+    w.ao = 0.8; const a = lie(inner[i]!, y, inner[i + 1]!, 1); lie(inner[j]!, y, inner[j + 1]!, 1); w.ao = 1
+    lie(edge[j]!, y, edge[j + 1]!, 0); lie(edge[i]!, y, edge[i + 1]!, 0); w.quad(a)
+  }
+  if (inner) {
+    // the wall round the roof, its inside usually painted like the roof
+    const lip = inset(p, 0.235), out = inset(p, -0.035)
+    for (let i = 0; i < n; i += 2) {
+      const j = (i + 2) % n, l = Math.hypot(inner[j]! - inner[i]!, inner[j + 1]! - inner[i + 1]!), f = new Frame(w, inner[j]!, inner[j + 1]!, (inner[i]! - inner[j]!) / l, (inner[i + 1]! - inner[j + 1]!) / l)
+      w.paint(MAT.plaster, s.deck === 0 ? [0.84, 0.83, 0.8] : s.wall, 1, d.seed); w.ao = 0.85; f.front(0, y, l, top - 0.05, 0, 0.8, 0.4); w.ao = 1
+      if (close) { w.paint(MAT.deck, [0.7, 0.7, 0.7], s.deck, d.seed); w.dirt = 0.7; f.front(0, y, l, y + 0.22, 0.012); w.dirt = 0 }
+      w.paint(MAT.coping, s.trim, 0, d.seed)
+      const a = lie(out[i]!, top, out[i + 1]!, 0.25); lie(out[j]!, top, out[j + 1]!, 0.25); lie(lip[j]!, top, lip[j + 1]!, 0.25); lie(lip[i]!, top, lip[i + 1]!, 0.25); w.quad(a)
+      const m = Math.hypot(out[j]! - out[i]!, out[j + 1]! - out[i + 1]!)
+      new Frame(w, out[i]!, out[i + 1]!, (out[j]! - out[i]!) / m, (out[j + 1]! - out[i + 1]!) / m).front(0, top - 0.09, m, top, 0, 0.6, 0.2)
+      if (close) { const q = Math.hypot(lip[j]! - lip[i]!, lip[j + 1]! - lip[i + 1]!); new Frame(w, lip[j]!, lip[j + 1]!, (lip[i]! - lip[j]!) / q, (lip[i + 1]! - lip[j + 1]!) / q).front(0, top - 0.06, q, top, 0) }
+    }
+  }
+  for (const h of plan.heads) head(w, d, h, close)
+  if (close) for (const q of plan.pipes) pipe(w, q, y)
+}
+
+function head(w: MeshWriter, d: Design, h: Head, close: boolean): void {
+  const f = new Frame(w, h.ox, h.oz, h.tx, h.tz, d.deck), s = d.style
+  w.paint(MAT.plaster, h.lift ? s.wall : [0.82, 0.8, 0.75], 1, d.seed); w.dirt = 0.4
+  const v1 = h.high
+  f.front(h.u0, 0, h.u1, v1, h.d1, 0.5, 0.5); f.back(h.u0, 0, h.u1, v1, h.d0); f.left(h.u0, h.d0, h.d1, 0, v1); f.right(h.u1, h.d0, h.d1, 0, v1)
+  w.paint(MAT.deck, [0.7, 0.7, 0.7], s.deck === 2 ? 1 : s.deck, hash(d.seed, 3) & 0xffff); w.dirt = 0.3; f.top(h.u0 + 0.1, h.u1 - 0.1, h.d0 + 0.1, h.d1 - 0.1, v1 + 0.02)
+  w.paint(MAT.coping, s.trim, 0, d.seed); w.dirt = 0.3
+  // an edge all round, a little higher than the roof of the box
+  const e = 0.12, o = 0.05, r = v1 + 0.14
+  f.front(h.u0 - o, v1 - 0.06, h.u1 + o, r, h.d1 + o); f.back(h.u0 - o, v1 - 0.06, h.u1 + o, r, h.d0 - o); f.left(h.u0 - o, h.d0 - o, h.d1 + o, v1 - 0.06, r); f.right(h.u1 + o, h.d0 - o, h.d1 + o, v1 - 0.06, r)
+  f.top(h.u0 - o, h.u1 + o, h.d1 - e, h.d1 + o, r); f.top(h.u0 - o, h.u1 + o, h.d0 - o, h.d0 + e, r); f.top(h.u0 - o, h.u0 + e, h.d0 + e, h.d1 - e, r); f.top(h.u1 - e, h.u1 + o, h.d0 + e, h.d1 - e, r)
+  w.dirt = 0
+  if (!close) return
+  const seed = hash(d.seed, 9), side = part(seed, 0) < 0.5, z = h.d0 + (h.d1 - h.d0) * 0.3
+  if (h.d1 - h.d0 > 2) {
+    // the door to the roof
+    w.paint(MAT.door, part(seed, 1) < 0.5 ? [0.45, 0.47, 0.48] : [0.6, 0.55, 0.45]); w.dirt = 0.4
+    if (side) { f.left(h.u0 - 0.02, z, z + 0.95, 0.12, 2.1); w.paint(MAT.metal, [0.6, 0.6, 0.6]); f.left(h.u0 - 0.03, z - 0.05, z, 0.12, 2.15); f.left(h.u0 - 0.03, z + 0.95, z + 1, 0.12, 2.15) }
+    else { f.right(h.u1 + 0.02, z, z + 0.95, 0.12, 2.1); w.paint(MAT.metal, [0.6, 0.6, 0.6]); f.right(h.u1 + 0.03, z - 0.05, z, 0.12, 2.15); f.right(h.u1 + 0.03, z + 0.95, z + 1, 0.12, 2.15) }
+    w.paint(MAT.concrete, [0.6, 0.59, 0.56]); f.top(side ? h.u0 - 0.9 : h.u1, side ? h.u0 : h.u1 + 0.9, z - 0.1, z + 1.05, 0.1)
+    w.paint(MAT.louver, [0.62, 0.62, 0.6]); f.back(-0.4, v1 - 0.75, 0.4, v1 - 0.3, h.d0 - 0.015)
+    w.dirt = 0
+  }
+}
+
+function pipe(w: MeshWriter, q: Pipe, y: number): void {
+  const l = Math.hypot(q.x1 - q.x0, q.z1 - q.z0)
+  if (l < 0.3) return
+  const f = new Frame(w, q.x0, q.z0, (q.x1 - q.x0) / l, (q.z1 - q.z0) / l, y), r = q.r
+  w.paint(MAT.metal, q.dark ? [0.2, 0.2, 0.21] : [0.78, 0.78, 0.76]); w.warm = 0.35; w.dirt = 0.4
+  f.front(0, 0.05, l, 0.05 + r * 2, r); f.back(0, 0.05, l, 0.05 + r * 2, -r); f.top(0, l, -r, r, 0.05 + r * 2)
+  w.warm = 0; w.dirt = 0
+}
+
+// ---------------------------------------------------------------------------------------------- red tiled roofs
+
+interface Rect { x: number; z: number; a: number; b: number }
+
+/** The largest rectangles along the walls that together cover the house; they may overlap: the roofs then meet in valleys by themselves. */
+function rectangles(p: number[], angle: number): Rect[] | null {
+  const c = Math.cos(angle), s = Math.sin(angle), us: number[] = [], vs: number[] = []
+  const snap = (list: number[], v: number): void => { if (!list.some((q) => Math.abs(q - v) < 0.6)) list.push(v) }
+  for (let i = 0; i < p.length; i += 2) { snap(us, p[i]! * c + p[i + 1]! * s); snap(vs, -p[i]! * s + p[i + 1]! * c) }
+  us.sort((x, y) => x - y); vs.sort((x, y) => x - y)
+  if (us.length > 9 || vs.length > 9) return null
+  const full = (i: number, k: number): boolean => { const u = (us[i]! + us[i + 1]!) / 2, v = (vs[k]! + vs[k + 1]!) / 2; return inside(p, u * c - v * s, u * s + v * c) }
+  const cell = us.slice(1).map((_, i) => vs.slice(1).map((__, k) => full(i, k)))
+  const open = new Set<string>(), all: { i0: number; i1: number; k0: number; k1: number; area: number }[] = []
+  cell.forEach((col, i) => col.forEach((yes, k) => { if (yes) open.add(`${i},${k}`) }))
+  for (let i0 = 0; i0 < cell.length; i0++) for (let k0 = 0; k0 < vs.length - 1; k0++) for (let i1 = i0; i1 < cell.length; i1++) for (let k1 = k0; k1 < vs.length - 1; k1++) {
+    let ok = true
+    for (let i = i0; i <= i1 && ok; i++) for (let k = k0; k <= k1 && ok; k++) ok = cell[i]![k]!
+    if (ok) all.push({ i0, i1, k0, k1, area: (us[i1 + 1]! - us[i0]!) * (vs[k1 + 1]! - vs[k0]!) })
+  }
+  all.sort((x, y) => y.area - x.area)
+  const out: Rect[] = []
+  let covered = 0
+  for (const q of all) {
+    if (!open.size) break
+    let fresh = false
+    for (let i = q.i0; i <= q.i1; i++) for (let k = q.k0; k <= q.k1; k++) if (open.delete(`${i},${k}`)) { fresh = true; covered += (us[i + 1]! - us[i]!) * (vs[k + 1]! - vs[k]!) }
+    if (!fresh) continue
+    const u = (us[q.i0]! + us[q.i1 + 1]!) / 2, v = (vs[q.k0]! + vs[q.k1 + 1]!) / 2
+    out.push({ x: u * c - v * s, z: u * s + v * c, a: (us[q.i1 + 1]! - us[q.i0]!) / 2, b: (vs[q.k1 + 1]! - vs[q.k0]!) / 2 })
+  }
+  return Math.abs(covered / signedArea(p) - 1) < 0.12 && out.length <= 6 ? out : null
+}
+
+function tiledRects(d: Design): { rects: Rect[]; axis: number } {
+  const axis = mainAxis(d.p)
+  return { rects: rectangles(d.p, axis) ?? [boxAround(d.p, axis)], axis }
+}
+
+function tiledPlan(d: Design): RoofPlan {
+  const { rects, axis } = tiledRects(d), r = new Rand(hash(d.seed, 77)), q = rects[0]!, items: RoofItem[] = []
+  // the heater stands on the slope that looks south
+  const wide = Math.min(q.a, q.b), south = nearSouth(axis), e = wide * 0.42
+  if (q.a * q.b > 12) items.push({ name: 'solar_heater', x: q.x + Math.sin(south) * e + r.range(-0.8, 0.8) * Math.cos(south), z: q.z + Math.cos(south) * e, y: d.deck + (wide + 0.45 - e) * SLOPE - 0.35, heading: south })
+  if (r.chance(0.5)) items.push({ name: 'satellite_dish', x: q.x - Math.cos(axis) * q.a * 0.5, z: q.z - Math.sin(axis) * q.a * 0.5, y: d.deck + wide * SLOPE * 0.9, heading: 0.6 })
+  return { heads: [], items, pipes: [], axis }
+}
+
+const SLOPE = 0.52
+
+function tiledRoof(w: MeshWriter, d: Design, close: boolean): void {
+  const { rects, axis } = tiledRects(d), eave = 0.5, y0 = d.deck
+  const red = ([[0.7, 0.36, 0.25], [0.74, 0.42, 0.28], [0.64, 0.33, 0.24]] as RGB[])[d.seed % 3]!
+  for (const q of rects) {
+    // u along the longer side
+    const long = q.a >= q.b, ang = long ? axis : axis + Math.PI / 2, a = Math.max(q.a, q.b) + eave, b = Math.min(q.a, q.b) + eave
+    const f = new Frame(w, q.x, q.z, Math.cos(ang), Math.sin(ang), y0), h = b * SLOPE, ridge = a - b
+    w.dirt = 0.2
+    w.paint(MAT.tiles, red, 0, d.seed)
+    slope(f, [-a, 0, b], [a, 0, b], [ridge, h, 0], [-ridge, h, 0])
+    slope(f, [a, 0, -b], [-a, 0, -b], [-ridge, h, 0], [ridge, h, 0])
+    slope(f, [a, 0, b], [a, 0, -b], [ridge, h, 0])
+    slope(f, [-a, 0, -b], [-a, 0, b], [-ridge, h, 0])
+    // the board and the gutter along the eaves
+    w.paint(MAT.metal, [0.85, 0.83, 0.78])
+    f.front(-a, -0.2, a, 0.02, b); f.back(-a, -0.2, a, 0.02, -b); f.left(-a, -b, b, -0.2, 0.02); f.right(a, -b, b, -0.2, 0.02)
+    w.ao = 0.5; w.paint(MAT.wood, [0.6, 0.5, 0.4]); f.under(-a, a, -b, b, -0.02); w.ao = 1
+    if (close) {
+      w.paint(MAT.tiles, [red[0] * 0.95, red[1] * 0.95, red[2] * 0.95], 1, d.seed)
+      ridgeCap(f, [-ridge, h, 0], [ridge, h, 0])
+      for (const [x, z, k] of [[-a, b, -ridge], [a, b, ridge], [a, -b, ridge], [-a, -b, -ridge]] as const) ridgeCap(f, [x, 0, z], [k, h, 0])
+    }
+  }
+  w.dirt = 0
+}
+
+type P3 = readonly [u: number, v: number, d: number]
+/** a face of the roof with u along the eaves and v up the slope */
+function slope(f: Frame, ...q: P3[]): void {
+  const w = f.w, pt = q.map((c) => [f.x(c[0], c[2]), f.y + c[1], f.z(c[0], c[2])] as const), [a, b] = pt as [P3, P3], c = pt[2]!
+  let ux = b[0] - a[0], uz = b[2] - a[2]
+  const l = Math.hypot(ux, uz); ux /= l; uz /= l
+  const e = [c[0] - b[0], c[1] - b[1], c[2] - b[2]] as const
+  let nx = -uz * e[1], ny = uz * e[0] - ux * e[2], nz = ux * e[1]
+  const m = Math.hypot(nx, ny, nz) * Math.sign(ny || 1); nx /= m; ny /= m; nz /= m
+  // up the slope: normal x along
+  const vx = ny * uz, vy = nz * ux - nx * uz, vz = -ny * ux, up = Math.sign(vy) || 1
+  const i = w.count
+  for (const s of pt) {
+    const dx = s[0] - a[0], dy = s[1] - a[1], dz = s[2] - a[2]
+    w.add(s[0], s[1], s[2], nx, ny, nz, dx * ux + dz * uz, (dx * vx + dy * vy + dz * vz) * up)
+  }
+  w.tri(i, i + 1, i + 2); if (pt.length === 4) w.tri(i, i + 2, i + 3)
+}
+
+function ridgeCap(f: Frame, a: P3, b: P3): void {
+  const w = f.w, ax = f.x(a[0], a[2]), az = f.z(a[0], a[2]), bx = f.x(b[0], b[2]), bz = f.z(b[0], b[2]), l = Math.hypot(bx - ax, bz - az)
+  if (l < 0.2) return
+  const tx = (bx - ax) / l, tz = (bz - az) / l, r = 0.13, y0 = f.y + a[1], y1 = f.y + b[1], long = Math.hypot(l, y1 - y0)
+  for (const k of [1, -1]) {
+    const nx = -tz * k * 0.7, nz = tx * k * 0.7
+    const i = w.add(ax - tz * k * r, y0 - 0.03, az + tx * k * r, nx, 0.7, nz, 0, 0); w.add(bx - tz * k * r, y1 - 0.03, bz + tx * k * r, nx, 0.7, nz, long, 0)
+    w.add(bx, y1 + 0.09, bz, nx, 0.7, nz, long, 0.15); w.add(ax, y0 + 0.09, az, nx, 0.7, nz, 0, 0.15)
+    if (k > 0) w.quad(i); else { w.tri(i, i + 2, i + 1); w.tri(i, i + 3, i + 2) }
+  }
+}

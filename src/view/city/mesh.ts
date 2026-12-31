@@ -1,0 +1,182 @@
+import * as THREE from 'three'
+
+export type RGB = readonly [number, number, number]
+
+/** Surfaces of buildings; the shader (wall.glsl.ts) switches on these numbers. */
+export const MAT = {
+  plaster: 0, stone: 1, concrete: 2, metal: 3, glass: 4, shutter: 5, door: 6, louver: 7, deck: 8, tiles: 9, ac: 10, sign: 11,
+  awning: 12, floor: 13, plant: 14, cloth: 15, sheet: 16, pool: 17, facade: 18, far: 19, rail: 20, wood: 21, void: 22, coping: 23, farDeck: 24, panel: 25,
+} as const
+
+/**
+ * Growing buffers for the mesh of one building. Every vertex carries what the shader needs to know about its surface, so that a whole
+ * building is one draw call:
+ *   color  the paint (sRGB), alpha: dirt that has run down here (facade: width of the column / 8 m)
+ *   aMat   surface, kind, seed low, seed high
+ *   aExt   shade in a corner (1 open), warmth / 16 °C, two free values (facade: the opening, as shares of the column)
+ */
+export class MeshWriter {
+  count = 0
+  indices = 0
+  private cap = 0
+  private icap = 0
+  private position = new Float32Array(0)
+  private normal = new Int8Array(0)
+  private uv = new Float32Array(0)
+  private color = new Uint8Array(0)
+  private mat = new Uint8Array(0)
+  private ext = new Uint8Array(0)
+  private index = new Uint32Array(0)
+  private m = 0; private k = 0; private s0 = 0; private s1 = 0
+  private r = 0; private g = 0; private b = 0
+  /** set freely between calls */
+  dirt = 0; ao = 1; warm = 0; e2 = 0; e3 = 0
+
+  reset(): void { this.count = 0; this.indices = 0; this.dirt = 0; this.ao = 1; this.warm = 0; this.e2 = 0; this.e3 = 0 }
+
+  paint(material: number, colour: RGB, kind = 0, seed = 0): this {
+    this.m = material; this.k = kind; this.s0 = seed & 255; this.s1 = (seed >> 8) & 255
+    this.r = colour[0] * 255; this.g = colour[1] * 255; this.b = colour[2] * 255
+    return this
+  }
+
+  add(x: number, y: number, z: number, nx: number, ny: number, nz: number, u: number, v: number, dirt = this.dirt): number {
+    if (this.count === this.cap) this.grow()
+    const i = this.count++, a = i * 3, c = i * 4
+    this.position[a] = x; this.position[a + 1] = y; this.position[a + 2] = z
+    this.normal[c] = Math.round(nx * 127); this.normal[c + 1] = Math.round(ny * 127); this.normal[c + 2] = Math.round(nz * 127)
+    this.uv[i * 2] = u; this.uv[i * 2 + 1] = v
+    this.color[c] = this.r; this.color[c + 1] = this.g; this.color[c + 2] = this.b; this.color[c + 3] = dirt * 255
+    this.mat[c] = this.m; this.mat[c + 1] = this.k; this.mat[c + 2] = this.s0; this.mat[c + 3] = this.s1
+    this.ext[c] = this.ao * 255; this.ext[c + 1] = this.warm * 255; this.ext[c + 2] = this.e2 * 255; this.ext[c + 3] = this.e3 * 255
+    return i
+  }
+  tri(a: number, b: number, c: number): void {
+    if (this.indices + 3 > this.icap) this.growIndex()
+    const n = this.indices, x = this.index
+    x[n] = a; x[n + 1] = b; x[n + 2] = c
+    this.indices = n + 3
+  }
+  /** a rectangle over four corners in a row that starts at i */
+  quad(i: number): void { this.tri(i, i + 1, i + 2); this.tri(i, i + 2, i + 3) }
+
+  /** A free rectangle a, b, c, d (counter-clockwise from its front); u runs along ab, v along ad, in metres. */
+  face(a: THREE.Vector3Like, b: THREE.Vector3Like, c: THREE.Vector3Like, d: THREE.Vector3Like): void {
+    const ux = b.x - a.x, uy = b.y - a.y, uz = b.z - a.z, vx = d.x - a.x, vy = d.y - a.y, vz = d.z - a.z
+    let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx
+    const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l
+    const w = Math.hypot(ux, uy, uz), h = Math.hypot(vx, vy, vz)
+    const i = this.add(a.x, a.y, a.z, nx, ny, nz, 0, 0)
+    this.add(b.x, b.y, b.z, nx, ny, nz, w, 0); this.add(c.x, c.y, c.z, nx, ny, nz, w, h); this.add(d.x, d.y, d.z, nx, ny, nz, 0, h)
+    this.quad(i)
+  }
+
+  private grow(): void {
+    const n = (this.cap = Math.max(4096, this.cap * 2))
+    const more = <T extends Float32Array | Int8Array | Uint8Array>(old: T, fresh: T): T => { fresh.set(old as never); return fresh }
+    this.position = more(this.position, new Float32Array(n * 3)); this.normal = more(this.normal, new Int8Array(n * 4))
+    this.uv = more(this.uv, new Float32Array(n * 2)); this.color = more(this.color, new Uint8Array(n * 4))
+    this.mat = more(this.mat, new Uint8Array(n * 4)); this.ext = more(this.ext, new Uint8Array(n * 4))
+  }
+  private growIndex(): void {
+    this.icap = Math.max(8192, this.icap * 2)
+    const old = this.index; this.index = new Uint32Array(this.icap); this.index.set(old)
+  }
+
+  /** positions alone, for shadows */
+  bare(): THREE.BufferGeometry {
+    const g = new THREE.BufferGeometry()
+    g.setAttribute('position', new THREE.BufferAttribute(this.position.slice(0, this.count * 3), 3)); g.setIndex(new THREE.BufferAttribute(this.index.slice(0, this.indices), 1))
+    g.computeBoundingBox(); g.boundingSphere = g.boundingBox!.getBoundingSphere(new THREE.Sphere())
+    return g
+  }
+
+  geometry(): THREE.BufferGeometry {
+    const g = new THREE.BufferGeometry(), n = this.count
+    g.setAttribute('position', new THREE.BufferAttribute(this.position.slice(0, n * 3), 3))
+    g.setAttribute('normal', new THREE.BufferAttribute(this.normal.slice(0, n * 4), 4, true))
+    g.setAttribute('uv', new THREE.BufferAttribute(this.uv.slice(0, n * 2), 2))
+    g.setAttribute('color', new THREE.BufferAttribute(this.color.slice(0, n * 4), 4, true))
+    g.setAttribute('aMat', new THREE.BufferAttribute(this.mat.slice(0, n * 4), 4))
+    g.setAttribute('aExt', new THREE.BufferAttribute(this.ext.slice(0, n * 4), 4, true))
+    g.setIndex(new THREE.BufferAttribute(this.index.slice(0, this.indices), 1))
+    g.computeBoundingBox(); g.boundingSphere = g.boundingBox!.getBoundingSphere(new THREE.Sphere())
+    return g
+  }
+}
+
+/**
+ * A wall's own axes: u along the wall (to the right for somebody who stands in front of it), v up, d out of the wall. All shapes of a house
+ * are written in these.
+ */
+export class Frame {
+  readonly w: MeshWriter
+  ox: number; oz: number; y: number
+  readonly tx: number; readonly tz: number; readonly nx: number; readonly nz: number
+  constructor(w: MeshWriter, ox: number, oz: number, tx: number, tz: number, y = 0) {
+    this.w = w; this.ox = ox; this.oz = oz; this.tx = tx; this.tz = tz; this.nx = -tz; this.nz = tx; this.y = y
+  }
+  x(u: number, d: number): number { return this.ox + this.tx * u + this.nx * d }
+  z(u: number, d: number): number { return this.oz + this.tz * u + this.nz * d }
+
+  /** facing out; `low` and `high` are the dirt at the lower and upper edge */
+  front(u0: number, v0: number, u1: number, v1: number, d: number, low = this.w.dirt, high = this.w.dirt): void {
+    const { w, y, nx, nz } = this, x0 = this.x(u0, d), z0 = this.z(u0, d), x1 = this.x(u1, d), z1 = this.z(u1, d)
+    const i = w.add(x0, y + v0, z0, nx, 0, nz, u0, v0, low)
+    w.add(x1, y + v0, z1, nx, 0, nz, u1, v0, low); w.add(x1, y + v1, z1, nx, 0, nz, u1, v1, high); w.add(x0, y + v1, z0, nx, 0, nz, u0, v1, high)
+    w.quad(i)
+  }
+  back(u0: number, v0: number, u1: number, v1: number, d: number): void {
+    const { w, y, nx, nz } = this, x0 = this.x(u0, d), z0 = this.z(u0, d), x1 = this.x(u1, d), z1 = this.z(u1, d)
+    const i = w.add(x1, y + v0, z1, -nx, 0, -nz, u1, v0)
+    w.add(x0, y + v0, z0, -nx, 0, -nz, u0, v0); w.add(x0, y + v1, z0, -nx, 0, -nz, u0, v1); w.add(x1, y + v1, z1, -nx, 0, -nz, u1, v1)
+    w.quad(i)
+  }
+  /** lying, seen from above */
+  top(u0: number, u1: number, d0: number, d1: number, v: number, v1 = v): void {
+    const { w } = this, l = Math.hypot(d1 - d0, v - v1) || 1, up = (d1 - d0) / l, out = (v - v1) / l
+    // v is the height at d0 (at the wall), v1 at d1: awnings and sills slope
+    const nx = this.nx * out, nz = this.nz * out
+    const i = w.add(this.x(u0, d1), this.y + v1, this.z(u0, d1), nx, up, nz, u0, d1)
+    w.add(this.x(u1, d1), this.y + v1, this.z(u1, d1), nx, up, nz, u1, d1)
+    w.add(this.x(u1, d0), this.y + v, this.z(u1, d0), nx, up, nz, u1, d0)
+    w.add(this.x(u0, d0), this.y + v, this.z(u0, d0), nx, up, nz, u0, d0)
+    w.quad(i)
+  }
+  under(u0: number, u1: number, d0: number, d1: number, v: number): void {
+    const { w } = this
+    const i = w.add(this.x(u0, d0), this.y + v, this.z(u0, d0), 0, -1, 0, u0, d0)
+    w.add(this.x(u1, d0), this.y + v, this.z(u1, d0), 0, -1, 0, u1, d0); w.add(this.x(u1, d1), this.y + v, this.z(u1, d1), 0, -1, 0, u1, d1)
+    w.add(this.x(u0, d1), this.y + v, this.z(u0, d1), 0, -1, 0, u0, d1)
+    w.quad(i)
+  }
+  /** facing to larger u */
+  right(u: number, d0: number, d1: number, v0: number, v1: number): void {
+    const { w, y, tx, tz } = this, x0 = this.x(u, d0), z0 = this.z(u, d0), x1 = this.x(u, d1), z1 = this.z(u, d1)
+    const i = w.add(x1, y + v0, z1, tx, 0, tz, d1, v0)
+    w.add(x0, y + v0, z0, tx, 0, tz, d0, v0); w.add(x0, y + v1, z0, tx, 0, tz, d0, v1); w.add(x1, y + v1, z1, tx, 0, tz, d1, v1)
+    w.quad(i)
+  }
+  left(u: number, d0: number, d1: number, v0: number, v1: number): void {
+    const { w, y, tx, tz } = this, x0 = this.x(u, d0), z0 = this.z(u, d0), x1 = this.x(u, d1), z1 = this.z(u, d1)
+    const i = w.add(x0, y + v0, z0, -tx, 0, -tz, d0, v0)
+    w.add(x1, y + v0, z1, -tx, 0, -tz, d1, v0); w.add(x1, y + v1, z1, -tx, 0, -tz, d1, v1); w.add(x0, y + v1, z0, -tx, 0, -tz, d0, v1)
+    w.quad(i)
+  }
+  /** a block without its hidden sides (back and underside) */
+  box(u0: number, u1: number, v0: number, v1: number, d0: number, d1: number): void {
+    this.front(u0, v0, u1, v1, d1); this.top(u0, u1, d0, d1, v1); this.left(u0, d0, d1, v0, v1); this.right(u1, d0, d1, v0, v1)
+  }
+  /** a block seen from all sides but below */
+  block(u0: number, u1: number, v0: number, v1: number, d0: number, d1: number): void {
+    this.box(u0, u1, v0, v1, d0, d1); this.back(u0, v0, u1, v1, d0)
+  }
+  /** a piece of wall with a hole; rain dirt hangs under the lower edge of the hole */
+  ring(u0: number, v0: number, u1: number, v1: number, a0: number, b0: number, a1: number, b1: number, d: number, dirt = 0.8, high = 0): void {
+    const { w, y, nx, nz } = this
+    const p = (u: number, v: number, k: number) => w.add(this.x(u, d), y + v, this.z(u, d), nx, 0, nz, u, v, k)
+    const i = p(u0, v0, 0.05); p(u1, v0, 0.05); p(u1, v1, high); p(u0, v1, high)
+    p(a0, b0, dirt); p(a1, b0, dirt); p(a1, b1, high); p(a0, b1, high)
+    for (let k = 0; k < 4; k++) { const n = (k + 1) & 3; w.tri(i + k, i + n, i + 4 + n); w.tri(i + k, i + 4 + n, i + 4 + k) }
+  }
+}

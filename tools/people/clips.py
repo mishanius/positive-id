@@ -1,0 +1,337 @@
+"""All movements of the game for one gender. Recorded movements where the library has them; everything with a weapon,
+an umbrella or a load is built over the recorded legs by reaching for the thing that is carried.
+
+The bones holdR, holdL and holdBack are the frames of carried things:
+    default   middle of the fist, +y up, +z ahead, swinging gently with the arm: bags hang from it, long things lie along z
+    rifle     the grip of the weapon, +z to the muzzle, +y to the sights
+    shoulder  the fist, +z along the thing that lies on the shoulder, to its front end
+    umbrella  the fist, +y along the shaft to the canopy
+"""
+import numpy as np
+
+import motion as mo
+from motion import FPS, Seq, fingers, fist, gait, grip, loop, mix, reach, smooth
+from rig import BODY, ID, PARENT, about, basis, below, unit
+
+X, Y, Z = np.eye(3)
+RIFLE_FORE = 0.285  # from the grip to where the left hand holds
+WALK, STROLL, RUN = (23, 1.32), (26, 0.965), (15, 2.82)  # pictures of one cycle and speed over ground, for both genders
+
+SOURCES = {
+    'm': dict(walk='m_walk_neutral_02', walk2='m_walk_neutral_01', run='m_run_neutral_01', idle='m_idle_neutral_02', idle2='m_idle_waiting_02',
+              talk='m_gestic_talk_neutral_01', phone='m_cell_phone_talk_01', sit='m_sit_chair_idle_neutral_01'),
+    'f': dict(walk='f_walk_neutral', walk2='f_walk_slow_02', run='f_run_neutral_01', idle='f_idle_neutral_02', idle2='f_idle_waiting_01',
+              talk='f_gestic_talk_neutral_01', phone='f_cell_phone_talk_01', sit='f_sit_chair_idle_neutral_01'),
+}
+
+
+def deg(a):
+    return np.radians(np.asarray(a, float))
+
+
+def wave(n, cycles=1, shift=0.0):
+    """a sine that closes with the loop"""
+    return np.sin(2 * np.pi * (np.arange(n) * cycles / n + shift))
+
+
+def calm(s, bones, keep):
+    """keeps only a part of the movement of these joints"""
+    local = {b: np.swapaxes(s.r[:, ID[PARENT[b]]], 1, 2) @ s.r[:, ID[b]] for b in BODY if b in PARENT}
+    for b in bones:
+        q = mo.quat(local[b])
+        q = np.where((q * q[:1]).sum(-1, keepdims=True) < 0, -q, q)
+        mean = mo.matrix(np.broadcast_to(q.mean(0), q.shape))
+        local[b] = mix(mean, local[b], np.full(len(s), keep))
+    for b in BODY:
+        if b in PARENT:
+            s.r[:, ID[b]] = s.r[:, ID[PARENT[b]]] @ local[b]
+
+
+def look(s, yaw, pitch=0.0):
+    """turns neck and head by degrees"""
+    yaw, pitch = np.broadcast_to(deg(yaw), len(s)), np.broadcast_to(deg(pitch), len(s))
+    for bone, part in (('Neck', 0.4), ('Head', 0.6)):
+        s.turn(bone, about(Y, yaw * part) @ about(X, pitch * part))
+
+
+def bend(s, lean=0.0, yaw=0.0, side=0.0):
+    """bends the trunk over the pelvis by degrees: forward, to the left, sideways to the left"""
+    for bone in ('Spine', 'Spine1', 'Spine2'):
+        s.turn(bone, about(Y, np.broadcast_to(deg(yaw) / 3, len(s))) @ about(X, np.broadcast_to(deg(lean) / 3, len(s)))
+               @ about(Z, np.broadcast_to(-deg(side) / 3, len(s))))
+
+
+def chest(s, at):
+    """a point given in the rest pose, moving with the chest"""
+    return s.point('Spine2', at)
+
+
+def scale(s):
+    """women are smaller: places given for men are scaled about the ground"""
+    return s.rest.P[ID['R UpperArm']][1] / 1.428
+
+
+def carry_frames(s, swing=0.3):
+    """the default frames for things in the hands and on the back"""
+    p = s.places()
+    for side in 'LR':
+        f = fist(s, side)
+        d = f - p[:, ID[f'{side} UpperArm']]
+        a = np.arctan2(d[:, 2], -d[:, 1])
+        s.hold[f'hold{side}'] = (about(X, -swing * (a - a.mean())), f)
+    back(s)
+    return s
+
+
+def back(s):
+    man = scale(s) > 0.98
+    s.hold['holdBack'] = (s.since_rest('Spine2'), chest(s, (0, 1.32 if man else 1.27, -0.135 if man else -0.125)))
+
+
+# ------------------------------------------------------------------------------------------------ weapons
+
+
+def weapon(s, at, yaw, pitch, roll, right=(-0.75, -0.55, -0.35), left=(0.55, -0.8, -0.1), chest_part=1.0):
+    """Both hands on a rifle. `at`: the grip, in the rest pose of the chest. yaw to the left, pitch up, roll: the
+    magazine swings away from the body. The rifle moves with the chest."""
+    n = len(s)
+    k = scale(s)
+    yaw, pitch, roll = (np.broadcast_to(deg(v), n) for v in (yaw, pitch, roll))
+    c = mix(np.broadcast_to(np.eye(3), (n, 3, 3)), s.since_rest('Spine2'), np.full(n, chest_part))
+    r = c @ about(Y, yaw) @ about(X, -pitch) @ about(Z, roll)
+    g = chest(s, np.multiply(at, k))
+    hold_weapon(s, r, g, right, left)
+
+
+def hold_weapon(s, r, g, right=(-0.75, -0.55, -0.35), left=(0.55, -0.8, -0.1), fore=RIFLE_FORE):
+    ax = lambda v: r @ np.asarray(v, float)
+    # right hand round the pistol grip, which leans back a little; the fist lies under the receiver
+    grip(s, 'R', g + ax((0.0, -0.045, -0.012)), ax((0.12, -0.12, 1.0)), ax((0, 1.0, 0.25)), right)
+    # left hand under the wooden handguard, palm up
+    grip(s, 'L', g + ax((0.0, 0.012, fore)), ax((-0.9, 0.25, 0.25)), ax((0.1, 0.1, 1.0)), left, close=62)
+    s.hold['holdR'] = (r, g)
+    s.hold['holdL'] = (r.copy(), fist(s, 'L'))
+    back(s)
+
+
+def low_ready(s, pitch=-17, sway=0.0):
+    """across the front of the body, the muzzle a hand's breadth past the left arm: so it shows from behind as well"""
+    weapon(s, (-0.06, 1.125, 0.245), 71 + np.asarray(sway), pitch, -30)
+    return s
+
+
+# ------------------------------------------------------------------------------------------------ other loads and places
+
+TRUNK = ('Spine', 'Spine1', 'Spine2', 'L Clavicle', 'R Clavicle')
+ARMS = tuple(f'{side} {b}' for side in 'LR' for b in ('UpperArm', 'Forearm', 'Hand'))
+
+
+def on_shoulder(s):
+    """something long lies on the right shoulder; the hand holds it in front, its front end is lower"""
+    k = scale(s)
+    at, top = chest(s, np.multiply((-0.185, 1.40, 0.27), k)), chest(s, np.multiply((-0.165, 1.545, -0.04), k))
+    d = unit(at - top)
+    grip(s, 'R', at, (0, 1, 0.12), -d, (-0.5, -1.0, 0.1), close=60)
+    carry_frames(s)
+    s.hold['holdR'] = (basis(d, np.broadcast_to(Y, d.shape), 'zy'), at)
+    return s
+
+
+def under_umbrella(s):
+    at = chest(s, np.multiply((-0.165, 1.21, 0.235), scale(s)))
+    shaft = np.broadcast_to(unit((0.13, 1.0, -0.17)), at.shape)
+    grip(s, 'R', at, (0.25, 0.25, 1.0), shaft, (-0.45, -1.0, -0.5), close=80)
+    carry_frames(s)
+    s.hold['holdR'] = (basis(shaft, np.broadcast_to(Z, at.shape), 'yz'), at)
+    return s
+
+
+def loaded(s):
+    """bags or something bulky in the hands: the arms hang a little away from the body and hardly swing"""
+    calm(s, ARMS, 0.22)
+    for side, out in (('L', 6), ('R', -6)):
+        s.turn(f'{side} UpperArm', about(Z, deg(out)))
+        fingers(s, side, 78)
+    return carry_frames(s, 0.12)
+
+
+def plant(s, side, x, z, yaw=0.0):
+    """a flat foot at x, z, turned by yaw degrees; the leg follows"""
+    q = about(Y, np.broadcast_to(deg(yaw), len(s)))
+    for b in ('Foot', 'Toe'):
+        s.r[:, ID[f'{side} {b}']] = q @ s.rest.R[ID[f'{side} {b}']]
+    high = s.rest.P[ID[f'{side} Foot']][1]
+    reach(s, side, 'leg', np.broadcast_to((x, high, z), (len(s), 3)), q @ np.array([0, 0.05, 1.0]))
+
+
+def at_shoulder(s, d):
+    """the butt in the right shoulder, the muzzle towards d"""
+    d = unit(np.broadcast_to(d, (len(s), 3)))
+    r = basis(d, np.broadcast_to(Y, d.shape), 'zy')
+    g = chest(s, np.multiply((-0.17, 1.405, 0.095), scale(s))) + d * 0.318 + r[:, :, 1] * 0.02
+    hold_weapon(s, r, g, right=(-0.8, -0.75, -0.2), left=(0.3, -1.0, 0.1))
+    return s
+
+
+def aim(rest, source):
+    n = 60
+    s = loop(rest, source, n)
+    calm(s, TRUNK, 0.3)
+    s.turn('Pelvis', about(Y, deg(-38)))
+    s.root += [0, -0.045, 0.03]
+    plant(s, 'L', 0.11, 0.26, 4)
+    plant(s, 'R', -0.12, -0.21, -52)
+    bend(s, lean=8, yaw=6)
+    look(s, 32, 5)
+    s.turn('Head', about(Z, deg(9)))
+    return at_shoulder(s, np.stack([0.02 * wave(n), -0.03 + 0.012 * wave(n, 2, 0.2), np.ones(n)], 1))
+
+
+def in_bed(rest, source):
+    """on the bed of a pickup, legs apart, the weapon forward at the hip"""
+    n = 80
+    s = loop(rest, source, n)
+    calm(s, TRUNK, 0.3)
+    s.root += np.stack([0.02 * wave(n), -0.05 + 0.008 * wave(n, 3, 0.1), 0.012 * wave(n, 2, 0.3)], 1)
+    plant(s, 'L', 0.2, 0.07, 14)
+    plant(s, 'R', -0.2, -0.09, -22)
+    scan = 26 * wave(n, 1, 0.15)
+    bend(s, lean=5, yaw=0.35 * scan)
+    look(s, 0.7 * scan, 4)
+    weapon(s, (-0.15, 1.13, 0.21), 26, 5, -18)
+    return s
+
+
+def at_window(rest, source):
+    """Out of the window of a car: the origin is the middle of the sill, +z is outside. Kneeling on the seat, chest over the sill."""
+    n = 80
+    s = loop(rest, source, n)
+    calm(s, TRUNK + ARMS, 0.3)
+    k = scale(s)
+    s.root = np.stack([0.012 * wave(n), np.full(n, -0.12 * k) + 0.006 * wave(n, 3, 0.2), np.full(n, -0.30 * k) + 0.008 * wave(n, 2)], 1)
+    s.turn('Pelvis', about(X, deg(24)))
+    for side, x in (('L', 0.13), ('R', -0.13)):
+        for b in ('Foot', 'Toe'):
+            s.r[:, ID[f'{side} {b}']] = about(X, deg(72)) @ s.rest.R[ID[f'{side} {b}']]
+        reach(s, side, 'leg', np.broadcast_to(np.multiply((x, -0.54, -0.76), k), (n, 3)), (0, -1, 0.4))
+    bend(s, lean=24)
+    scan = 13 * wave(n, 1, 0.1)
+    look(s, 0.6 * scan, -36)
+    return at_shoulder(s, np.stack([np.sin(deg(scan)), np.full(n, -0.05), np.cos(deg(scan))], 1))
+
+
+def keys(t, *points):
+    """a smooth way through given values at given seconds, at rest at both ends"""
+    at = np.array([p[0] for p in points], float)
+    v = np.array([np.atleast_1d(p[1]) for p in points], float)
+    m = np.zeros_like(v)
+    m[1:-1] = (v[2:] - v[:-2]) / (at[2:] - at[:-2])[:, None]
+    i = np.clip(np.searchsorted(at, t, 'right') - 1, 0, len(at) - 2)
+    h = (at[i + 1] - at[i])[:, None]
+    u = np.clip((t - at[i])[:, None] / h, 0, 1)
+    out = ((2 * u ** 3 - 3 * u ** 2 + 1) * v[i] + (u ** 3 - 2 * u ** 2 + u) * h * m[i] + (3 * u ** 2 - 2 * u ** 3) * v[i + 1] + (u ** 3 - u ** 2) * h * m[i + 1])
+    return out[:, 0] if np.ndim(points[0][1]) == 0 else out
+
+
+def fall(rest, source):
+    """1.2 seconds: struck from the front, the knees give way, onto the back. What was in the hand lies beside it."""
+    n = 25
+    t = np.arange(n) / (n - 1) * 1.2
+    still = loop(rest, source, 120)
+    s = Seq(rest, np.repeat(still.r[:1], n, 0), np.repeat(still.root[:1], n, 0), np.repeat(still.spine[:1], n, 0))
+    k = scale(s)
+    first = s.places()[0]
+    high = first[0, 1]
+    s.root = keys(t, (0, (0, high, 0)), (0.22, (0, high - 0.065, -0.07)), (0.45, (0.01, 0.60 * k, -0.27)), (0.65, (0.02, 0.31 * k, -0.47)),
+                  (0.8, (0.03, 0.145, -0.56)), (0.92, (0.03, 0.155, -0.585)), (1.05, (0.03, 0.132, -0.60)), (1.2, (0.03, 0.13, -0.60)))
+    back_way = keys(t, (0, 0), (0.22, 8), (0.45, 28), (0.65, 52), (0.8, 72), (0.95, 87), (1.2, 90))
+    s.turn('Pelvis', about(X, deg(-back_way)) @ about(Y, deg(keys(t, (0, 0), (0.6, 9), (1.2, 6)))))
+    bend(s, lean=keys(t, (0, 0), (0.2, -16), (0.45, 4), (0.65, 20), (0.82, 16), (0.97, 0), (1.2, 0)))
+    look(s, keys(t, (0, 0), (0.9, 0), (1.2, 24)), keys(t, (0, 0), (0.2, -12), (0.6, 28), (0.85, 30), (0.98, -5), (1.2, 0)))
+    up = np.stack([np.zeros(n), np.sin(deg(back_way)), np.cos(deg(back_way))], 1)
+    toes = keys(t, (0, 0), (0.35, 0), (0.7, 45), (1.0, 70), (1.2, 62))
+    low = rest.P[ID['L Foot']][1]
+    legs = {'L': (keys(t, (0, first[ID['L Foot']]), (0.3, (0.12, low, 0.03)), (0.55, (0.14, 0.13, 0.10)), (0.75, (0.17, 0.22, 0.17)), (0.92, (0.2, 0.12, 0.2)),
+                       (1.05, (0.21, 0.08, 0.17)), (1.2, (0.21, 0.075, 0.16))), 0.15, -26),
+            'R': (keys(t, (0, first[ID['R Foot']]), (0.3, (-0.12, low, 0.01)), (0.55, (-0.15, 0.12, 0.02)), (0.75, (-0.18, 0.14, 0.04)), (0.95, (-0.2, 0.09, 0.03)),
+                       (1.2, (-0.2, 0.08, 0.02))), -0.9, 42)}
+    w = smooth(t / 1.0)
+    for side, (path, out, splay) in legs.items():
+        q = about(Z, deg(splay) * w) @ about(X, deg(-toes))
+        for b in ('Foot', 'Toe'):
+            s.r[:, ID[f'{side} {b}']] = q @ rest.R[ID[f'{side} {b}']]
+        reach(s, side, 'leg', path, up + np.outer(w, (out, 0, 0)))
+    hands = {'L': (keys(t, (0, first[ID['L Hand']]), (0.2, (0.42, 1.12 * k, 0.22)), (0.45, (0.55, 0.98 * k, 0.05)), (0.65, (0.60, 0.66 * k, -0.30)),
+                        (0.85, (0.62, 0.25, -0.78)), (0.97, (0.60, 0.065, -0.95)), (1.2, (0.60, 0.055, -0.96))), (0.5, -0.2, -1), (0.4, 0, -1)),
+             'R': (keys(t, (0, first[ID['R Hand']]), (0.2, (-0.40, 1.2 * k, 0.24)), (0.45, (-0.55, 1.06 * k, 0.02)), (0.65, (-0.60, 0.75 * k, -0.45)),
+                        (0.85, (-0.58, 0.3, -1.1)), (0.97, (-0.52, 0.065, -1.38)), (1.2, (-0.5, 0.055, -1.40))), (-0.5, -0.2, -1), (-0.4, 0, 1))}
+    for side, (path, before, after) in hands.items():
+        reach(s, side, 'arm', path, np.outer(1 - w, before) + np.outer(w, after))
+        s.r[:, ID[f'{side} Hand']] = s.r[:, ID[f'{side} Forearm']] @ rest.R[ID[f'{side} Forearm']].T @ rest.R[ID[f'{side} Hand']]
+        fingers(s, side, 14)
+    carry_frames(s, 0.0)
+    # the thing in the hand flies a little and comes to rest flat on the ground: its x axis points up
+    ready = about(Y, deg(71)) @ about(X, deg(17)) @ about(Z, deg(-30))
+    flat = basis(np.array([-0.5, 0, -0.86]), Y, 'zx')
+    s.hold['holdR'] = (mix(np.broadcast_to(ready, (n, 3, 3)), np.broadcast_to(flat, (n, 3, 3)), smooth(t / 0.85)),
+                       keys(t, (0, np.multiply((-0.06, 1.125, 0.245), k)), (0.2, (-0.2, 1.2 * k, 0.28)), (0.45, (-0.42, 0.95 * k, 0.1)), (0.7, (-0.66, 0.42, -0.35)),
+                            (0.85, (-0.76, 0.06, -0.62)), (0.95, (-0.78, 0.09, -0.69)), (1.05, (-0.78, 0.035, -0.72)), (1.2, (-0.78, 0.035, -0.72))))
+    return s
+
+
+# ------------------------------------------------------------------------------------------------ the clips
+
+
+def build(rest, gender):
+    src = SOURCES[gender]
+    walk = gait(rest, src['walk'], *WALK)
+    run = gait(rest, src['run'], *RUN)
+    out = {
+        'idle': carry_frames(loop(rest, src['idle'], 100)),
+        'idle2': carry_frames(loop(rest, src['idle2'], 120)),
+        'walk': carry_frames(walk.copy()),
+        'walk2': carry_frames(gait(rest, src['walk2'], *STROLL)),
+        'run': carry_frames(run.copy()),
+        'talk': carry_frames(loop(rest, src['talk'], 140)),
+        'phone': carry_frames(loop(rest, src['phone'], 100)),
+        'sit': carry_frames(loop(rest, src['sit'], 100)),
+    }
+
+    s = walk.copy()
+    calm(s, TRUNK, 0.45)
+    bend(s, lean=4)
+    out['walkRifle'] = low_ready(s)
+
+    s = run.copy()
+    calm(s, TRUNK, 0.4)
+    bend(s, lean=5)
+    out['runRifle'] = low_ready(s, pitch=-8)
+
+    s = loop(rest, src['idle'], 120)
+    calm(s, ('L Clavicle', 'R Clavicle'), 0.3)
+    scan = 34 * wave(120) + 14 * wave(120, 2, 0.2)
+    bend(s, lean=2, yaw=0.22 * scan)
+    look(s, 0.8 * scan, 6)
+    out['idleRifle'] = low_ready(s, pitch=-22)
+
+    out['aimRifle'] = aim(rest, src['idle'])
+    out['standBed'] = in_bed(rest, src['idle'])
+    out['leanWindow'] = at_window(rest, src['idle'])
+    out['fall'] = fall(rest, src['idle'])
+    out['lie'] = motion_end(out['fall'])
+
+    for name, base in (('walkShoulder', walk), ('idleShoulder', out['idle'])):
+        s = base.copy()
+        calm(s, TRUNK, 0.6)
+        out[name] = on_shoulder(s)
+    for name, base in (('walkUmbrella', walk), ('idleUmbrella', out['idle'])):
+        s = base.copy()
+        calm(s, TRUNK, 0.7)
+        out[name] = under_umbrella(s)
+    out['carry'] = loaded(walk.copy())
+    out['idleCarry'] = loaded(out['idle'].copy())
+    return out
+
+
+def motion_end(s):
+    return mo.sample(s, np.array([len(s) - 1.0]), False)
