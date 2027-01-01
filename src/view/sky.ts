@@ -31,9 +31,9 @@ interface Hour {
 }
 
 export const HOURS: Record<TimeOfDay, Hour> = {
-  morning: { height: 19, azimuth: 121, haze: 0.07, clouds: 0.15, shade: 0.25, air: 1.05e-4, veil: [0.055, 0.082, 0.112], thermalAir: 0.68, warm: 0.2, kept: 0.1, sky: -42, night: 0, gain: [0.5, 6.4], white: 0.45, key: 0.205, start: [2.3, 0] },
-  noon: { height: 52, azimuth: 188, haze: 0.12, clouds: 0.25, shade: 0.3, air: 1.16e-4, veil: [0.063, 0.106, 0.174], thermalAir: 0.56, warm: 0.36, kept: 0, sky: -38, night: 0, gain: [0.45, 2.7], white: 0.97, key: 0.215, start: [0.85, 0] },
-  afternoon: { height: 30, azimuth: 238, haze: 0.1, clouds: 0.3, shade: 0.35, air: 1.2e-4, veil: [0.06, 0.094, 0.142], thermalAir: 0.63, warm: 0.42, kept: 0.08, sky: -38, night: 0, gain: [0.45, 3.8], white: 0.6, key: 0.215, start: [1.7, 0] },
+  morning: { height: 19, azimuth: 121, haze: 0.07, clouds: 0.15, shade: 0.25, air: 1.05e-4, veil: [0.055, 0.082, 0.112], thermalAir: 0.68, warm: 0.2, kept: 0.1, sky: -42, night: 0, gain: [0.5, 5.8], white: 0.45, key: 0.176, start: [2.15, 0] },
+  noon: { height: 52, azimuth: 188, haze: 0.12, clouds: 0.25, shade: 0.3, air: 1.16e-4, veil: [0.063, 0.106, 0.174], thermalAir: 0.56, warm: 0.36, kept: 0, sky: -38, night: 0, gain: [0.45, 2.5], white: 0.97, key: 0.185, start: [0.7, 0] },
+  afternoon: { height: 30, azimuth: 238, haze: 0.1, clouds: 0.3, shade: 0.35, air: 1.2e-4, veil: [0.06, 0.094, 0.142], thermalAir: 0.63, warm: 0.42, kept: 0.08, sky: -38, night: 0, gain: [0.45, 3.45], white: 0.6, key: 0.185, start: [1.55, 0] },
   dusk: { height: 11, azimuth: 256, haze: 0.1, clouds: 0.35, shade: 0, air: 1.5e-4, veil: [0.19, 0.182, 0.172], thermalAir: 0.48, warm: 0.08, kept: 0.45, sky: -41, night: 0.45, gain: [1, 14], white: 0.34, key: 0.115, start: [1.77, 0.018] },
   night: { height: 40, azimuth: 146, haze: 0.16, clouds: 0.1, shade: 0, air: 6.0e-5, thermalAir: 0.8, warm: 0, kept: 0.7, sky: -45, night: 1, gain: [8, 26], white: 0.3, key: 0.2, start: [4.7, 0] },
   dust: { height: 40, azimuth: 212, haze: 1.5, clouds: 0, shade: 0, air: 7.5e-4, thermalAir: 0.3, warm: 0.18, kept: 0.2, sky: -14, night: 0, gain: [0.6, 2.4], white: 0.55, key: 0.24, start: [0.75, 0.17] },

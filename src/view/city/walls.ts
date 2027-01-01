@@ -98,8 +98,8 @@ void cGlass(inout Surface s, vec2 f, float y, uint h, int kind, float share) {
     vec3 cloth = mix(vec3(.46, .45, .43), mix(vec3(.4, .31, .22), vec3(.25, .3, .36), t.x), step(.7, r.z)) * folds * (t.z < .35 ? .62 : 1.);
     room = mix(room, cloth, drawn * .85);
   }
-  // looking down, a pane mirrors the bright ground and the house across the street
-  float across = cNoise(vec2(dot(vWorld, cT) / 31. + r.x, vWorld.y / 23. + r.y)).r; room += vec3(.036, .038, .038) * (.35 + 1.5 * smoothstep(.3, .7, across));
+  // looking down, a pane mirrors the bright ground and the house across the street, no less bright when its own wall lies in the shade
+  float across = cNoise(vec2(dot(vWorld, cT) / 31. + r.x, vWorld.y / 23. + r.y)).r; room += vec3(.086, .091, .093) * (dot(sfSunDir, vNormal) > 0. ? 1. : 2.5) * (.3 + 1.5 * smoothstep(.3, .7, across) + .8 * r.x * r.x);
   s.albedo = room; s.ao = 1.; D(s.roughness = .07;) T(s.mirror = .7; s.sunWarm = 1.5; s.heat = -3. + 5. * smoothstep(.78, 1., t.w);)
   // panes are never quite in one plane: each mirrors another piece of the sky
   D(s.normal = normalize(vNormal + (cT * (r.x - .5) + vec3(0., r.y - .5, 0.)) * .025);)
@@ -132,7 +132,7 @@ vec3 cLoggia(vec2 q, vec4 gap, float wide, vec3 paint, vec4 r, vec3 V, out float
   float lit = 0.;
   if (ln > .03) { vec2 e = hit.xy + vec2(dot(sfSunDir, cT), sfSunDir.y) * hit.z / ln, o = smoothstep(vec2(-.04), vec2(.04), min(e - gap.xy, gap.zw - e)); lit = o.x * o.y; }
   warm = mix(.35, 1., lit);
-  return c * (ln > 0. ? mix(.31, clamp(face / max(ln, .25), .5, 1.5), lit) : .55) * mix(1., .72, hit.z / deep * step(lit, .5));
+  return c * (ln > 0. ? mix(.38, clamp(face / max(ln, .25), .5, 1.5), lit) : .55) * mix(1., .72, hit.z / deep * step(lit, .5));
 }
 
 /*
@@ -154,9 +154,9 @@ void cColumn(inout Surface s, vec2 wall, vec2 q, float wide, vec4 hole, int kind
     vec3 shadeOf;
     if (r.z < ((habits & 64) > 0 ? .78 : (habits & 32) > 0 ? .34 : .05)) {
       // closed with panes or plastic
-      shadeOf = mix(vec3(.085, .095, .10), vec3(.56, .54, .48) * cSlats(wall.y, .046), step(.5, r.w)); shadeOf = mix(shadeOf, vec3(.62), cLines(q.x, 1.05, .07, cPx.x) * .9 + cBox(q, vec4(.1, 1.02, wide - .1, 1.09)));
-    } else if (sfPixel < .3) shadeOf = mix(cLoggia(q, gapR, wide, paint, r, V, warm), paint * mix(vec3(.23, .22, .215), vec3(.38, .36, .34), r.y), smoothstep(.2, .3, sfPixel));
-    else shadeOf = paint * mix(vec3(.23, .22, .215), vec3(.38, .36, .34), r.y);
+      shadeOf = mix(vec3(.10, .11, .115) * (.6 + 1.8 * r.y), vec3(.56, .54, .48) * cSlats(wall.y, .046), step(.5, r.w)); shadeOf = mix(shadeOf, vec3(.62), cLines(q.x, 1.05, .07, cPx.x) * .9 + cBox(q, vec4(.1, 1.02, wide - .1, 1.09)));
+    } else if (sfPixel < .3) shadeOf = mix(cLoggia(q, gapR, wide, paint, r, V, warm), paint * mix(vec3(.28, .27, .265), vec3(.74, .72, .69), r.y * r.y), smoothstep(.2, .3, sfPixel));
+    else shadeOf = paint * mix(vec3(.28, .27, .265), vec3(.74, .72, .69), r.y * r.y);
     s.albedo = mix(mix(s.albedo, paint * 1.06, min(slab, 1.) * .8), shadeOf, gap); T(s.sunWarm *= mix(1., warm, gap);) s.ao *= 1. - .3 * gap;
     // the cap of the parapet catches the light, the slab above throws a line of shade
     s.albedo *= 1. + .16 * cBox(q, vec4(0., .95, wide, 1.02)) - .3 * cBox(q, vec4(0., 2.76, wide, 2.85)) * (1. - gap);
@@ -177,7 +177,7 @@ void cColumn(inout Surface s, vec2 wall, vec2 q, float wide, vec4 hole, int kind
   vec2 view = vec2(dot(V, cT), V.y) / vn * deep, sun = vec2(dot(sfSunDir, cT), sfSunDir.y) / max(ln, .1) * deep;
   // the back plane as it shows through the opening, and the part of it that the sun reaches past the edges
   vec4 back = cAnd(hole, hole + view.xyxy), lit = ln > 0. ? cAnd(back, hole + (view - sun).xyxy) : vec4(0.);
-  float open = cBox(q, back), sunny = mix(.3, 1., open > 0. ? cBox(q, lit) / open : 0.);
+  float open = cBox(q, back), sunny = ln > 0. ? mix(.3, 1., open > 0. ? cBox(q, lit) / open : 0.) : .85;
   Surface w = s;
   // the sides of the opening and the stone sill, which looks up into the light
   w.albedo = mix(paint * .9, vec3(.52, .49, .43), step(q.y, hole.y + max(view.y, .03)));
@@ -189,7 +189,7 @@ void cColumn(inout Surface s, vec2 wall, vec2 q, float wide, vec4 hole, int kind
   s.albedo = mix(s.albedo, ((habits & 128) > 0 ? vec3(.085, .062, .05) : vec3(.62, .62, .6)) * sunny, open); D(s.roughness = mix(s.roughness, .5, open);)
   glass *= 1. - bars * .9;
   float down = 0.;
-  if (kind == 1 || kind == 4 || kind == 11) { float a = r.x; down = a < .4 ? 0. : a < .62 ? .22 + .3 * r.y : a < .75 ? .62 + .25 * r.y : 1.; }
+  if (kind == 1 || kind == 4 || kind == 11) { float a = r.x; down = a < .3 ? 0. : a < .68 ? .18 + .62 * r.y : 1.; }
   if (kind == 7 && cParts(cHash(shopSeed, 5u)).y < .22) down = 1.;
   if (kind == 10) down = 1.;
   float shut = down > 0. ? cBox(q, vec4(back.x, mix(back.w, back.y, down), back.zw)) : 0.;
@@ -200,7 +200,7 @@ void cColumn(inout Surface s, vec2 wall, vec2 q, float wide, vec4 hole, int kind
     T(s.mirror = mix(s.mirror, g.mirror, glass); s.sunWarm = mix(s.sunWarm, g.sunWarm, glass); s.heat = mix(s.heat, g.heat, glass);)
   }
   if (shut > 0.) {
-    vec4 t = cParts(cHash(h, 21u)); int tone = (habits & 32) == 0 || t.x * 255. < 139.5 ? (habits >> 2) & 7 : int(t.y * 255. + .5) % 6;
+    vec4 t = cParts(cHash(h, 21u)); int tone = t.x * 255. < ((habits & 32) > 0 ? 99.5 : 214.5) ? (habits >> 2) & 7 : int(t.y * 255. + .5) % 6;
     vec3 cloth = tone == 0 ? vec3(.62, .59, .52) : tone == 1 ? vec3(.55, .50, .41) : tone == 2 ? vec3(.66, .65, .61) : tone == 3 ? vec3(.42, .41, .38) : tone == 4 ? vec3(.17, .11, .07) : vec3(.16, .20, .16);
     vec3 slat = (kind == 7 || kind == 10 ? vec3(.36, .37, .37) : cloth) * cSlats(wall.y, kind == 7 || kind == 10 ? .09 : .046);
     s.albedo = mix(s.albedo, slat * sunny, shut); D(s.roughness = mix(s.roughness, .6, shut);) T(s.mirror = mix(s.mirror, .05, shut); s.sunWarm = mix(s.sunWarm, 5.5 * sunny, shut);)
@@ -215,7 +215,7 @@ void cDeck(inout Surface s, int kind, vec2 q, float edge, vec3 paint) {
     Tex x = cTex(kind == 1 ? L_ROOF_BITUMEN : kind == 2 ? L_GRAVEL : kind == 3 ? L_CONCRETE : L_ROOF_WHITE, q); c *= mix(vec3(1.), x.c, (kind == 2 ? 1. : .8) * fine);
     D(s.normal += (x.n.x * cT + x.n.y * cB) * (kind == 2 ? 1. : kind == 3 ? 0. : .5) * fine; if (kind == 2) s.ao *= mix(1., x.ao, fine);)
   }
-  s.albedo = c;
+  s.albedo = c; D(s.albedo = cRoofLight(c);)
 }
 `
 

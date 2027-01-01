@@ -17,7 +17,7 @@ uniform sampler2D tShade; uniform float uSame, uStrength; uniform vec3 uVeil;
 #endif
 #ifdef BLASTS
 uniform sampler2D tSmoke, tCloud; uniform vec4 uWindow; uniform vec2 uPart; uniform float uCloudy; uniform vec3 uEye, uAhead, uRight, uUp, uBurst; uniform float uFlash, uLaser, uTime, uLight; uniform vec4 uFire[${SMOKES}]; uniform vec3 uSpot; uniform mat3 sfShadowAxes; uniform int uMarks;
-uniform vec4 uMark[${MARKS}]; uniform vec4 uMarkUp[${MARKS}]; uniform vec4 uSmokeBox[${SMOKES}];
+uniform vec4 uMark[${MARKS}]; uniform vec4 uMarkUp[${MARKS}]; uniform vec4 uSmokeBox[${SMOKES}]; uniform vec4 uFoot[${SMOKES}];
 float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 float noise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y); }
 float far(float d) { return uLens.x * uLens.y / (uLens.y - d * (uLens.y - uLens.x)); }
@@ -65,6 +65,8 @@ void main() {
 #ifdef DAY
   vec3 l = sfShadowAxes * P;
   for (int i = 0; i < ${SMOKES}; i++) { vec4 b = uSmokeBox[i]; vec2 q = (l.xy - b.xy) / b.zw; if (max(abs(q.x), abs(q.y)) < 1.) { float t = texture(tSmoke, vec2(q.x * .5 + .5, (clamp(q.y * .5 + .5, .02, .98) + float(i)) / ${SMOKES}.)).r; c.rgb *= 1. - sunny * (1. - t); } }
+  // a column takes a good part of the sky from the ground at its foot, wherever the sun is: without that it stands on nothing when its shadow falls behind it
+  for (int i = 0; i < ${SMOKES}; i++) { vec3 v = P - uFoot[i].xyz; c.rgb *= 1. - uFoot[i].w / (1. + dot(v, v) / 60.) * (1. - .55 * sunny); }
   // a fire lights what is around it: brighter than daylight close by, and all there is at night
   for (int i = 0; i < ${SMOKES}; i++) if (uFire[i].w > 0.) { vec3 v = P - uFire[i].xyz; float r2 = dot(v, v), flicker = .8 + .2 * sin(uTime * 11. + float(i)) * sin(uTime * 17.3); c.rgb += c.rgb / uLight * vec3(1., .42, .11) * uFire[i].w * flicker * .7 / (1. + r2 * (uFire[i].w > 1. ? .06 : .13)); }
   if (uFlash > 0.) { float r = distance(P, uBurst); c.rgb += (c.rgb * 3. + .02) * vec3(1., .78, .5) * uFlash / (1. + r * r * .035); }
@@ -102,6 +104,7 @@ export class Join {
     /** where it burns, and how hard; the light that lies on everything without it */
     uFire: { value: Array.from({ length: SMOKES }, () => new THREE.Vector4()) }, uLight: { value: 1 },
     uMarks: { value: 0 }, uMark: { value: Array.from({ length: MARKS }, () => new THREE.Vector4()) }, /** outward direction, age */ uMarkUp: { value: Array.from({ length: MARKS }, () => new THREE.Vector4()) },
+    /** the foot of a column, and how much of the sky it takes from the ground there */ uFoot: { value: Array.from({ length: SMOKES }, () => new THREE.Vector4()) },
     /** in the light's view: centre and half size */
     uSmokeBox: { value: Array.from({ length: SMOKES }, () => new THREE.Vector4(0, 0, 1e-3, 1e-3)) },
   }

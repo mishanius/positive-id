@@ -1,5 +1,5 @@
 /** A house with everything on it, for when it fills the picture: every window is set into the wall, every balcony can be looked into. */
-import { isClosed, K, shutterDown, SHUTTERS, shutterTone, type Column, type Design, type Wall } from './design.ts'
+import { blindOf, hasMachine, isClosed, K, shutterDown, SHUTTERS, shutterTone, type Column, type Design, type Wall } from './design.ts'
 import { Frame, MAT, type MeshWriter, type RGB } from './mesh.ts'
 import { hash, part } from './rand.ts'
 import { roof, yard } from './roof.ts'
@@ -9,7 +9,6 @@ const DARK: RGB = [0.16, 0.16, 0.17]
 const TILE: RGB = [0.72, 0.67, 0.58]
 const WHITE: RGB = [0.86, 0.86, 0.84]
 const CLOTH: RGB[] = [[0.86, 0.86, 0.86], [0.36, 0.45, 0.6], [0.7, 0.3, 0.27], [0.85, 0.78, 0.62], [0.25, 0.27, 0.32], [0.62, 0.7, 0.76], [0.55, 0.6, 0.45], [0.8, 0.62, 0.55]]
-const AWNING: RGB[] = [[0.75, 0.7, 0.6], [0.45, 0.55, 0.5], [0.62, 0.42, 0.33], [0.78, 0.76, 0.72], [0.38, 0.45, 0.56]]
 const SHOP: RGB[] = [[0.62, 0.2, 0.17], [0.18, 0.36, 0.52], [0.2, 0.42, 0.33], [0.82, 0.66, 0.25], [0.8, 0.79, 0.76], [0.24, 0.25, 0.28], [0.7, 0.42, 0.2]]
 const GREEN: RGB[] = [[0.3, 0.38, 0.2], [0.36, 0.45, 0.22], [0.26, 0.34, 0.2]]
 
@@ -98,7 +97,7 @@ function cell(f: Frame, d: Design, c: Column, k: number): void {
     case K.window: {
       f.ring(c.u0, 0, c.u1, H, a0, b0, a1, b1, 0, s.mixed ? 0.9 : 0.6)
       window(f, d, a0, b0, a1, b1, 0.2, h, c, true)
-      if (s.mixed ? part(h, 2) < 0.4 : part(h, 2) < 0.06) airConditioner(f, part(h, 3) < 0.5 ? a0 - 0.05 : a1 - 0.75, b0 - 0.86, b0)
+      if (hasMachine(d, h)) airConditioner(f, part(h, 3) < 0.5 ? a0 - 0.05 : a1 - 0.75, b0 - 0.86, b0)
       else if (s.mixed && part(h, 2) > 0.93) washing(f, a0 - 0.1, a1 + 0.1, b0 - 0.12, h)
       break
     }
@@ -107,7 +106,8 @@ function cell(f: Frame, d: Design, c: Column, k: number): void {
     case K.glass: f.ring(c.u0, 0, c.u1, H, a0, b0, a1, b1, 0, 0.5); panes(f, d, a0, b0, a1, b1, 0.16, c, k); break
     case K.laundry: f.front(c.u0, 0, c.u1, H, 0, 0.3, 0.05); laundry(f, d, a0, b0, a1, b1, h); break
     case K.balcony: {
-      w.ao = 0.62; f.ring(c.u0, 0, c.u1, H, a0, b0, a1, b1, 0, 0, 0); w.ao = 1
+      // some have painted the inside white, others keep it full of things
+      w.ao = 0.46 + 0.4 * part(h, 3); f.ring(c.u0, 0, c.u1, H, a0, b0, a1, b1, 0, 0, 0); w.ao = 1
       window(f, d, a0, b0, a1, b1, 0.12, h, c, true)
       break
     }
@@ -338,9 +338,9 @@ function things(f: Frame, d: Design, u0: number, u1: number, D: number, h: numbe
       w.paint(MAT.cloth, CLOTH[g % CLOTH.length]!, 0, g & 0xffff); f.front(u, 1.06 - long, u + size, 1.06, D + 0.035); f.top(u, u + size, D - 0.13, D + 0.035, 1.065); u += size + 0.08
     }
   }
-  if (part(h, 1) < 0.13) {
-    // a blind against the sun
-    w.paint(MAT.awning, AWNING[h % AWNING.length]!, h & 1); const v = 1.05 + 0.9 * part(h, 2)
+  const blind = blindOf(h)
+  if (blind) {
+    w.paint(MAT.awning, blind, h & 1); const v = 1.05 + 0.9 * part(h, 2)
     f.front(u0 + 0.05, v, u1 - 0.05, d.rise - 0.2, D - 0.02); f.back(u0 + 0.05, v, u1 - 0.05, d.rise - 0.2, D - 0.035)
   }
   if (part(h, 2) < 0.4) {

@@ -217,13 +217,13 @@ const gaussShader = /* glsl */ `
 uniform sampler2D tIn; uniform vec2 uStep; uniform float uTop;
 void main() { vec2 px = uStep / vec2(textureSize(tIn, 0)); float t = 0., w = 0.; for (int i = -5; i <= 5; i++) { float k = exp(-float(i * i) * .09); t += k * min(texture(tIn, uvAt + px * float(i) * 1.0).r, uTop); w += k; } o = vec4(t / w, 0., 0., 1.); }`
 const thermalShader = SHIMMER + /* glsl */ `
-uniform sampler2D tIn, tWide, tHalo, tCurve; uniform float uLow, uHigh, uDetail, uInvert, uFlash;
+uniform sampler2D tIn, tWide, tHalo, tCurve; uniform float uLow, uHigh, uDetail, uInvert, uFlash, uEnd; // uEnd: where the curve ends
 float soft(vec2 uv) { // the same four reads as in the day camera: the elements of the detector must not come out as a grid
   float t = 0.; for (int i = 0; i < 4; i++) t += texture(tIn, uv + (vec2(i & 1, i >> 1) * 2. - 1.) * .36 / vec2(textureSize(tIn, 0))).r; return t * .25;
 }
 void main() {
   vec2 at = shimmer(uvAt, vec2(textureSize(tIn, 0)) * 2.); float t = soft(at), wide = texture(tWide, at).r, halo = texture(tHalo, at).r, range = uHigh - uLow;
-  float v = (t - uLow) / range; v = v < 0. ? v : v > 1. ? 1. + (v - 1.) * .5 : texture(tCurve, vec2(v * .984375 + .0078125, .5)).r;
+  float v = (t - uLow) / range; v = v < 0. ? v : v > 1. ? uEnd + (v - 1.) * (1.5 - uEnd) : texture(tCurve, vec2(v * .984375 + .0078125, .5)).r;
   // the electronics lift what differs from its surroundings; around very hot things that leaves a dark ring
   v += uDetail * clamp((t - wide) / range, -.35, .35);
   v += .10 * clamp((halo - uHigh) / range, 0., 1.6) * step(t, uHigh);
@@ -240,7 +240,7 @@ export class ThermalCamera {
   private readonly read = new Pass('detector', detectorShader, { tIn: { value: null }, uFrame: { value: 0 }, uGrain: { value: 0.075 } })
   private readonly gauss = new Pass('gauss', gaussShader, { tIn: { value: null }, uStep: { value: new THREE.Vector2() }, uTop: { value: 1e4 } })
   private readonly out = new Pass('thermal', thermalShader, {
-    tIn: { value: null }, tWide: { value: null }, tHalo: { value: null }, tCurve: { value: null }, uLow: { value: 0 }, uHigh: { value: 10 }, uDetail: { value: 0.5 }, uInvert: { value: 0 }, uFlash: { value: 0 }, uShimmer: { value: 0 }, uClock: { value: 0 },
+    tIn: { value: null }, tWide: { value: null }, tHalo: { value: null }, tCurve: { value: null }, uLow: { value: 0 }, uHigh: { value: 10 }, uDetail: { value: 0.5 }, uInvert: { value: 0 }, uFlash: { value: 0 }, uEnd: { value: 1 }, uShimmer: { value: 0 }, uClock: { value: 0 },
   })
   low: number | null = null
   high = 10
@@ -288,12 +288,16 @@ export class ThermalCamera {
     blur(this.detector, this.spare, this.halo, 1.6, 400)
     const u = this.out.uniforms
     u.tIn!.value = this.detector.texture; u.tWide!.value = this.wide.texture; u.tHalo!.value = this.halo.texture; u.uLow!.value = this.low ?? 0; u.uHigh!.value = this.high; u.uInvert!.value = black ? 1 : 0; u.uFlash!.value = flash
+    u.uEnd!.value = this.bright[BINS - 1]!
     this.out.draw(renderer, to)
   }
 
-  /** half straight, half by how often each temperature occurs; nothing that is rare is pushed together completely */
+  /**
+   * Half straight, half by how often each temperature occurs; nothing that is rare is pushed together completely. At night walls and crowns are nearly as warm as people
+   * and would come out nearly as bright: there the last part of the brightness is kept for the warmest fortieth of the picture, and a man glows
+   */
   private spread(k: number): void {
-    const { count, bright } = this, v = this.probe.values, low = this.low!, scale = (BINS - 1) / (this.high - low), most = (2.6 * v.length) / BINS
+    const { count, bright } = this, v = this.probe.values, low = this.low!, scale = (BINS - 1) / (this.high - low), most = (2.6 * v.length) / BINS, kept = 0.22 * shared.sfNight.value, edge = (this.probe.at(0.975) - low) / (this.high - low)
     count.fill(0)
     for (const t of v) { const i = Math.round((t - low) * scale); if (i >= 0 && i < BINS) count[i]!++ }
     let sum = 0, all = 0
@@ -301,7 +305,7 @@ export class ThermalCamera {
     const out = this.curve.image.data as Uint16Array
     for (let i = 0; i < BINS; i++) {
       sum += count[i]!
-      const want = 0.38 * (i / (BINS - 1)) + 0.62 * ((sum - count[i]! * 0.5) / all)
+      const x = i / (BINS - 1), want = (0.38 * x + 0.62 * ((sum - count[i]! * 0.5) / all)) * (1 - kept) + kept * Math.max((x - edge) / Math.max(1 - edge, 0.02), 0)
       bright[i] = bright[i]! + (want - bright[i]!) * k
       out[i] = THREE.DataUtils.toHalfFloat(bright[i]!)
     }

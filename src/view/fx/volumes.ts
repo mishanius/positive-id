@@ -44,13 +44,14 @@ void main() {
     if (uThermal > .5) { warm += here * (hot * hot * 900. * (.6 + .8 * n) + 5. * hot + burnt * 6. * exp(-uAge * .35) + mix(1.6, -.8, smoothstep(0., 6., uAge))); }
     else {
       // earth is brown, broken concrete grey, both in patches; burnt things are nearly black, and the first seconds are dark in the middle
-      float patch_ = clamp(.5 + 2.4 * bend.y, 0., 1.); vec3 dust = mix(uEarth, uStone, patch_) * mix(1.16, .72, n), soot = mix(vec3(.075, .066, .057), vec3(.028, .026, .025), max(uSmoke, hot)); vec3 skin = mix(dust, soot, clamp(smoothstep(.12, .85, burnt + .35 * (.5 - n)), 0., .96));
-      // each billow has a bright side and a dark one: is it getting thicker or thinner towards the sun?
-      float powder = 1. - .3 * exp(-rho * 1.4), s = g.g * clamp(1. - 2.4 * (texture(tNoise, w * .072 + sfSunDir * .055).r - big.r) - 1.9 * (texture(tNoise, ride + sfSunDir * .045).r - small.r), .3, 1.6) * (.6 + .5 * n);
+      float patch_ = clamp(.5 + 2.4 * bend.y, 0., 1.); vec3 dust = mix(uEarth, uStone, patch_) * .86, soot = mix(vec3(.075, .066, .057), vec3(.028, .026, .025), max(uSmoke, hot)); vec3 skin = mix(dust, soot, clamp(smoothstep(.12, .85, burnt + .35 * (.5 - n)), 0., .96));
+      // each billow has a bright side and a dark one: is it getting thicker or thinner towards the sun? And between two of them is a crease into which little light falls:
+      // with the sun behind the camera every side is the bright one, and only the creases give the smoke a shape
+      float powder = 1. - .3 * exp(-rho * 1.4), lump = clamp(1. - 4. * (texture(tNoise, w * .072 + sfSunDir * .055).r - big.r) - 3. * (texture(tNoise, ride + sfSunDir * .045).r - small.r), .2, 1.9), top = smoothstep(.3, .7, n), s = g.g * lump * mix(.1, 1.1, top);
       // light wanders from grain to grain, so the side away from the sun is never black, and it takes on the colour of the dust
       s *= mix(1., 1. / sqrt(max(g.g, .02)), .65);
       // and what looks up is brighter than what looks down, in the shade too: without this the dark side is flat
-      float above = clamp(1. - 3. * (texture(tNoise, ride + vec3(0., .05, 0.)).r - small.r) + 1.3 * (n - .5), .3, 1.8);
+      float above = clamp(1. - 3. * (texture(tNoise, ride + vec3(0., .05, 0.)).r - small.r) + 1.3 * (n - .5), .3, 1.8) * mix(.3, 1., top);
       light += here * (skin * (sunlight * (s * phase * powder * .92 + .26 * (.3 + .7 * g.b) * above) + uSky * (.35 + .75 * g.b) * above + uBounce * (1. - g.b * .6)) + glow(clamp(hot * (1.25 - .7 * n + .3 * small.g), 0., 1.)) * mix(24., 7., uFire));
     }
     through *= kill; if (through < .012) { through = 0.; break; }
@@ -131,7 +132,8 @@ export class Volumes {
     // the farthest first
     clouds.sort((a, b) => middle.copy(b.size).multiplyScalar(0.5).add(b.min).distanceToSquared(camera.position) - middle.copy(a.size).multiplyScalar(0.5).add(a.min).distanceToSquared(camera.position))
     for (const c of clouds) {
-      u.tGrid!.value = c.texture; v('uMin').copy(c.min); v('uSize').copy(c.size); u.uPeak!.value = c.peak; u.uThick!.value = c.thickness; u.uFine!.value = c.kind === 'fire' ? 2.7 : 1; u.uFire!.value = c.kind === 'fire' ? 1 : 0; u.uAge!.value = c.kind === 'fire' ? 3 : c.age
+      // while it grows the column stays as dense as it was: thinned out by its size alone it would be a veil after four seconds. Later it dissolves
+      u.tGrid!.value = c.texture; v('uMin').copy(c.min); v('uSize').copy(c.size); u.uPeak!.value = c.peak; u.uThick!.value = c.thickness * (c.kind === 'blast' || c.kind === 'wall' ? 1.5 + 6 * THREE.MathUtils.smoothstep(c.age, 0.6, 4) * (1 - THREE.MathUtils.smoothstep(c.age, 9, 20)) : 1); u.uFine!.value = c.kind === 'fire' ? 2.7 : 1; u.uFire!.value = c.kind === 'fire' ? 1 : 0; u.uAge!.value = c.kind === 'fire' ? 3 : c.age
       u.uSmoke!.value = c.kind === 'fire' ? 1 : 0; u.uSteps!.value = c.kind === 'dust' ? 22 : 44; const [earth, stone] = DUST[c.kind] ?? DUST.blast!; v('uEarth').fromArray(earth); v('uStone').fromArray(stone)
       // what the billows drift with: the wind, and upwards where it burns
       v('uDrift').copy(wind).multiplyScalar(c.age * 0.7).add(middle.set(c.source.x, c.source.y + (c.kind === 'fire' ? c.age * 2.7 : 3.2 * (1 - Math.exp(-c.age * 0.5)) * 2 + c.age * 0.35), c.source.z))

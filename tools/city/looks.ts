@@ -64,7 +64,9 @@ export function looksOf(data: CityData, facts: Facts, reach: number): (Look | nu
     const own = facts.buildings[i]?.roof, [kind, colour] = b.near ? [own && own.sure > 0.5 ? own.kind : '', own?.colour] : (facts.ring?.roofs?.[i] ?? ['', ''])
     if (!kind || !colour) return undefined
     // both are measured on the finished picture: the shader darkens tiles by its pattern and brightens whitewash
-    return b.roof === 'tiled' && kind !== 'tiled' ? undefined : (above(colour).map((v) => dark(Math.min(0.8, v * (b.roof === 'tiled' ? 1.45 : 0.76)))) as unknown as RGB)
+    // fresh whitewash burns out in that picture: in the drone's it is as bright as a white wall, more than twice as light as the roofs just below it
+    const white = Math.min(1, Math.max(0, ([1, 3, 5].reduce((a, k, j) => a + parseInt(colour.slice(k, k + 2), 16) * [0.299, 0.587, 0.114][j]!, 0) - 200) / 14))
+    return b.roof === 'tiled' && kind !== 'tiled' ? undefined : (above(colour).map((v) => dark(Math.min(0.8, v * (b.roof === 'tiled' ? 1.12 : 0.76 + 0.92 * white)))) as unknown as RGB)
   }
   const lend = [...seen].map(([i, l]) => ({ b: data.buildings[i]!, l }))
   return data.buildings.map((b, i) => {

@@ -184,7 +184,8 @@ export class Pages {
     }
     const before = r.getRenderTarget(), clear = r.autoClear
     r.autoClear = false
-    let room = all ? this.most : this.each
+    // a page of 320 metres or more holds some 65,000 triangles: one of them is enough for one picture of a phone
+    let room = this.most < 8 && level < 2 ? 1 : all ? this.most : this.each
     if (!all || missing.length > this.most) for (const [l, x, z] of rough.values()) if (room > 0) { this.bake(r, l, x, z); room-- }
     const now = Math.min(missing.length, room)
     for (let i = 0; i < now; i++) this.bake(r, level, missing[i]!.x, missing[i]!.z)

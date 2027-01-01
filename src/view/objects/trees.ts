@@ -148,8 +148,8 @@ s.albedo = leaf * bright; s.ao = min(bright * 2.2, 1.1);
 s.roughness = 1.; s.translucency = wood ? 0. : uTrait[species].x;
 #endif
 #ifdef SF_HEAT
-// by day leaves drink and stay cooler than the air, most of all in the shade; by night they keep the air's temperature. Wood keeps a little of the day
-s.heat = wood ? -.5 : mix(-2.9 + .9 * bright, .6 + .4 * bright, sfNight); s.sunWarm = wood ? 6. : 3.; s.mirror = .015;
+// by day leaves drink and stay cooler than the air, most of all in the shade; on a clear night they are a little colder than the air, warmer than grass and colder than roads and walls. Wood keeps a little of the day
+s.heat = wood ? -.5 - .9 * sfNight : mix(-2.9 + .9 * bright, -1. + .5 * bright, sfNight); s.sunWarm = wood ? 6. : 3.; s.mirror = .015;
 #endif
 `
 /** every species comes in several shapes; the pictures say which */

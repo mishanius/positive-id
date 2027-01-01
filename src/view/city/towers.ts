@@ -63,7 +63,7 @@ export function towerOf(front: Look['front'], p: number[], base: number, rise: n
     for (let k = 0; k <= n; k++) ribs.push({ x: core[i]! + (tx * l * k) / n, z: core[i + 1]! + (tz * l * k) / n, tx, tz, half: 0.55, out: 0.5, paint: PALE })
   }
   const last = slabs[slabs.length - 1]!.p
-  return { glass: { p: core, paint: front === 'turn' ? [0.3, 0.32, 0.36] : [0.42, 0.45, 0.5], every: 0 }, slabs, ribs, top: last, pool: front === 'turn' ? { x: o.x + Math.cos(t0) * A * 0.42, z: o.z + Math.sin(t0) * A * 0.42, tx: Math.cos(t0), tz: Math.sin(t0), a: 4.6, b: 2.3 } : null }
+  return { glass: { p: core, paint: front === 'turn' ? [0.36, 0.38, 0.42] : [0.52, 0.55, 0.6], every: 0 }, slabs, ribs, top: last, pool: front === 'turn' ? { x: o.x + Math.cos(t0) * A * 0.42, z: o.z + Math.sin(t0) * A * 0.42, tx: Math.cos(t0), tz: Math.sin(t0), a: 4.6, b: 2.3 } : null }
 }
 
 /** upright ribs at both ends of every column of every wall */

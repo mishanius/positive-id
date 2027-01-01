@@ -4,7 +4,7 @@
  * on the roof, a few faces each.
  */
 import type { Building } from '../../contracts.ts'
-import { habitsOf, isClosed, K, type Column, type Design, type Wall } from './design.ts'
+import { blindOf, habitsOf, hasMachine, isClosed, K, type Column, type Design, type Wall } from './design.ts'
 import { Frame, MAT, type MeshWriter, type RGB } from './mesh.ts'
 import { boxAround, clean, mainAxis, triangulate } from './poly.ts'
 import { hash, part } from './rand.ts'
@@ -102,6 +102,8 @@ function balconies(f: Frame, d: Design, wall: Wall, k: number): void {
         if (sides[0]) f.left(v0 + 0.03, 0, D - 0.05, body, 1.04)
         if (sides[1]) f.right(v1 - 0.03, 0, D - 0.05, body, 1.04)
       }
+      const blind = closed ? null : blindOf(h)
+      if (blind) { w.paint(MAT.awning, blind, h & 1); f.front(v0 + 0.05, 1.05 + 0.9 * part(h, 2), v1 - 0.05, d.rise - 0.2, D - 0.02) }
       if (closed) {
         w.paint(MAT.glass, [0.5, 0.5, 0.5], 4 + (part(h, 1) < 0.45 ? 1 : 0), h & 0xffff)
         f.front(v0, body, v1, d.rise - 0.2, D - 0.05)
@@ -122,7 +124,7 @@ function extras(f: Frame, d: Design, c: Column, k: number): void {
   if (c.kind === K.laundry) {
     w.paint(MAT.louver, s.mixed && part(h, 2) < 0.4 ? [0.7, 0.69, 0.65] : s.shutter, 1); f.front(a0, b0, a1, b1, 0.46)
     w.paint(MAT.plaster, s.wall, 0, d.seed); f.left(a0 - 0.1, 0, 0.46, b0 - 0.1, b1 + 0.1); f.right(a1 + 0.1, 0, 0.46, b0 - 0.1, b1 + 0.1); f.top(a0 - 0.1, a1 + 0.1, 0, 0.46, b1 + 0.08)
-  } else if (c.kind === K.window && (s.mixed ? part(h, 2) < 0.4 : part(h, 2) < 0.06)) {
+  } else if (c.kind === K.window && hasMachine(d, h)) {
     const u = part(h, 3) < 0.5 ? a0 - 0.05 : a1 - 0.75, v = b0 - 0.86
     w.paint(MAT.ac, [0.83, 0.82, 0.78], 1); w.warm = 0.8; f.front(u, v, u + 0.8, v + 0.56, 0.42)
     w.paint(MAT.ac, [0.83, 0.82, 0.78], 0); w.warm = 0.55; f.top(u, u + 0.8, 0.12, 0.42, v + 0.56); f.left(u, 0.12, 0.42, v, v + 0.56); f.right(u + 0.8, 0.12, 0.42, v, v + 0.56)
@@ -217,7 +219,7 @@ export function caster(w: MeshWriter, d: Design, near: boolean): void {
         if (!c.hole) continue
         const h = hash(c.seed, k), [x0, b0, x1, b1] = c.hole, a0 = c.u0 + x0, a1 = c.u0 + x1
         if (c.kind === K.laundry) { f.front(a0 - 0.08, b0 - 0.1, a1 + 0.08, b1 + 0.08, 0.43); f.top(a0 - 0.08, a1 + 0.08, 0, 0.43, b1 + 0.06) }
-        else if (c.kind === K.window && (s.mixed ? part(h, 2) < 0.4 : part(h, 2) < 0.06)) { const u = part(h, 3) < 0.5 ? a0 - 0.05 : a1 - 0.75, v = b0 - 0.86; f.front(u + 0.02, v, u + 0.78, v + 0.54, 0.39); f.top(u + 0.02, u + 0.78, 0.14, 0.39, v + 0.54) }
+        else if (c.kind === K.window && hasMachine(d, h)) { const u = part(h, 3) < 0.5 ? a0 - 0.05 : a1 - 0.75, v = b0 - 0.86; f.front(u + 0.02, v, u + 0.78, v + 0.54, 0.39); f.top(u + 0.02, u + 0.78, 0.14, 0.39, v + 0.54) }
       }
     }
   }

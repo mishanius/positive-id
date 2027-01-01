@@ -306,7 +306,8 @@ void cSoil(inout Surface s, vec2 p) {
   // dry weeds: never a clear border, only more or fewer tufts
   float weed = smoothstep(.2, .95, wide.g * .35 + a.g * .3 + b.g * .27 + c.r * .08) * .62;
   weed = max(weed, .8 * smoothstep(.35, .85, z.g + .6 * (c.g - .5) + .3 * (b.r - .5))) * (1. - .28 * dunes);
-  vec3 herb = mix(vec3(.205, .185, .115), vec3(.120, .128, .066), smoothstep(.3, .8, b.b));
+  // (bushes and weeds are laid on before the tone of bare earth, which halves everything: here they are twice as light as they come out)
+  vec3 herb = mix(vec3(.270, .248, .140), vec3(.170, .186, .086), smoothstep(.3, .8, b.b));
   weed = mix(weed, smoothstep(.42, .66, c.r * .72 + e.r * .28 + .9 * (weed - .42)) * .72, .75);
   if (fine > 0.) {
     Tex x = cTex(L_SOIL, p), g = cTex(L_GRASS_DRY, p); col *= mix(vec3(1.), x.c, fine); herb *= mix(vec3(1.), g.c, fine);
@@ -326,7 +327,7 @@ void cSoil(inout Surface s, vec2 p) {
   // dunes without scrub are calm
   float calm = .35 * dunes * step(0., cSpot.a) * (1. - smoothstep(.07, .13, cSpot.a)); col = mix(col, vec3(.437, .386, .303), calm); weed *= 1. - calm;
   float scrub = cScrub(p, cSpot.a < 0. ? (.05 + .02 * dunes) * open * smoothstep(.2, .55, a.g * .5 + b.r * .5) : cSpot.a);
-  col = mix(mix(col, herb, weed), vec3(.125, .112, .066) * mix(1., .4 + 1.2 * e.r, fine), min(scrub, 1.) * .80); weed = clamp(max(weed, scrub), 0., 1.);
+  col = mix(mix(col, herb, weed), vec3(.190, .184, .094) * mix(1., .4 + 1.2 * e.r, fine), min(scrub, 1.) * .80); weed = clamp(max(weed, scrub), 0., 1.);
   // dead leaves under trees
   col = mix(col, vec3(.13, .098, .06) * (.7 + .6 * c.a), smoothstep(.3, .9, z.b + .5 * (c.g - .5)) * .7);
   Near w = cNearest(2, p); col *= 1. - .3 * exp(-w.d * 1.4);
@@ -525,14 +526,17 @@ const SURFACE = /* glsl */ `
     // is beside white walls: earth and grass much darker, paving and asphalt neutral; and pavers and lawns keep the colour they have here.
     float l = dot(tone, vec3(.21, .72, .07)); bool green = layer == G_GRASS && s.albedo.g > s.albedo.r + .012;
     if (kind == ${BED}) tone = vec3(1.);
-    else if (layer <= G_PARKING) tone = mix(tone, vec3(l), .6) * vec3(1.03, 1., 1.01);
-    else if (layer == G_PAVEMENT) tone = vec3(l);
-    else if (layer == G_PLAZA || layer == G_PATH) tone *= vec3(.92, .86, .92);
-    else if (green) tone = sqrt(l) * vec3(.65, .58, .42);
+    else if (layer <= G_PARKING) tone = mix(tone, vec3(l), .6) * vec3(1.03, 1., 1.01) * (layer == G_PARKING ? .78 : 1.);
+    else if (layer == G_PAVEMENT) tone = l * vec3(.68, .74, .84);
+    // the yards of houses are hardly lighter than asphalt, only public squares shine
+    else if (layer == G_PLAZA || layer == G_PATH) tone *= layer == G_PATH ? vec3(.92, .86, .92) : kind == ${SQUARE} ? vec3(.84, .82, .95) : vec3(.57, .56, .65);
+    else if (green) tone = sqrt(l) * vec3(.97, .73, .66);
     else if (layer == G_GRASS) tone *= vec3(.69, .63, .60);
     else if (layer == G_SAND && kind != ${DUNES} && kind != D_TRACK) tone *= vec3(1.08, 1., .96);
-    else tone *= mix(vec3(.53, .54, .63), vec3(.88, .84, .84), cDunes);
+    else tone *= mix(vec3(.48, .49, .57), vec3(.88, .84, .84), cDunes);
     if (!worn) s.albedo *= tone;
+    // darker for the eye only: the sun warms it as before
+    if (layer == G_PLAZA && kind != ${SQUARE}) s.sunWarm *= .94;
     if (kind > 0 && kind < 16) cDecal(s, kind, layer, vUv, half_, p, mask);
     if (worn) s.albedo *= tone;
     // dirt and shade at the foot of walls

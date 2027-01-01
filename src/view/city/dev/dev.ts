@@ -39,6 +39,8 @@ async function main(): Promise<void> {
   const gl = view.renderer.getContext(), px = new Uint8Array(4), finish = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px)
 
   const shot = async (s: Partial<Shot>): Promise<object> => {
+    // far:1 shows every house in its far form, from however near
+    if ('far' in s) Object.assign(city, { closest: () => ({ detailed: -1, near: -1, shadows: 0 }) })
     const v: Shot = { x: 0, y: 0, z: 0, fov: 6, down: 45, from: 160, range: 1700, mode: 'day', time: 'noon', repeat: 0, ...s }
     const d = (v.down * Math.PI) / 180, a = (v.from * Math.PI) / 180, l = v.range, at: Vec3 = [v.x, v.y, v.z]
     const frame: FrameState = {

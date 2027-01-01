@@ -103,10 +103,10 @@ const mix = (a: RGB, b: RGB, k: number): RGB => [a[0] + (b[0] - a[0]) * k, a[1] 
 
 /** roller shutters: cream, beige, white, grey, and what single flats have put in later: brown, dark green (the shader has the same list) */
 export const SHUTTERS: RGB[] = [lin(0.62, 0.59, 0.52), lin(0.55, 0.5, 0.41), lin(0.66, 0.65, 0.61), lin(0.42, 0.41, 0.38), lin(0.17, 0.11, 0.07), lin(0.16, 0.2, 0.16)]
-/** in old houses every second flat has another one than the house; h: hash of the window */
+/** in old houses most flats have another one than the house, in new ones few; h: hash of the window */
 export function shutterTone(s: Style, h: number): number {
   const t = hash(h, 21)
-  return !s.mixed || (t & 255) < 140 ? s.tone : ((t >>> 8) & 255) % 6
+  return (t & 255) < (s.mixed ? 100 : 215) ? s.tone : ((t >>> 8) & 255) % 6
 }
 
 const WALL: RGB[] = [lin(0.64, 0.62, 0.56), lin(0.58, 0.52, 0.405), lin(0.47, 0.39, 0.28), lin(0.45, 0.45, 0.43), lin(0.5, 0.44, 0.34), lin(0.62, 0.61, 0.57), lin(0.56, 0.445, 0.345), lin(0.3, 0.29, 0.27)]
@@ -203,7 +203,7 @@ export function makeDesign(b: Building, index: number, site: Site): Design {
       .map((d) => Math.min(count - 1, Math.max(0, Math.floor(d.u / w))))
     let kinds: Kind[]
     if (hidden || length < 1.7) kinds = Array(count).fill(K.blank)
-    else if (flats) kinds = flatColumns(count, length, longest, b.floors > 9, doorAt, pattern, outer, look.balconies)
+    else if (flats) kinds = flatColumns(count, length, longest, b.floors > 9, doorAt, pattern, outer, look.balconies, 2 + (own & 1))
     else if (b.kind === 'villa') kinds = letters(length > 7 ? 'WBWS'.slice(0, count) : r.pick(['WS', 'SW', '.W', 'W']), count, false)
     else if (b.kind === 'public') kinds = Array.from({ length: count }, (_, k) => (length < 6 ? K.blank : k % 5 === 4 ? K.blank : K.glass))
     else if (b.kind === 'commercial') kinds = Array.from({ length: count }, (_, k) => (length < 6 ? K.blank : hash(plan, i * 31 + k) % 5 === 0 ? K.blank : K.glass))
@@ -284,15 +284,17 @@ const letters = (s: string, count: number, mirror: boolean): Kind[] =>
 
 function flatColumns(
   count: number, length: number, longest: number, tall: boolean, doors: number[],
-  pattern: { tall: string; front: string; back: string; side: string; nook: string }, outer: [boolean, boolean], seen?: Look['balconies'],
+  pattern: { tall: string; front: string; back: string; side: string; nook: string }, outer: [boolean, boolean], seen: Look['balconies'], every: number,
 ): Kind[] {
   if (length < 5.5 || (!outer[0] && !outer[1] && length < 9)) return letters(pattern.nook, count, false)
   if (seen && length > longest * (tall ? 0.45 : 0.55)) {
-    // where the balconies are has been seen; stairs and windows between them follow the plan
+    // where the balconies are has been seen; stairs and windows between them follow the plan. A real front never has them side by side from end to end
+    // (bands along the whole wall: 3 percent of its drawing): after one or two comes a column of windows
     const plain = letters(pattern.tall.replace(/B/g, 'W').replace(/WWW/, 'WSW'), count, true)
     return plain.map((k, i) => {
       if (!tall && doors.includes(i)) return K.stair
-      const in_ = (Math.min(i, count - 1 - i) + 0.5) / count
+      const m = Math.min(i, count - 1 - i), in_ = (m + 0.5) / count
+      if (count > 2 && m % every === every - 1) return k
       return seen === 'full' || (seen === 'middle' && in_ > 0.27) || (seen === 'sides' && in_ < 0.27) ? K.balcony : k
     })
   }
@@ -350,10 +352,17 @@ function holeOf(k: Kind, w: number, rise: number, win: { w: number; sill: number
 /** Most balconies of old houses have been closed with sliding windows, each flat in its own way. h: hash of the flat */
 export const isClosed = (d: Design, h: number): boolean => (h & 255) / 255 < d.style.closed
 
+/** An air conditioner hangs under the window: at every second one of an old house, at every sixth of a newer one. */
+export const hasMachine = (d: Design, h: number): boolean => ((h >>> 16) & 255) / 255 < (d.style.mixed ? 0.5 : 0.16)
+
+export const AWNING: RGB[] = [[0.75, 0.7, 0.6], [0.45, 0.55, 0.5], [0.62, 0.42, 0.33], [0.78, 0.76, 0.72], [0.38, 0.45, 0.56]]
+/** a blind against the sun before every fourth open balcony */
+export const blindOf = (h: number): RGB | null => (((h >>> 8) & 255) / 255 < 0.24 ? AWNING[h % AWNING.length]! : null)
+
 /** What the people in one flat have done to their window or balcony: how far the shutter is down (0..1), and more by its bits. */
 export function shutterDown(h: number): number {
   const a = (h & 255) / 255
-  return a < 0.4 ? 0 : a < 0.62 ? 0.22 + 0.3 * (((h >>> 8) & 255) / 255) : a < 0.75 ? 0.62 + 0.25 * (((h >>> 8) & 255) / 255) : 1
+  return a < 0.3 ? 0 : a < 0.68 ? 0.18 + 0.62 * (((h >>> 8) & 255) / 255) : 1
 }
 
 /** A grid over the outlines: which house stands here? */
