@@ -5,14 +5,14 @@
 <title>Positive ID</title>
 <script>
   // A phone asks for all that it needs before the start in one piece, and at once: before the program itself is here. The rest comes later. The build writes the names.
-  var PACK = 'packs/first-d86daa5c.bin', MORE = 'packs/more-25c64d93.bin'
+  var PACK = 'packs/first-1cca6ee7.bin', MORE = 'packs/more-25c64d93.bin'
   // On a slow line the small things go first: the menu shall stand while the city comes.
   if (PACK && matchMedia('(pointer: coarse)').matches) window.pack = fetch(PACK, { priority: 'low' })
 </script>
 <script>
   // The still picture that stands here until the living one is there: the first view of the level that begins now, the first one that is not won. The rule is that of src/game/progress.ts.
   // It is asked for already here, because a script further down waits for the style sheet. The build writes the names of the levels in their order, and a word that changes with the pictures.
-  var LEVELS = ['light', 'rush', 'market', 'blackout', 'getaway', 'walk', 'doors', 'stop', 'dust', 'fast', 'lookout', 'match', 'shift', 'sand', 'double', 'coats', 'silence', 'notime', 'shots', 'last', 'watch'], STILLS = 'a2f4c1b9', level = (function () {
+  var LEVELS = ['light', 'rush', 'market', 'blackout', 'getaway', 'walk', 'doors', 'stop', 'dust', 'fast', 'lookout', 'match', 'shift', 'sand', 'double', 'coats', 'silence', 'notime', 'shots', 'last', 'watch'], STILLS = '02926d61', level = (function () {
     function read(key) { try { return JSON.parse(localStorage.getItem(key)) } catch (e) { return null } }
     var won = read('pid.stars'), old = read('pid.levels')
     if (!won || typeof won !== 'object' || Array.isArray(won)) { won = {}; if (Array.isArray(old)) ['light', 'rush', 'market', 'blackout', 'dust', 'watch'].forEach(function (id, i) { won[id] = old[i + 1] }) }
@@ -88,7 +88,7 @@
     save()
   })()
 </script>
-  <script type="module" crossorigin src="./assets/index-BDopqsj_.js"></script>
+  <script type="module" crossorigin src="./assets/index-vsMfP8ex.js"></script>
   <link rel="stylesheet" crossorigin href="./assets/index-to0i9P3A.css">
 </head>
 <body>
