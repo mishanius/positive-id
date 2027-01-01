@@ -27,8 +27,6 @@ export class Frames {
   private cx = new Float64Array(CARS); private cz = new Float64Array(CARS); private ch = new Float64Array(CARS)
   private eye: Vec3 = [0, 0, 0]; private aim: Vec3 = [0, 0, 0]; private fov = 14
   private shake = 0
-  /** the car whose door can open */
-  private door = 0
   /** parked cars are written once: there are many, and nothing about them changes but their warmth */
   private written: Simulation | null = null
   private at: Uint8Array = new Uint8Array(CARS)
@@ -58,15 +56,14 @@ export class Frames {
     if (this.written !== sim) { this.written = sim; this.at.fill(0) }
     for (let i = 0; i < traffic.count; i++) {
       const c = cars[i]
+      traffic.door![i] = c.door
       if (c.mode === 'parked') { if (this.at[i]) { if (c.heat > 0) traffic.heat[i] = c.heat; continue } this.at[i] = 1 } else this.at[i] = 0
-      const moves = c.mode === 'drive' || c.mode === 'move', dx = c.x - this.cx[i], dz = c.z - this.cz[i], near = moves && dx * dx + dz * dz < 9
+      const moves = c.mode === 'drive' || c.mode === 'move' || c.speed > 0, dx = c.x - this.cx[i], dz = c.z - this.cz[i], near = moves && dx * dx + dz * dz < 9
       traffic.x[i] = near ? this.cx[i] + dx * k : c.x; traffic.y[i] = c.y; traffic.z[i] = near ? this.cz[i] + dz * k : c.z
       traffic.heading[i] = near ? this.ch[i] + turn(this.ch[i], c.heading) * k : c.heading
       traffic.kind[i] = c.kind; traffic.colour[i] = c.colour; traffic.speed[i] = c.speed; traffic.steer[i] = c.steer; traffic.roll[i] = c.roll
       traffic.heat[i] = c.heat; traffic.braking[i] = c.braking ? 1 : 0; traffic.wrecked[i] = c.mode === 'wreck' ? 1 : 0
     }
-    traffic.door![this.door] = -1
-    if (sim.chase) traffic.door![this.door = sim.chase.car.id] = sim.chase.open
     const { position: a, target: b, fov, height } = sim.drone, t = sim.time
     const cut = Math.hypot(b[0] - this.aim[0], b[1] - this.aim[1], b[2] - this.aim[2]) > 200 ? 1 : k
     for (let i = 0; i < 3; i++) { camera.position[i] = this.eye[i] + (a[i] - this.eye[i]) * cut; camera.target[i] = this.aim[i] + (b[i] - this.aim[i]) * cut }

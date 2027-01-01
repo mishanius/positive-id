@@ -267,6 +267,8 @@ export interface HudState {
   phase: 'menu' | 'brief' | 'playing' | 'paused' | 'won' | 'lost'
   /** all levels and what has been reached in them, filled while the game is paused or a level is over; `clock`: minutes of the day */
   levels?: LevelState[]
+  /** somebody is locked, and a house will hide him before a missile fired now comes down: better wait */
+  hides?: true
   /** something happens that one tells a friend about, for about a second: the bus has left and one has stayed; another car just like his drives beside him */
   moment?: 'bus' | 'twins'
   /** the stage in the middle of a level: a wanted man, his car, and the order to stop it; missing when there is none */

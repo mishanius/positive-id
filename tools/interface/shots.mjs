@@ -24,13 +24,13 @@ const SIZES = {
   tablet: { w: 768, h: 1024, dpr: 1, touch: true }, tabletside: { w: 1180, h: 820, dpr: 1, touch: true },
   laptop: { w: 1280, h: 720, dpr: 1 }, desk: { w: 1920, h: 1080, dpr: 1 }, big: { w: 2560, h: 1440, dpr: 1 },
 }
-const STATES = ['loading', 'card', 'cardlong', 'start', 'search', 'guide', 'sure', 'locked', 'close', 'blocked', 'lost', 'flight', 'steer', 'steered', 'nobody', 'market', 'dust', 'byhand', 'flightblocked', 'hit', 'killed', 'late', 'report', 'empty', 'chasealert', 'chasehere', 'chasedoor', 'chasecar', 'chaseoff', 'chaselost', 'chasecleared', 'chaseflight', 'chaseblind', 'chasestopped', 'chaseaway', 'paused', 'far-levels', 'paused-levels', 'paused-how', 'paused-how-low', 'paused-settings', 'paused-credits', 'won', 'wonchase', 'lostunarmed', 'lostfuel', 'over']
+const STATES = ['loading', 'card', 'cardlong', 'start', 'search', 'guide', 'sure', 'locked', 'close', 'hides', 'hidescar', 'blocked', 'lost', 'flight', 'steer', 'steered', 'nobody', 'market', 'dust', 'byhand', 'flightblocked', 'hit', 'killed', 'late', 'report', 'empty', 'chasealert', 'chasehere', 'chasedoor', 'chasecar', 'chaseoff', 'chaselost', 'chasecleared', 'chaseflight', 'chaseblind', 'chasestopped', 'chaseaway', 'paused', 'far-levels', 'far-levels-low', 'paused-levels', 'paused-how', 'paused-how-low', 'paused-settings', 'paused-credits', 'won', 'wonchase', 'lostunarmed', 'lostfuel', 'over']
 const [sizes = 'upright', states = 'all', stills = 'bright'] = process.argv.slice(2)
 // what has to be seen: a state that hides something important is a fault, however tidy it looks
 const PLAY = ['.arm', '.pip', '.time', '.armed', '.count', '.killed i', '.film button', '.thumb', '.map', '.fire']
 const MUST = {
-  card: ['LEVEL 1: FIRST LIGHT', 'Three armed men walk the streets. Find t', '.card .mark', '!PINCH OR TAP TWICE'], cardlong: ['LEVEL 12: UMBRELLA WEATHER'],
-  start: ['3 ARMED MEN LEFT'], search: ['3 ARMED MEN LEFT'], guide: ['.guide svg', '.guide span'], sure: ['WEAPON CONFIRMED'], locked: ['LOCKED', 'WEAPON CONFIRMED', '.corner', '.reach .line'], close: ['SOMEBODY IS CLOSE', '.reach .line'], byhand: ['KEEP THE CROSS ON HIM.'], steer: ['STEER', 'AWAY', 'UNARMED PERSON WALKS IN', '.reach .line', '!LET GO'], steered: ['LASER MOVED. NOBODY GETS HURT.'], nobody: ['NOBODY? FLY ROUND, OR WAIT', '.turn button'], market: ['HOLD THE CROSS ON HIM: THE RADIO TELLS YOU'], dust: ['DUST: WARM PEOPLE SHINE IN WHITE HOT'], blocked: ['VIEW BLOCKED', '.corner'], lost: ['LOCK LOST'],
+  card: ['LEVEL 1: FIRST LIGHT', 'Three armed men walk the streets. Find t', '.card .mark', '!PINCH OR TAP TWICE'], cardlong: [],
+  start: ['3 ARMED MEN LEFT'], search: ['3 ARMED MEN LEFT'], guide: ['.guide svg', '.guide span'], sure: ['WEAPON CONFIRMED'], locked: ['LOCKED', 'WEAPON CONFIRMED', '.corner', '.reach .line'], hides: ['WAIT: A HOUSE WILL HIDE HIM', 'FIRE', '8 LEFT'], hidescar: ['WAIT: A HOUSE WILL HIDE IT', 'FIRE', '8 LEFT'], close: ['SOMEBODY IS CLOSE', '.reach .line'], byhand: ['KEEP THE CROSS ON HIM.'], steer: ['STEER', 'AWAY', 'UNARMED PERSON WALKS IN', '.reach .line', '!LET GO'], steered: ['LASER MOVED. NOBODY GETS HURT.'], nobody: ['NOBODY? FLY ROUND, OR WAIT', '.turn button'], market: ['HOLD THE CROSS ON HIM: THE RADIO TELLS YOU'], dust: ['DUST: WARM PEOPLE SHINE IN WHITE HOT'], blocked: ['VIEW BLOCKED', '.corner'], lost: ['LOCK LOST'],
   flight: ['THE LASER FOLLOWS HIM. WAIT.', 'SEC', '.ring', '.corner'], flightblocked: ['LASER BLOCKED', 'VIEW BLOCKED', '.ring', '.corner'], hit: ['TARGET HIT'],
   chasealert: ['GO! A WANTED MAN', '.guide svg', '.orders .rest', 'NOT YET', '!PINCH OR TAP TWICE', '!MOUSE'], chasehere: ['GO! A WANTED MAN', 'OUT IN 5 S', '.bracket .line'], chasedoor: ['STAY ON HIM', 'WANTED', '.bracket .line', 'NOT YET'],
   chasecar: ['FOLLOW THE WHITE CAR', 'FOLLOW', '.ring', '.orders .rest', 'NOT YET'], chaseoff: ['FOLLOW THE SILVER PICKUP', 'He leaves town in 8 s.', 'CLOSER TO THE CAR', '.ring'], chaselost: ['FIND THE SILVER PICKUP', 'Going southwest, towards the bus station.', '.guide svg', 'NOT YET'],
@@ -39,8 +39,8 @@ const MUST = {
 }
 const PAGES = {
   loading: ['POSITIVE ID'], paused: ['Paused', 'Level 1: First light', 'Start again', 'Levels', 'How to play', 'Settings', 'Credits', 'Go on'],
-  'far-levels': ['Levels', 'Umbrella weather', 'Back'], 'paused-levels': ['Chapter 1', 'First light', 'Old market', 'Back'], 'paused-how': ['Look for the weapon', 'Back'], 'paused-how-low': ['WANTED', 'FOLLOW', 'TO ENGAGE', 'CONFIRMED', 'Back'], 'paused-settings': ['Back'], 'paused-credits': ['Back'],
-  won: ['Level 1 won', 'Won', 'Nobody else hurt', 'In time', '!The chase', 'Next: Rush hour'], wonchase: ['Level 15 won', 'The chase', 'Next: Last ferry'],
+  'far-levels': ['Levels', 'Match day', 'Back'], 'far-levels-low': ['Without an end', 'Endless watch', 'Back'], 'paused-levels': ['Chapter 1', 'First light', 'Villas', 'Back'], 'paused-how': ['Look for the weapon', 'Back'], 'paused-how-low': ['WANTED', 'FOLLOW', 'TO ENGAGE', 'CONFIRMED', 'Back'], 'paused-settings': ['Back'], 'paused-credits': ['Back'],
+  won: ['Level 1 won', 'Won', 'Nobody else hurt', 'In time', '!The chase', 'Next: Rush hour'], wonchase: ['Level 15 won', 'The chase'],
   lostunarmed: ['Level 1 lost', 'Again', '!Won'], lostfuel: ['Level 1 lost', 'The drone ran out of fuel.', 'Again'], over: ['5 waves held', 'Score 14,250', 'Again'],
 }
 const pick = (text, all) => (text === 'all' ? all : text.split(','))
@@ -54,7 +54,7 @@ const measure = ({ notch, touch, must }) => {
   const name = (e) => (e.textContent || e.getAttribute('aria-label') || e.className).trim().slice(0, 24)
   const boxes = [...document.querySelectorAll('.hud button, .hud .lens, .hud .map, .hud .choice label')].filter(shown).map((e) => ({ e, n: name(e), r: visible(e) })).filter((b) => b.r.width > 1 && b.r.height > 1)
   if (touch) for (const b of boxes) if (b.r.width < 47.5 || b.e.offsetHeight < 47.5) out.push(`button ${b.n}: ${b.r.width.toFixed(0)} x ${b.r.height.toFixed(0)}`)
-  const joined = (a, b) => a.e.parentElement === b.e.parentElement && /film|scroll|list|choice/.test(a.e.parentElement.className)
+  const joined = (a, b) => a.e.parentElement === b.e.parentElement && /film|chapter|list|choice/.test(a.e.parentElement.className)
   if (touch) for (const [i, a] of boxes.entries()) for (const b of boxes.slice(i + 1)) {
     if (joined(a, b)) continue
     const gap = Math.max(Math.max(a.r.left, b.r.left) - Math.min(a.r.right, b.r.right), Math.max(a.r.top, b.r.top) - Math.min(a.r.bottom, b.r.bottom))
@@ -106,7 +106,7 @@ for (const size of pick(sizes, Object.keys(SIZES))) {
   for (const still of stills.split(',')) for (const state of pick(states, STATES)) {
     await page.goto(`${url}?state=${state}&still=${still}${v.notch ? '&notch=1' : ''}${/^(market|dust|nobody)$/.test(state) ? '&played=1' : ''}`)
     await page.evaluate(() => document.fonts.ready)
-    if (state.endsWith('-low')) await page.evaluate(() => { const s = document.querySelector('.scroll'); s.scrollTop = document.querySelector('.signs').offsetTop - s.offsetTop - 40 })
+    if (state.endsWith('-low')) await page.evaluate(() => { const s = document.querySelector('.scroll'), at = document.querySelector('.signs'); s.scrollTop = at ? at.offsetTop - s.offsetTop - 40 : s.scrollHeight })
     await page.waitForTimeout(650)
     const m = await page.evaluate(measure, { notch: !!v.notch, touch: !!v.touch, must: MUST[state] ? [...PLAY, ...MUST[state]] : PAGES[state] ?? [] })
     if (m.faults.length) { bad++; console.log(`${size} ${state} ${still}: ${m.faults.join(' | ')}`) }

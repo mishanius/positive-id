@@ -182,13 +182,15 @@ export class Sight {
     const off = byHand && !this.by
     flag(this.root, 'has-ring', s.missiles.inFlight || byHand)
     flag(this.root, 'is-lit', s.laser.on)
-    flag(this.root, 'is-dark', s.laser.blocked || off)
+    flag(this.root, 'is-dark', s.laser.blocked || off || !!s.hides)
     if (c?.mark) { flag(this.bracket, 'door', c.phase === 'alert'); put(this.tag, c.phase === 'alert' ? `OUT IN ${Math.ceil(c.left)} S` : 'WANTED') }
     flag(this.root, 'is-sure', !!s.confirmed)
     const held = s.lock.state === 'locked' || s.lock.state === 'blocked'
     flag(this.root, 'is-close', close)
     // nobody is told to wait while somebody walks in, and a laser that was moved away has nobody under it
-    const line = byHand ? (off ? 'CLOSER TO THE CAR' : 'FOLLOW') : !s.laser.on || s.steered || close ? '' : s.laser.blocked ? 'LASER BLOCKED' : held ? 'THE LASER FOLLOWS HIM. WAIT.' : 'KEEP THE CROSS ON HIM.'
+    // the frame of the lock says what is held: a man gets 2.3 m, a car more
+    const car = s.lock.h * 2 * s.sight.range * Math.tan((s.fov * Math.PI) / 360) > 3
+    const line = byHand ? (off ? 'CLOSER TO THE CAR' : 'FOLLOW') : s.hides ? `WAIT: A HOUSE WILL HIDE ${car ? 'IT' : 'HIM'}` : !s.laser.on || s.steered || close ? '' : s.laser.blocked ? 'LASER BLOCKED' : held ? 'THE LASER FOLLOWS HIM. WAIT.' : 'KEEP THE CROSS ON HIM.'
     if (line) put(this.laser, line)
     flag(this.root, 'has-line', !!line)
     if (this.own && (this.own.age += 0.05) > 2) this.own = null

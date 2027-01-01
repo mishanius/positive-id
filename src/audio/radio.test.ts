@@ -134,6 +134,11 @@ test('the moment of a level is told once, however long it stands', () => {
   assert.deepEqual(r.words, ['start1', 'bus', 'twins'])
 })
 
+test('a house will hide him: a word each time it begins, the sound keeps it to the first', () => {
+  const r = play(20, { 3: (s) => { s.lock.state = 'locked' }, 4: (s) => { s.hides = true }, 6: (s) => { delete s.hides }, 9: (s) => { s.hides = true } })
+  assert.deepEqual(r.words.filter((w) => w === 'hides'), ['hides', 'hides'])
+})
+
 test('a level is greeted with the words its data names', () => {
   const s = state(); s.mission.number = 9; s.mission.voice = 'pairs'
   assert.deepEqual(play(4, {}, s).words, ['pairs'])

@@ -1,13 +1,17 @@
 # State of the game part
 
-**Levels (1 January, 15:30; the table is `docs/levels.md`):** the page is in the game at once, in the first level that is not won, without a menu; its first start has the number of the level as seed, because a
-still picture of it stands there. The clock waits for the first touch, 8 s at most. What is won is kept under the name of the level (`pid.stars`), the old list by number is taken over once. None is locked.
-- `src/game/missions.ts` has all numbers. `src/sim/runner.ts`: a man who sprints from house to house, in at one side and out at another; pairs (one looks out, the other runs). `blend` in `src/sim/armed.ts`: he lives
-  like everybody (`life.ts`), the rifle under the coat, along the leg or in a bag; it shows now and then (`src/sim/shows.ts`), and only then the radio confirms it. Out of sight for 41 s at most, seen for more than half of the time.
-- `src/sim/chase.ts` the wanted man, his door and his car; `src/sim/racer.ts` how he drives (looks 50 m ahead on ten places across the street, others pull over, nobody is run over, touches another car in less than 1% of
-  the time even in the densest traffic); `src/game/pursuit.ts` alert, door, car, lost, order, hit. The ring and the time until he is out of town make it hard. In level 3 he stays in the open after the order: 1 broken lock in 40 flights.
-- Robots: `tests/robot.ts` knows who is armed; `tests/chaser.ts` follows the car 0.3 s late and a good centimetre beside (stops him in 30 of 30 in level 3, 28 of 30 in level 5); `tests/watcher.ts` does not know who is armed
-  and looks at people one picture after the other (levels 1 to 8: wins 9 of 10 and more, level 4 seven of eight, in 5 to 8 minutes).
+**Levels (1 January, 17:45; the table is `docs/levels.md`, all twenty are in):** the page is in the game at once, in the first level that is not won, without a menu; its first start has the number of the level as
+seed, because a still picture of it stands there. The clock waits for the first touch, 8 s at most. What is won is kept under the name of the level (`pid.stars`), the old list by number is taken over once. None is locked.
+- `src/game/missions.ts` has all numbers. `src/sim/runner.ts`: a man who sprints from house to house, in at one side and out at another; pairs (one aims and looks out, the other runs). `blend` in `src/sim/armed.ts`: he lives
+  like everybody (`life.ts`), the rifle under the coat, along the leg or in a bag that he opens every 10 to 12 s; it shows now and then (`src/sim/shows.ts`), and only then the radio confirms it. `star`: the man who does what is
+  new in a level, in the first view: he waits for the bus and does not get in, he goes through a house, he opens his bag, he gets out of his car. Seen for more than half of the time, out of sight for 41 s at most.
+- `src/game/forecast.ts`: a house will hide the locked man before a missile comes down (`HudState.hides`), said about everybody so that it does not tell who is armed. Who fires at once misses 15% of 150 shots, who waits 2% of 128.
+- `src/sim/chase.ts` the wanted man, his door and his car (with a double, cars like his, stops under trees); `src/sim/door.ts` getting in and out; `src/sim/racer.ts` how he drives (looks 50 m ahead on ten places across the
+  street, others pull over, nobody is run over, touches another car in less than 0.1% of the time, can turn round in the street); `src/game/pursuit.ts` alert, door, car, lost, order, hit. The ring and the time until he is out
+  of town make it hard. In level 3 he stays in the open after the order: 1 broken lock in 40 flights.
+- Robots: `tests/robot.ts` knows who is armed; `tests/chaser.ts` follows the car 0.3 s late and a good centimetre beside (stops him in 30 of 30 in level 3, 28 of 30 in 5, 20 of 24 in 8, 18 in 10 and 15, 17 in 13 and 18, 16 in
+  20); `tests/watcher.ts` does not know who is armed and looks at people one picture after the other (wins nine of ten in chapter 1, eight in 2, seven in 3, seven in 4, in 5 to 10 minutes). With real touches on the test
+  computer levels 1 to 15 have been won twice each.
 
 **Loading (1 January, 00:57):** a phone asks for 8 things before the game begins: the page, the program, the style, three fonts, the still picture and one pack (4.9 MB on the line, at most 5).
 First visit 2.4 s, later visits 1.15 s on the test computer with 300 ms before every answer; before the packs it was 28 s and 7 s.

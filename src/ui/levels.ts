@@ -14,10 +14,6 @@ export function levels(list: Level[], now: number, go: (n: number) => void): HTM
     b.addEventListener('click', (e) => { e.stopPropagation(); go(l.number) })
     return b
   }
-  const rows: HTMLElement[] = []
-  for (const [i, l] of list.entries()) {
-    if (list.length > CHAPTER + 1 && i % CHAPTER === 0) rows.push(el('h3', i === list.length - 1 ? 'Without an end' : `Chapter ${i / CHAPTER + 1}`))
-    rows.push(row(l))
-  }
-  return el('section.page.leaf.levels', el('h2', 'Levels'), el('div.scroll', ...rows))
+  const chapters = Array.from({ length: Math.ceil(list.length / CHAPTER) }, (_, i) => list.slice(i * CHAPTER, (i + 1) * CHAPTER))
+  return el('section.page.leaf.levels', el('h2', 'Levels'), el('div.scroll', el('div.shelf', ...chapters.map((c, i) => el('div.chapter', el('h3', c[0] === list.at(-1) ? 'Without an end' : `Chapter ${i + 1}`), ...c.map(row))))))
 }

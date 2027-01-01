@@ -22,6 +22,8 @@ export class Effects {
   readonly volumes = new Volumes()
   private readonly drawn: Cloud[] = []
   private readonly fires = new Map<number, Cloud>()
+  /** wrecks that still roll */
+  private readonly rolling = new Set<number>()
   private marks = 0
   private turn = 0
   private seed = 99
@@ -41,7 +43,7 @@ export class Effects {
     for (const c of this.clouds) c.alive = false
     for (const b of u.uSmokeBox.value) b.set(0, 0, 1e-3, 1e-3)
     for (const f of u.uFire.value) f.w = 0
-    this.fires.clear(); this.debris.clear(); this.volumes.trails.clear()
+    this.fires.clear(); this.rolling.clear(); this.debris.clear(); this.volumes.trails.clear()
   }
 
   /** outlines (x0, z0, x1, z1 …) and heights of the houses: the shock shakes dust off the walls near by */
@@ -68,6 +70,13 @@ export class Effects {
     for (const [, ...wall] of walls.sort((a, b) => a[0] - b[0]).slice(0, 4)) cloud.shaken(...wall)
   }
 
+  /** burnt ground; `age`: in its first second and a half a ring of dust runs over the ground */
+  private scorch(at: THREE.Vector3, up: THREE.Vector3, size: number, age: number): void {
+    const u = this.join.uniforms, k = this.marks % MARKS
+    u.uMark.value[k]!.set(at.x, at.y, at.z, size); u.uMarkUp.value[k]!.set(up.x, up.y, up.z, age)
+    this.marks++; u.uMarks.value = Math.min(this.marks, MARKS)
+  }
+
   private free(): Cloud {
     // nothing free: the oldest smoke has to go, a fire last
     let best = this.clouds[0]!, worst = -1
@@ -85,9 +94,7 @@ export class Effects {
         if (!wall) this.free().start('dust', at, normal, this.rnd())
         this.shake(e.x + normal.x * 2, e.z + normal.z * 2)
         this.debris.burst(at, normal, e.surface === 'ground', this.rnd, (from, vx, vy, vz, size, floor, seed) => this.volumes.trails.add(from, vx, vy, vz, size, floor, seed))
-        const k = this.marks % MARKS
-        u.uMark.value[k]!.set(e.x, e.y, e.z, wall ? 2.4 : 3.1); u.uMarkUp.value[k]!.set(normal.x, normal.y, normal.z, 0)
-        this.marks++; u.uMarks.value = Math.min(this.marks, MARKS)
+        this.scorch(at, normal, wall ? 2.4 : 3.1, 0)
         u.uBurst.value.copy(at).addScaledVector(normal, 1.2); this.since = 0
       } else if (e.type === 'wreck') {
         const t = frame.traffic, i = e.vehicle, c = this.free()
@@ -106,7 +113,13 @@ export class Effects {
       if (c.kind === 'fire') c.burn = c.age < 50 ? 1 : Math.max(0, 1 - (c.age - 50) / 40)
       if (c.step(dt, this.wind, shared.sfShadowAxes.value, c.kind === 'wall' ? 0 : c.source.y, filled < most)) filled++
     }
-    for (const [i, c] of this.fires) if (!c.alive || c.kind !== 'fire') this.fires.delete(i); else c.source.set(frame.traffic.x[i] ?? c.source.x, frame.traffic.y[i] ?? c.source.y, frame.traffic.z[i] ?? c.source.z)
+    const t = frame.traffic
+    for (const [i, c] of this.fires) {
+      if (!c.alive || c.kind !== 'fire') { this.fires.delete(i); this.rolling.delete(i); continue }
+      c.source.set(t.x[i] ?? c.source.x, t.y[i] ?? c.source.y, t.z[i] ?? c.source.z)
+      // where it has come to a stand the street burns too
+      if (t.speed[i]! > 0.1) this.rolling.add(i); else if (this.rolling.delete(i)) this.scorch(c.source, normal.set(0, 1, 0), 2.6, 2)
+    }
     this.clouds.forEach((c, i) => {
       const b = u.uSmokeBox.value[i]!
       if (c.alive) { b.copy(c.shadeBox); this.join.smoke.image.data!.set(c.shade, i * SHADE * SHADE) } else b.set(0, 0, 1e-3, 1e-3)

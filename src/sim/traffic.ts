@@ -25,6 +25,8 @@ export interface Car {
   people: number[]
   /** a car with armed men */
   armed: boolean
+  /** how far the driver's door is open, 0 to 1; -1: its doors are never used */
+  door: number
   /** who flees in it drives by his own rules */
   racer: Racer | null
   /** it belongs to the streets around the square; and it is so far from where the player looks that every fourth step is enough */
@@ -56,6 +58,8 @@ const CELL = 10
 export const FAR = 900
 /** acceleration and braking that passengers like, m/s² */
 const PULL = 1.9, BRAKE = 2.3
+/** m/s²: how a wreck comes to a stand when nobody brakes any more but everything drags on the street */
+const DRAGS = 11
 /** how quickly the one who flees changes his side, in metres per metre */
 export const SWERVE = 0.17
 /** the share of each kind on the road, and among parked cars */
@@ -142,7 +146,7 @@ export class Traffic {
       id: this.cars.length, kind, colour: this.colour(kind), length: size.length, width: size.width, height: size.height, front: size.front, rear: size.rear, radius: size.radius,
       x: 0, y: 0, z: 0, heading: 0, speed: 0, accel: 0, steer: 0, roll: rng.range(0, 6), heat: 0, braking: false, mode: 'parked',
       lane: -1, s: 0, before: -1, route: [], side: 0, tail: 0, sideTo: 0, yields: 0, aside: 0, keen: clamp(1 + (rng.next() + rng.next() - 1) * 0.16, 0.86, 1.14), polite: rng.chance(0.78),
-      people: [], armed: false, racer: null, outer: false, slow: false, halt: 0, still: 0, letting: -1, since: 0, tired: -1, booked: [], wants: [], bay: -1, stop: -1, waits: false, due: -1, curve: null, u: 0, counted: 0,
+      people: [], armed: false, door: -1, racer: null, outer: false, slow: false, halt: 0, still: 0, letting: -1, since: 0, tired: -1, booked: [], wants: [], bay: -1, stop: -1, waits: false, due: -1, curve: null, u: 0, counted: 0,
     }
     this.cars.push(c)
     return c
@@ -736,7 +740,7 @@ export class Traffic {
     this.time += dt
     for (const c of this.cars) {
       if (c.mode === 'parked') { if (c.heat > 0 && c.id % 3 === n % 3) c.heat = Math.max(0, c.heat - (dt * 3) / 1100) }
-      else if (c.mode === 'wreck') continue
+      else if (c.mode === 'wreck') { if (c.speed > 0) this.rollOut(c, dt) }
       else if (!c.slow) this.go(c, dt, c.id % 3 === n % 3)
       else if ((c.id + n) % 4 === 0) this.go(c, dt * 4, true)
     }
@@ -882,15 +886,30 @@ export class Traffic {
 
   // ------------------------------------------------------------------------------------------ explosions
 
-  /** Burns and stays where it is. */
+  /** Burns, and rolls out when it was driving. */
   destroy(c: Car): void {
     if (c.mode === 'drive' || c.mode === 'move') this.remove(c)
     if (c.bay >= 0 && c.mode !== 'parked') this.lanes.bays[c.bay].car = -1
     const street = c.mode !== 'parked'
     this.unqueue(c)
-    c.mode = 'wreck'; c.speed = 0; c.accel = 0; c.braking = false; c.route = []; c.people = []; c.heat = 1
+    c.mode = 'wreck'; c.accel = 0; c.braking = false; c.route = []; c.people = []; c.heat = 1
     this.release(c)
     if (street && !this.hurdles.includes(c)) this.hurdles.push(c)
+  }
+
+  /** Nobody steers any more: a wreck goes straight on until it stands, at the latest before a kerb, another car or a person. It hurts nobody. */
+  private rollOut(c: Car, dt: number): void {
+    const s = Math.sin(c.heading), k = Math.cos(c.heading), moved = Math.max(0, c.speed * dt - 0.5 * DRAGS * dt * dt), nose = c.length / 2 + moved, x = c.x + s * nose, z = c.z + k * nose, { ground } = this.world
+    c.speed = Math.max(0, c.speed - DRAGS * dt)
+    let free = [-0.45, 0.45].every((side) => ['asphalt', 'parking'].includes(ground.layer(x - k * side * c.width, z + s * side * c.width) ?? ''))
+    if (free) this.near(x, z, (o) => {
+      // where the nose would be, seen from the other car: ahead of its middle and right of it
+      const a = Math.abs((x - o.x) * Math.sin(o.heading) + (z - o.z) * Math.cos(o.heading)), r = Math.abs(-(x - o.x) * Math.cos(o.heading) + (z - o.z) * Math.sin(o.heading))
+      if (o !== c && a < o.length / 2 + 0.3 && r < (o.width + c.width) / 2) free = false
+    })
+    if (free && this.crowd.list.some((p) => p.alive && p.visible && Math.abs(p.x - x) < 2 && Math.abs(p.z - z) < 2 && flat(p.x - x, p.z - z) < c.width / 2 + 0.5)) free = false
+    if (!free) { c.speed = 0; return }
+    c.x += s * moved; c.z += k * moved; c.y = ground.height(c.x, c.z); c.roll += moved / c.radius
   }
 
   /** Drivers near an explosion: who comes towards it stops, who has passed it gets away. */

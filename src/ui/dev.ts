@@ -3,6 +3,7 @@
  * Keys on the bench: N and P go through all states, B changes the picture behind. window.__show(state, still) does the same.
  */
 import type { CityData, HudState } from '../contracts.ts'
+import { MISSIONS } from '../game/missions.ts'
 import bright from './dev/bright.jpg'
 import dark from './dev/dark.jpg'
 import thermal from './dev/thermal.jpg'
@@ -36,16 +37,14 @@ const person = { x: 0.502, y: 0.497, w: 0, h: 0, blockedFor: 0 }
 /** the game puts a square of 2.3 m round a person, about 145 pixels on a phone when the lens is at its end */
 const target = (): typeof person => { const s = innerWidth > 1000 ? 190 : 130; return { ...person, w: s / innerWidth, h: s / innerHeight } }
 const near = { zoom: 72, get fov() { return innerHeight > innerWidth ? 1.1 : 0.52 }, footprint: [28, 118, 44, 114, 48, 128, 31, 132] }
+/** so many metres as a share of the height of the picture */
+const share = (metres: number): number => metres / (2 * base().sight.range * Math.tan((near.fov * Math.PI) / 360))
 /** the ground that the blast reaches, seen at 45 degrees */
 const ring = (unarmed: number): NonNullable<HudState['danger']> => { const t = target(); return { x: t.x, y: t.y + t.h * 0.3, w: t.w * 4.4, h: t.h * 3.2, unarmed } }
 const flight = (tgo: number): Partial<HudState> => ({ ...near, danger: ring(0), lock: { state: 'locked', ...target() }, laser: { on: true, blocked: false }, missiles: { left: 3, total: 8, inFlight: true, tgo } })
 const result = (o: Partial<NonNullable<HudState['result']>>): HudState['result'] => ({ shots: 4, hits: 3, armedKilled: 3, unarmedKilled: 0, seconds: 221, score: 2480, grade: 'A', stars: { won: true, clean: true, fast: false }, ...o })
-/** 20 levels and the watch without an end, the first `won` of them won */
-const levels = (won: number): HudState['levels'] => ['First light', 'Rush hour', 'Market day', 'Blackout', 'The white van', 'School is out', 'Long shadows', 'Roof by roof', 'Low sun', 'Two of a kind', 'Dust', 'Umbrella weather', 'The quiet block', 'Night shift', 'Black car at night',
-  'Last ferry', 'Under the trees', 'Nobody waits', 'White hot', 'The last chase', 'Endless watch'].map((name, i) => ({
-  number: i + 1, name, place: ['Villas', 'Old blocks', 'Old market', 'City park', 'Bus station', 'Towers by the lake', 'Promenade'][i % 7], light: (['morning', 'noon', 'afternoon', 'night', 'dust', 'dusk'] as const)[i % 6], clock: [410, 728, 940, 1397, 626, 1083][i % 6],
-  won: i < won, open: true, stars: i < won ? 1 + (i * 2) % 3 : 0, of: i % 5 === 4 ? 4 : 3,
-}))
+/** the real levels, the first `won` of them won */
+const levels = (won: number): HudState['levels'] => MISSIONS.map(({ name, place, light, clock, chase }, i) => ({ number: i + 1, name, place, light, clock, won: i < won, open: true, stars: i < won ? 1 + (i * 2) % 3 : 0, of: chase ? 4 : 3 }))
 const level = (number: number, name: string, brief: string): HudState['mission'] => ({ number, name, brief, timeLeft: 300 })
 
 /** so many metres as a share of the picture at the zoom of the chase */
@@ -61,9 +60,12 @@ const STATES: Record<string, () => Partial<HudState>> = {
   /** as the first level begins: near the first man, but he is still small; `card` is the same with the card, all others stand without it */
   start: () => ({ zoom: 10, fov: 6.4 }),
   card: () => ({ zoom: 10, fov: 6.4 }),
-  cardlong: () => ({ zoom: 10, fov: 6.4, mission: level(12, 'Umbrella weather', 'Two of them hide a rifle under a coat. Watch before you fire.') }),
+  cardlong: () => ({ zoom: 10, fov: 6.4, mission: (({ name, brief }) => level(MISSIONS.findIndex((m) => m.name === name) + 1, name, brief))([...MISSIONS].sort((a, b) => b.name.length + b.brief.length - a.name.length - a.brief.length)[0]) }),
   sure: () => ({ ...near, confirmed: true }),
   locked: () => ({ ...near, danger: ring(0), lock: { state: 'locked', ...target() }, confirmed: true, messages: say('LOCKED', 'good') }),
+  /** a house will hide him, or the car, before a missile comes down */
+  hides: () => ({ ...near, danger: ring(0), lock: { state: 'locked', ...target(), h: share(2.3) }, hides: true }),
+  hidescar: () => ({ ...near, danger: ring(0), lock: { state: 'locked', ...target(), h: share(4.9) }, hides: true }),
   close: () => ({ ...near, danger: ring(2), lock: { state: 'locked', ...target() }, confirmed: true }),
   /** somebody walks in during the flight; and after the laser was moved */
   steer: () => ({ ...flight(5.4), danger: ring(1), steer: true }),
@@ -95,13 +97,13 @@ const STATES: Record<string, () => Partial<HudState>> = {
   chaseaway: () => chase({ phase: 'away', left: 2, of: 3 }),
   paused: () => ({ phase: 'paused', levels: levels(0) }),
   /** the same after eleven levels, for the list */
-  far: () => ({ phase: 'paused', levels: levels(11), mission: level(12, 'Umbrella weather', '') }),
-  won: () => ({ phase: 'won', armed: { left: 0, total: 3 }, levels: levels(1), result: result({ next: { number: 2, name: 'Rush hour' } }) }),
-  wonchase: () => ({ phase: 'won', mission: level(15, 'Black car at night', ''), armed: { left: 0, total: 8 }, levels: levels(15), result: result({ stars: { won: true, clean: false, fast: true, chase: true }, next: { number: 16, name: 'Last ferry' } }) }),
+  far: () => ({ phase: 'paused', levels: levels(11), mission: level(12, MISSIONS[11].name, '') }),
+  won: () => ({ phase: 'won', armed: { left: 0, total: 3 }, levels: levels(1), result: result({ next: { number: 2, name: MISSIONS[1].name } }) }),
+  wonchase: () => ({ phase: 'won', mission: level(15, MISSIONS[14].name, ''), armed: { left: 0, total: 8 }, levels: levels(15), result: result({ stars: { won: true, clean: false, fast: true, chase: true }, next: { number: 16, name: MISSIONS[15].name } }) }),
   lostunarmed: () => ({ phase: 'lost', lostBecause: 'unarmed', unarmedKilled: 4, armed: { left: 1, total: 3 }, levels: levels(0), result: result({ armedKilled: 2, unarmedKilled: 4, stars: { won: false, clean: false, fast: false } }) }),
   lostfuel: () => ({ phase: 'lost', lostBecause: 'fuel', armed: { left: 2, total: 3 }, levels: levels(0), result: result({ armedKilled: 1, hits: 1, stars: { won: false, clean: false, fast: false } }) }),
   /** the watch without an end is over */
-  over: () => ({ phase: 'lost', lostBecause: 'missiles', mission: level(21, 'Endless watch', ''), levels: levels(20), result: result({ score: 14250, waves: 5, stars: { won: true, clean: true, fast: false } }) }),
+  over: () => ({ phase: 'lost', lostBecause: 'missiles', mission: level(MISSIONS.length, MISSIONS.at(-1)!.name, ''), levels: levels(20), result: result({ score: 14250, waves: 5, stars: { won: true, clean: true, fast: false } }) }),
 }
 
 let state = base()

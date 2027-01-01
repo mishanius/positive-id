@@ -114,6 +114,6 @@ export class Hints {
     if (s.missiles.inFlight) this.done('fire')
     // on a phone the word FIRE only makes sense when there is something to fire at
     // on its way the missile has all the attention
-    flag(this.root, 'wait', s.missiles.inFlight || (this.touch && this.lines[0]?.what === 'fire' && s.lock.state !== 'locked'))
+    flag(this.root, 'wait', s.missiles.inFlight || !!s.hides || (this.touch && this.lines[0]?.what === 'fire' && s.lock.state !== 'locked'))
   }
 }

@@ -26,7 +26,7 @@ export class Hands {
     addEventListener('wheel', (e) => this.wheel(e), { passive: false })
     addEventListener('keydown', (e) => this.key(e))
     addEventListener('keyup', (e) => { this.down.delete(e.code) })
-    addEventListener('blur', () => this.down.clear())
+    addEventListener('blur', () => { this.down.clear(); this.dragging = false })
     addEventListener('contextmenu', (e) => { if (game.hud.phase === 'playing') e.preventDefault() })
     // the Escape key frees the pointer before any page hears of it: that is the pause
     document.addEventListener('pointerlockchange', () => { if (!this.locked && !this.expected) game.pause(); this.expected = false })
@@ -47,6 +47,8 @@ export class Hands {
 
   private move(e: MouseEvent): void {
     const { control, hud } = this.game
+    // the button was let go outside the window, where nobody tells us
+    if (this.dragging && !(e.buttons & 1)) this.dragging = false
     if (hud.phase !== 'playing') return
     const slow = e.shiftKey ? 0.35 : 1, k = 1 / innerHeight
     if (this.locked) {

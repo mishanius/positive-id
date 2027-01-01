@@ -103,8 +103,8 @@
 .range input { width: 100%; margin: 0; accent-color: var(--own); }
 .levels .level { position: relative; display: grid; grid-template: 'n sky name got' auto 'n sky when got' auto / 1.5em 44px 1fr auto; align-content: center; align-items: center; column-gap: 12px; width: 100%; height: 58px; padding: 0 12px 0 8px; line-height: 1.25; }
 .levels .level:not(.now) + .level:not(.now) { border-top: 1px solid rgb(255 255 255 / .16); }
-.levels h3 { margin: 22px 0 8px; }
-.levels h3:first-child { margin-top: 0; }
+.levels h3 { margin-bottom: 8px; }
+.chapter + .chapter { margin-top: 22px; }
 .level b { grid-area: n; font: 700 15px / 1 'B612 Mono', monospace; text-align: right; }
 .level .sky { grid-area: sky; width: 44px; height: 26px; margin-top: -5px; }
 .level .name { grid-area: name; font-size: 18px; white-space: nowrap; }
@@ -137,6 +137,9 @@
   .page .main { height: 52px; }
   .leaf { background: rgb(0 9 7 / .92); }
   .manual ol { grid-template-columns: 1fr 1fr; }
+  /* two chapters beside each other */
+  .shelf { columns: 2; column-gap: 28px; }
+  .chapter { break-inside: avoid; }
 }
 
 /* a tablet or a computer: the same column, larger, at the left; the city stays free at the right */

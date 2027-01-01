@@ -1,8 +1,8 @@
 # The twenty levels
 
-One row for each level. The numbers are the plan; the robot player measures them before a level goes in, and the table is corrected to what is really in `src/game/missions.ts`.
+One row for each level, with the numbers that are really in `src/game/missions.ts` (1 January 2027). Two robots have measured each of them: one that does not know who is armed, and one that follows the car with a slow and shaking finger.
 
-How to read it: **Armed** = men on foot, + P: two men in the back of a pickup, + C: two men in a car. **Areas** = how many areas the small map shows at the same time, and their radius in metres ("all": one for every man or group).
+How to read it: **Armed** = all of them, and then what some do: they hide the weapon and live like everybody, they run from house to house, they ride. The others walk openly. **Areas** = how many areas the small map shows at the same time, and their radius in metres ("all": one for every man or group).
 **Min / missiles / star** = minutes on the clock, missiles, and the seconds in which the star for time is won.
 
 ## Chapter 1: First watch (they walk openly)
@@ -42,8 +42,8 @@ How to read it: **Armed** = men on foot, + P: two men in the back of a pickup, +
 | 16 | Cold morning | Rock garden | 06:30 morning | 90 | 7: 6 hide (2 in a bag), 1 run | 4, 110 | 11 / 14 / 420 | All but one hide the weapon, and the radio gives no second help |  |
 | 17 | Radio silence | Villas, north | 02:40 night | 75 | 6: 1 hide, 3 run (one pair) | all, 100, only for 75 s | 12 / 13 / 420 | After 75 seconds the map is empty: remember where they were |  |
 | 18 | No time | Tennis courts | 13:05 noon | 80 | 8: 2 hide (1 in a bag), 3 run (one pair), 2 on a pickup | 3, 110 | 12 / 14 / 420 | The alert is only 10 s long, and the streets are full | short |
-| 19 | Every shot counts | South beach | 16:50 dust | 80 | 8: 2 hide, 4 run (two pairs) | 4, 110 | 12 / 10 / 450 | Ten missiles for eight men |  |
-| 20 | Last light | Tallest tower | 18:30 dusk | 95 | 8: 2 hide (1 in a bag), 3 run (one pair), 2 in a car | 4, 100 | 15 / 15 / 510 | Everything together; he turns round in the street and comes back | long |
+| 19 | Every shot counts | South beach | 16:50 dust | 80 | 8: 2 hide, 4 run (two pairs) | 4, 110 | 10 / 9 / 420 | Nine missiles for eight men |  |
+| 20 | Last light | Tallest tower | 18:30 dusk | 95 | 8: 2 hide (1 in a bag), 3 run (one pair), 2 in a car | 4, 100 | 16 / 15 / 510 | Everything together; he turns round in the street and comes back | long |
 
 An idea that has come once stays in the mix of all later levels.
 
@@ -101,11 +101,6 @@ The robot sees where the man and his car were 0.3 s ago, and its finger lands ab
 - Every armed man can be seen for at least a third of the time. Who hides his weapon shows it for about a second every 5 to 7 s (a bag is opened every 10 to 12 s), and whoever watches him for some seconds has it confirmed. Unarmed people never do that.
 - In a house nobody stays longer than 20 s, and nobody can be hit there.
 - Passers-by stop before they walk into the circle of a missile that flies, and STEER AWAY is always there. More than three unarmed dead: lost, as now.
-- The radio helps whoever searches in vain: in chapters 1 and 2 after 40 s and once more after 80 s, in chapter 3 once after 60 s, in chapter 4 not at all.
-- Wanted for a first try of a careful player with human errors: chapter 1 nine of ten won, chapter 2 eight, chapter 3 seven, chapter 4 six. The next try has another seed, so nobody has to learn a level by heart.
-
-## Order of the work
-
-1. Level 3 with its chase, and the first sprint and the first man in the flow in levels 1 to 3: a release of its own.
-2. Levels 6 and 7 (hidden weapon, sprints through houses), then 5 (the long chase).
-3. Levels 8 to 10, then chapter 3, then chapter 4. The five missions of today stay where they fit (1, 2, 3, 4 and 9) until their new form is in. One release after the other, so there is always a whole game online.
+- The radio helps whoever searches in vain: in chapters 1 and 2 after 30 or 40 s and once more, in chapter 3 and most of 4 once after 45 s, in 16 and 17 not at all. With the last two men it helps after 20 s in every level.
+- Before the shot the game says when a house will hide the locked man ten seconds later: WAIT: A HOUSE WILL HIDE HIM. Whoever waits then misses 2 of 100 shots instead of 15.
+- Twelve whole careers of the robot that does not know who is armed, every level until it is won, a fresh seed after each loss. Tries for a level on average: 1.0 to 1.1 in levels 1 to 6, 1.3 in 7 and 8, 1.0 to 1.2 in 9, 10, 11, 13 and 15, 1.5 and 1.6 in 12 and 14, 1.3 in 16, 1.8 in 17, 1.4 in 18, 2.4 in 20. Level 19 was too easy (1.0) and has nine missiles instead of ten since then (won 22 of 28), level 20 has one minute more.

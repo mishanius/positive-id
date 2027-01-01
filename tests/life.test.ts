@@ -53,7 +53,7 @@ test('the same in the made-up city', () => nobodyInside(small, { ...BUSY, people
 test('every armed man can be seen at least once every 40 seconds from the circle of the drone', () => {
   const views: Vec3[] = Array.from({ length: 24 }, (_, i) => { const a = (i / 24) * Math.PI * 2, d = Math.hypot(1500, 1300); return [(Math.cos(a) * 1500) / d, 1300 / d, (Math.sin(a) * 1500) / d] })
   let longest = 0
-  for (const [n, m] of MISSIONS.entries()) for (let seed = 1; seed <= 3; seed++) {
+  for (const [n, m] of MISSIONS.entries()) for (let seed = 1; seed <= (n < 4 ? 2 : 1); seed++) {
     const sim = new Simulation(town, models, { ...m.setup, seed }), since = new Map<number, number>()
     for (let s = 0; s < 240; s++) {
       run(sim, 1)

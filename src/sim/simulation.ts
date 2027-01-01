@@ -136,11 +136,11 @@ export class Simulation {
     for (const p of crowd.list) {
       if (p.car >= 0 || !p.alive) { this.carry(p, dt); continue }
       if (p.slow && (p.id + this.steps) % 4) continue
-      if (p.id % TURNS_A_ROUND === round) {
+      if (p.id % TURNS_A_ROUND === round && !p.held) {
         if (p === chase?.man) chase.think(); else if (p.armed) this.armed.think(p); else this.life.think(p)
         if (p.visible) { p.road = p.zebra < 0 && !p.outer && this.town.world.ground.layer(p.x, p.z) === 'asphalt'; crowd.steer(p) }
       }
-      if (p.visible && p.car < 0 && !(p === chase?.man && chase.held)) crowd.move(p, p.slow ? dt * 4 : dt)
+      if (p.visible && p.car < 0 && !p.held) crowd.move(p, p.slow ? dt * 4 : dt)
     }
     const { watched } = traffic, { drone } = this
     watched[0] = drone.target[0]; watched[1] = drone.target[2]; watched[2] = Math.min(260, drone.height * 1.6 + 25)

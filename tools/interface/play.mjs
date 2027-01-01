@@ -67,15 +67,15 @@ if (process.argv[3] === 'visitor') {
   await browser.close(); server.close(); process.exit(0)
 }
 if (process.argv[3] === 'still') {
-  // the still picture and the living one behind it, without the words: both are compared outside. Level 1, then three later ones for who has won those before
-  for (const [n, kept] of [[1, '{}'], [3, '{"light":1,"rush":3}'], [8, '{"light":1,"rush":3,"market":7,"blackout":1,"getaway":1,"walk":1,"doors":1}'], [10, '{"light":1,"rush":3,"market":7,"blackout":1,"getaway":1,"walk":1,"doors":1,"stop":1,"dust":1}']]) {
-    await page.goto(`http://127.0.0.1:${server.address().port}/?debug=1`); await page.evaluate((v) => localStorage.setItem('pid.stars', v), kept); await page.reload()
+  // the still picture and the living one behind it, without the words: both are compared outside. The first level, and later ones for who has won those before
+  for (const n of [1, 5, 11, 20]) {
+    await page.goto(`http://127.0.0.1:${server.address().port}/?debug=1`); await page.evaluate((k) => localStorage.setItem('pid.stars', JSON.stringify(Object.fromEntries(window.LEVELS.slice(0, k - 1).map((id) => [id, 1])))), n); await page.reload()
     await page.addStyleTag({ content: '#hud, #record, #quiet { display: none !important }' })
     await page.waitForFunction(() => document.querySelector('#still img')?.complete && window.__pid); const name = await page.evaluate(() => document.querySelector('#still img').currentSrc.split('/').pop())
     // the game is stopped in the very moment in which the still picture begins to go
     await page.evaluate(() => { const s = document.querySelector('#still'); new MutationObserver(() => window.__pid.freeze()).observe(s, { attributes: true }) }); await page.screenshot({ path: `${process.env.OUT}/still-${tag}-${n}-a.png` })
     await page.waitForFunction(() => !document.querySelector('#still'), null, { timeout: 20000 }); await page.waitForTimeout(300)
-    await page.screenshot({ path: `${process.env.OUT}/still-${tag}-${n}-b.png` }); log(`kept ${kept}: level ${await page.evaluate(() => window.__pid.state().mission.number)}, picture ${name}`)
+    await page.screenshot({ path: `${process.env.OUT}/still-${tag}-${n}-b.png` }); log(`${n - 1} won: level ${await page.evaluate(() => window.__pid.state().mission.number)}, picture ${name}`)
   }
   await browser.close(); server.close(); process.exit(0)
 }

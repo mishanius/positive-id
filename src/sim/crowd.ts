@@ -27,6 +27,8 @@ export interface Person {
   blends: boolean
   /** false inside a building or behind the glass of a car */
   visible: boolean
+  /** he gets into a car or out of it: then the car moves him */
+  held: boolean
   clip: number; phase: number
 
   // moving: the point he steers to, how fast he wants to go (0: he stands), and what he turns to while standing
@@ -154,7 +156,7 @@ export class Crowd {
     if (!kinds.length) kinds = able((a) => a.armed || !armed)
     const p: Person = {
       id, x, y: this.world.ground.height(x, z), z, heading: rng.range(-3.1, 3.1), speed: 0, seed: rng.next(), avatar: rng.pick(kinds.length ? kinds : [0]), prop: 0,
-      armed, alive: true, blends: false, visible: true, clip: CLIP.idle, phase: rng.range(0, 5),
+      armed, alive: true, blends: false, visible: true, held: false, clip: CLIP.idle, phase: rng.range(0, 5),
       tx: x, tz: z, want: 0, face: NaN, way: 0, pace: 0, sx: 0, sz: 0, floor: 0, wall: true, comfort: armed ? rng.range(1.18, 1.4) : clamp(1.32 + (rng.next() + rng.next() + rng.next() - 1.5) * 0.36, 1, 1.6), side: rng.range(0.25, 0.75),
       path: [], leg: 0, end: false, endX: 0, endZ: 0, ax: x, az: z, bx: x, bz: z, kind: 0, zebra: -1, crossing: false, waited: 0, road: false,
       doing: 'stand', until: 0, goal: 0, goalIndex: -1, home: -1, circle: 1, speaks: false, outer: false, slow: false, mate: -1, car: -1, place: -1, hurries: 0, stuck: 0, rested: 0,

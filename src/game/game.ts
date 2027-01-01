@@ -8,6 +8,7 @@ import { DEADLY, Simulation, STEP, type Town } from '../sim/simulation.ts'
 import type { Sizes } from '../sim/sizes.ts'
 import { MISSIONS, wave } from './missions.ts'
 import { Danger } from './danger.ts'
+import { Forecast } from './forecast.ts'
 import { Progress } from './progress.ts'
 import { Pursuit } from './pursuit.ts'
 import { type Area, Reports } from './reports.ts'
@@ -65,6 +66,7 @@ export class Game {
   private pending: { at: number; text: string; tone: Tone }[] = []
   private reports: Reports | null = null
   private danger!: Danger
+  private forecast!: Forecast
   /** until when the button stays, so that it does not flicker; when somebody was last in danger; and whether something was locked a moment ago */
   private offered = -1; private alarm = -9; private held = false
   /** the laser is on its way to somewhere else until then, and the circle with it */
@@ -123,7 +125,8 @@ export class Game {
 
   private reset(armed: number): void {
     const h = this.hud
-    this.danger = new Danger(this.sim, !!MISSIONS[h.mission.number - 1]?.lucky); this.offered = this.away = -1; this.alarm = -9; this.held = false; h.steer = h.steered = h.nobody = false
+    this.forecast = new Forecast(this.sim); delete h.hides
+    this.danger = new Danger(this.sim); this.offered = this.away = -1; this.alarm = -9; this.held = false; h.steer = h.steered = h.nobody = false
     this.age = this.seconds = this.shots = this.hits = this.armedKilled = 0
     this.ending = this.rest = -1; this.pending = []; this.confirmed.clear(); this.lockWas = 'off'
     this.pursuit = null; this.chased = this.caught = false; this.calm = 0; this.struck = 9; delete h.chase; delete h.moment; this.bus = -1; this.glimpse = -9; this.told.clear()
@@ -252,6 +255,7 @@ export class Game {
   /** Somebody would die who should not: as long as there is time, the laser can be moved away. Who drags it away himself has done the same. */
   private care(own: boolean): void {
     const h = this.hud, { danger, sim: { missile, drone, steps, time } } = this
+    if (steps % 6 === 0) { this.forecast.step(0.1); if (this.forecast.hides) h.hides = true; else delete h.hides }
     if (steps % 6 === 0) { danger.look(); this.sure = danger.unarmed > 0 ? this.sure + 1 : 0 }
     // nobody knows early what people will do: the button comes when there are six seconds left, and not for a guess of a moment
     if (danger.unarmed > 0) { this.alarm = time; if (missile.active && missile.tgo < 6 && this.sure > 4 && time > this.away) this.offered = time + 1 }

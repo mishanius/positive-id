@@ -74,5 +74,6 @@
 
   "bus":      ["pilot", "calm, friendly", "The bus is gone. Who is still there?"],
   "twins":    ["pilot", "quick, focused", "Two cars now. Stay on the right one."],
-  "silence":  ["control", "calm, low voice", "Camera, in one minute I go silent. Remember where they are."]
+  "silence":  ["control", "calm, low voice", "Camera, in one minute I go silent. Remember where they are."],
+  "hides":    ["pilot", "calm, matter-of-fact", "Wait. A house will hide him."]
 }

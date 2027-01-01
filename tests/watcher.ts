@@ -58,7 +58,7 @@ export function watch(level: number, seed: number): Played {
     } else if (who) {
       looked += STEP
       const mine = drone.mark && (drone.mark.kind === 'car' ? who.car === drone.mark.id : drone.mark.id === who.id)
-      if (h.confirmed && mine && (!h.danger?.unarmed || (waits += STEP) > 15)) { game.fire(); who = null; state = 'choose' } else if (!mine || looked > 25) { who = null; state = 'choose'; c.lock = !!drone.mark; c.zoom = drone.short / 3.5; busy = 0.9 }
+      if (h.confirmed && mine && ((!h.danger?.unarmed && !h.hides) || (waits += STEP) > 15)) { game.fire(); who = null; state = 'choose' } else if (!mine || looked > 25) { who = null; state = 'choose'; c.lock = !!drone.mark; c.zoom = drone.short / 3.5; busy = 0.9 }
     }
     game.step(); sim.events.length = 0
   }

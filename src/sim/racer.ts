@@ -26,8 +26,6 @@ export class Racer {
   twin: Racer | null = null; apart = false
   /** how many times he still stops under trees, and how many times he turns round in the street and comes back */
   naps = 0; backs = 0
-  /** how often nothing but pushing through was left */
-  forced = 0
   /** he stays in the open: for the first chase, in which the missile has to find him */
   open = false
   private traffic: Traffic
@@ -91,7 +89,7 @@ export class Racer {
     if (this.front < 7) a = Math.min(a, (this.theirs - v) * 1.5 + (this.front - 1.2) * 1.5)
     if (gap < 0.5 && speed < 0.5) {
       // everything is full: after a moment he squeezes through somehow
-      if (this.stands > 2.5) { this.forced++; return v < 2.5 ? 2 : 0 }
+      if (this.stands > 2.5) return v < 2.5 ? 2 : 0
       return -6
     }
     return a
@@ -188,6 +186,9 @@ export class Racer {
       if (ahead < -2 && Math.cos(o.heading - c.heading) > 0) continue // behind him
       // who hears him pulls over
       for (let i = 0; i < LOOKS; i += 2) if (flat(o.x - this.x[i], o.z - this.z[i]) < 6.5 && i * EVERY < HEARD) { traffic.makeRoom(o, c); break }
+      // whoever is right in front of the bonnet, on whatever lane
+      const right = -ox * k + oz * s, near = ahead - (o.length + c.length) / 2 - (o.racer ? 1.5 : 0)
+      if (ahead > 0 && Math.abs(right) < (o.width + c.width) / 2 && Math.cos(o.heading - c.heading) > 0.5 && near < this.front) { this.front = near; this.theirs = o.speed }
       const same = o.lane === c.lane || c.route.includes(o.lane)
       // on his own lanes a car goes on along them, so only its speed along the way counts
       if (same && o.mode === 'drive') this.follows(o, v)
@@ -201,7 +202,7 @@ export class Racer {
     let far = o.s - c.s
     if (o.lane !== c.lane) { far += ways[c.lane].length; for (const id of c.route) { if (id === o.lane) break; far += ways[id].length } }
     if (far < 0) return
-    const wide = (o.width + c.width) / 2 + this.gap, near = far - (o.length + c.length) / 2
+    const wide = (o.width + c.width) / 2 + this.gap, near = far - (o.length + c.length) / 2 - (o.racer ? 3 : 0) // two in a hurry keep a little more room
     if (Math.abs(o.side - c.side) < wide - this.gap && near < this.front) { this.front = near; this.theirs = o.speed }
     for (let i = 0; i < LOOKS; i++) {
       const at = i * EVERY, there = far + o.speed * Math.min(at / Math.max(v, 4), 4)

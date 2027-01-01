@@ -48,10 +48,10 @@ for (const [way, width, height] of SHAPES) {
     // the same start as the page makes: the number of the level is its seed, and the clock stands at nought
     await page.evaluate((level) => { const g = window.__pid; g.freeze(); g.start(level, level) }, i + 1)
     let png = null, same = 0
-    // the light, the heat and the nearest walls come over some pictures: until two in a row are alike, but for the single dots that always sparkle
+    // the light, the heat and the nearest walls come over some pictures: until two in a row are alike, but for the dots that always sparkle (about one percent of the file)
     for (let k = 0; k < 14 && same < 2; k++) {
       await page.waitForTimeout(500); await page.evaluate(() => window.__pid.picture())
-      const next = await page.screenshot(); same = png && Math.abs(next.length - png.length) < png.length * 0.005 ? same + 1 : 0; png = next
+      const next = await page.screenshot(); same = png && Math.abs(next.length - png.length) < png.length * 0.013 ? same + 1 : 0; png = next
     }
     const made = await squeeze(png)
     if (!made) { missing.push(`${way}-${id}`); console.log(`LEVEL ${id} HAS NO PICTURE ${way}`); continue }

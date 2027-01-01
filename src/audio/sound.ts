@@ -5,6 +5,8 @@ import { TABLE, VERSION, type SoundName } from './table.ts'
 /** How loud the effects are against the voices, which are at 1. */
 const LEVEL: Partial<Record<SoundName, number>> = { lock: 0.16, laser: 0.2, film: 0.24, press: 0.2, launch: 0.42, impact: 0.85 }
 const ENGINE = 0.16
+/** a line that is said only once in the whole game, and where the phone keeps that it was said */
+const ONCE: SoundName = 'hides', KEY = 'pid.told'
 /** everything together: enough for the small speaker of a phone */
 const MASTER = 1.5
 
@@ -28,8 +30,10 @@ export class Sound {
   /** the line said last, for every group of lines: no line comes twice in a row */
   private last = new Map<string, SoundName>()
   private quiet = 0
+  private told = false
 
   constructor() {
+    try { this.told = localStorage.getItem(KEY) !== null } catch { /* no storage: then once for every visit */ }
     // a soft click for every button of the menus; the capture phase sees them all, whatever they do with the event
     addEventListener('click', (e) => { this.unlock(); if ((e.target as Element | null)?.closest?.('.menu button, .menu label')) this.play('press') }, true)
     // after a call or in another tab the system stops the sound: the next touch brings it back
@@ -78,7 +82,7 @@ export class Sound {
   update(state: HudState, events: GameEvent[], dt: number): void {
     const { say, play } = this.radio.listen(state, events, dt)
     const c = this.context
-    for (const q of say) this.waiting.push({ ...q, late: -q.after })
+    for (const q of say) if (!this.told || q.lines[0] !== ONCE) this.waiting.push({ ...q, late: -q.after })
     // what is asked for waits its turn, also for the first touch, before which a page is silent
     for (const q of this.waiting) q.late += dt
     this.waiting = this.waiting.filter((q) => q.late <= q.patience)
@@ -102,6 +106,7 @@ export class Sound {
     const key = next.lines[0], choice = next.lines.length > 1 ? next.lines.filter((l) => l !== this.last.get(key)) : next.lines
     const line = choice[Math.floor(Math.random() * choice.length)]
     this.last.set(key, line)
+    if (line === ONCE) { this.told = true; try { localStorage.setItem(KEY, line) } catch { /* the same */ } }
     const length = TABLE[line][1]
     const source = this.start(line, this.voice, 0.95, this.talking ? 0.12 : 0.02)
     this.talking = { source, rank: next.rank, until: now + length + 0.15 }

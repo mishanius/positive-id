@@ -25,7 +25,7 @@ const cue = (rank: Cue['rank'], lines: SoundName[], after = 0, patience = 1.2): 
  * The controller speaks about the mission, the pilot beside you about the camera and the flight. Both stay calm and are never in the way.
  */
 export class Radio {
-  private seen = { moment: '', steer: false, steered: false, phase: '', mission: 0, mode: '', lock: 'off', blocked: false, flying: false, left: 0, armed: 0, killed: 0, time: 0, heading: 0 }
+  private seen = { moment: '', hides: false, steer: false, steered: false, phase: '', mission: 0, mode: '', lock: 'off', blocked: false, flying: false, left: 0, armed: 0, killed: 0, time: 0, heading: 0 }
   /** what the last missile did, collected for a moment before anybody speaks about it */
   private blast: { armed: number; unarmed: number; car: boolean; /** the laser was moved away on purpose */ moved: boolean; wait: number } | null = null
   private announced = false
@@ -71,13 +71,14 @@ export class Radio {
       if (!s.chase) this.areas(s, dt, say)
       // a moment of this level, told once by the line that has its name
       if (s.moment && s.moment !== w.moment) say.push(cue(2, [s.moment], 0.2, 3))
+      if (s.hides && !w.hides) say.push(cue(2, ['hides'], 0.1, 1))
       if (fresh('WAVE')) say.push(cue(1, ['wave'], 0.2, 4))
       if (w.phase === 'playing') {
         for (const [at, line] of [[120, 'fuel2'], [60, 'fuel1']] as const) if (w.time > at && s.mission.timeLeft <= at) say.push(cue(1, [line], 0, 6))
         this.turn(s, dt, say)
       }
     }
-    Object.assign(w, { moment: s.moment ?? '', steer: !!s.steer, steered: !!s.steered, phase: s.phase, mission: s.mission.number, mode: s.mode, lock: s.lock.state, blocked: s.laser.blocked, flying: s.missiles.inFlight, left: s.missiles.left, armed: s.armed.left, killed: s.unarmedKilled, time: s.mission.timeLeft, heading: s.drone.heading })
+    Object.assign(w, { moment: s.moment ?? '', hides: !!s.hides, steer: !!s.steer, steered: !!s.steered, phase: s.phase, mission: s.mission.number, mode: s.mode, lock: s.lock.state, blocked: s.laser.blocked, flying: s.missiles.inFlight, left: s.missiles.left, armed: s.armed.left, killed: s.unarmedKilled, time: s.mission.timeLeft, heading: s.drone.heading })
     return { say, play }
   }
 

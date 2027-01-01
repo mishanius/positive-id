@@ -1,5 +1,6 @@
 import type { Vec3 } from '../contracts.ts'
 import { CLIP, type Crowd, type Person, PROP } from './crowd.ts'
+import { AtDoor, beside, WITH_DOOR } from './door.ts'
 import type { Life } from './life.ts'
 import type { Rng } from './math.ts'
 import { type Restless, Runner } from './runner.ts'
@@ -22,6 +23,8 @@ export interface Band {
   pairs?: number
   /** pickups with two men standing in the bed, and cars like any other with two men inside */
   pickups: number; cars: number
+  /** the first car stands at the kerb in the beginning, and after a few seconds two men get out */
+  parks?: boolean
   /** 0: they walk in the open and show their weapons; 1: they also hide under trees and in doorways, meet, and run for cover */
   skill: 0 | 1
   /** metres around the middle of the mission in which they stay */
@@ -38,6 +41,8 @@ interface Ride {
   next: number; until: number; side: number; shown: number
   /** when it stops next to let them out; when they are out they come back at `back` */
   stop: number; out: boolean; back: number
+  /** the driver, while he gets out or in */
+  gate: AtDoor | null
 }
 
 /** how the first runners are: they stay at a wall for long, and never go into a house */
@@ -150,17 +155,28 @@ export class Armed {
       if (!waits && p.prop === PROP.rifleBag) this.star ??= p
     }
     for (let i = 0; i < band.pickups + band.cars; i++) {
-      const open = i < band.pickups, car = this.traffic.create(open ? KIND.pickup : rng.pick([KIND.sedan, KIND.suv, KIND.suv]))
+      const open = i < band.pickups, car = this.traffic.create(open ? KIND.pickup : KIND.sedan)
+      if (!open) car.door = 0
       car.armed = true; car.keen = 0.82; car.polite = true
-      if (!this.traffic.drop(car, (lane) => this.inArea(lane))) this.traffic.drop(car)
+      const waits = !!band.parks && !open && i === band.pickups && this.traffic.drop(car, (lane) => this.inArea(lane) && this.canStop(lane))
+      if (!waits && !this.traffic.drop(car, (lane) => this.inArea(lane))) this.traffic.drop(car)
       const men = [this.arm(car.x, car.z), this.arm(car.x, car.z)]
       const windows = this.places(car, 'window'), beds = this.places(car, 'bed')
       men.forEach((p, k) => {
         this.enter(p, car)
         if (open) { p.place = beds[k % beds.length] ?? -1; p.visible = true; p.prop = k ? PROP.rifle : rng.pick([PROP.rifle, PROP.machinegun]) } else p.prop = PROP.rifle
       })
-      this.rides.push({ car, men, open: open || !windows.length, next: rng.range(5, 14), until: 0, side: 0, shown: 0, stop: rng.range(35, 70), out: false, back: 0 })
+      this.rides.push({ car, men, open: open || !windows.length, next: rng.range(5, 14), until: 0, side: 0, shown: 0, stop: waits ? this.time + 6 : rng.range(35, 70), out: false, back: 0, gate: null })
+      if (waits) { car.speed = 0; car.halt = this.time + 60; this.star = men[0] }
     }
+  }
+
+  /** A street in which a car can stand for a while, and people can walk away from it. */
+  private canStop(lane: number): boolean {
+    const { lanes } = this.traffic, w = lanes.ways[lane]
+    if (w.kind !== 'lane' || w.length < 70 || w.zebras.length) return false
+    lanes.at(lane, w.length / 2)
+    return this.sees(lanes.x, lanes.z) && this.close(lanes.x, lanes.z, 50).length > 5
   }
 
   private inArea(lane: number): boolean {
@@ -341,7 +357,7 @@ export class Armed {
       p.visible = false; p.doing = 'inside'; p.until = now + rng.range(7, 18)
     } else if (p.goal === CAR) {
       const ride = this.rides.find((r) => r.men.includes(p))
-      if (ride && ride.car.mode !== 'wreck' && flat(ride.car.x - p.x, ride.car.z - p.z) < 5) this.enter(p, ride.car)
+      if (ride && ride.car.mode !== 'wreck' && flat(ride.car.x - p.x, ride.car.z - p.z) < 5) { if (p === ride.men[0] && !ride.gate && WITH_DOOR.includes(ride.car.kind) && !ride.open) ride.gate = new AtDoor(this.crowd, p, ride.car, 'in'); else this.enter(p, ride.car) }
       else this.patrol(p)
     } else if (rng.chance(this.band.skill ? 0.5 : 0.95)) this.lookRound(p, 'look')
     else this.choose(p)
@@ -400,13 +416,21 @@ export class Armed {
 
   step(dt: number): void {
     this.time += dt
-    for (const r of this.rides) if (r.car.mode === 'drive') this.ride(r)
+    for (const r of this.rides) { if (r.gate?.step(dt)) this.through(r, r.gate); if (r.car.mode === 'drive') this.ride(r) }
+  }
+
+  /** The driver stands beside his car now, or sits in it. */
+  private through(r: Ride, { man: p, way }: AtDoor): void {
+    r.gate = null
+    if (!p.alive || r.car.mode === 'wreck') return
+    if (way === 'in') this.enter(p, r.car); else this.patrol(p)
   }
 
   private ride(r: Ride): void {
     const { rng } = this, now = this.time, { car } = r, men = r.men.filter((p) => p.alive)
     if (Math.floor(now * 60) % 60 === 0) for (const p of men) if (p.car >= 0) this.hidden.set(p.id, p.visible && this.views(p.x, p.z, p.y + 1, 2) > 0 ? 0 : (this.hidden.get(p.id) ?? 0) + 1)
     if (!men.length) { this.traffic.hurdles.splice(0, this.traffic.hurdles.length, ...this.traffic.hurdles.filter((h) => h !== car)); car.halt = Math.min(car.halt, now); car.keen = 1.1; return }
+    if (r.gate) { car.halt = now + 1; return }
     if (r.out) {
       if (now > r.back) for (const p of men) if (p.car < 0 && p.goal !== CAR) this.callBack(p, car)
       const back = men.filter((p) => p.car === car.id)
@@ -462,6 +486,8 @@ export class Armed {
     const goal = rng.pick(goals)
     men.forEach((p, i) => {
       this.life.leaveCar(p, x - s * (i * 1.3 - 0.4), z - k * (i * 1.3 - 0.4))
+      // the driver gets out on his own side, and one sees how
+      if (p === r.men[0] && WITH_DOOR.includes(car.kind)) { r.gate = new AtDoor(this.crowd, p, car, 'out'); return }
       p.side = 0.2 + i * 0.7
       if (!this.go(p, goal, PATROL)) this.patrol(p)
     })
@@ -471,7 +497,7 @@ export class Armed {
   }
 
   private callBack(p: Person, car: Car): void {
-    const s = Math.sin(car.heading), k = Math.cos(car.heading), right = car.width / 2 + 0.5, x = car.x - k * right, z = car.z + s * right
+    const driver = this.rides.some((r) => r.men[0] === p) && WITH_DOOR.includes(car.kind), [x, z] = driver ? beside(car, 1.5, -0.4) : beside(car, -car.width / 2 - 0.5, 0)
     if (!this.go(p, this.walks.nearest(x, z, 16), CAR, x, z)) p.goal = PATROL
   }
 
@@ -481,7 +507,7 @@ export class Armed {
     const { rng } = this
     for (const p of this.men) {
       const d = flat(p.x - x, p.z - z)
-      if (!p.alive || p.car >= 0 || !p.visible || d > 150 || p.blends || this.runner.has(p)) continue
+      if (!p.alive || p.car >= 0 || !p.visible || d > 150 || p.blends || p.held || this.runner.has(p)) continue
       if (this.band.skill) this.takeCover(p)
       else if (p.doing === 'walk') { this.lookRound(p, 'look'); p.face = Math.atan2(x - p.x, z - p.z); p.until = this.time + rng.range(2, 4) }
     }

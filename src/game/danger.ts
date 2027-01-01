@@ -24,10 +24,8 @@ export class Danger {
   private then: [x: number, z: number] = [0, 0]
   /** who was found inside last time, without those in cars */
   private found: Person[] = []
-  /** passers-by keep away by chance */
-  private lucky: boolean
 
-  constructor(sim: Simulation, lucky: boolean) { this.sim = sim; this.lucky = lucky }
+  constructor(sim: Simulation) { this.sim = sim }
 
   look(): void {
     const { drone, crowd, traffic, missile, spot } = this.sim, { at } = this
@@ -40,8 +38,8 @@ export class Danger {
     this.tx = at[0]; this.tz = at[2]
     if (p && !c) { crowd.later(p, left, this.then); [this.tx, this.tz] = this.then }
     this.unarmed = this.count(at[0], at[2], left, p, c?.id ?? -1)
-    // who would walk into it stops for a moment before, and looks at his phone
-    if (this.lucky && missile.active) for (const q of this.found) {
+    // a little luck for whoever has been careful: who would walk into it stops for a moment before, and looks at his phone
+    if (missile.active) for (const q of this.found) {
       if (q.doing !== 'walk' || q.road || q.zebra >= 0 || q.mate >= 0 || Math.min(flat(q.x - this.tx, q.z - this.tz), flat(q.x - at[0], q.z - at[2])) < ROOM + 1.5) continue
       this.sim.life.pause(q, left + 1 + (q.id % 3)); this.unarmed--
     }

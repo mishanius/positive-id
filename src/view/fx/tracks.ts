@@ -90,7 +90,8 @@ export class Tracks {
       const heading = t.heading[i]!, turned = heading - cars[o]!, turn = turned - Math.round(turned / (2 * Math.PI)) * 2 * Math.PI, was = cars[o + 1]!
       cars[o] = heading; cars[o + 1] = v
       // the first picture of this car, or it was put somewhere else
-      if (Number.isNaN(turned) || t.wrecked[i]) { cars[o + 2] = cars[o + 3] = cars[o + 4] = 0; continue }
+      if (Number.isNaN(turned)) { cars[o + 2] = cars[o + 3] = cars[o + 4] = 0; continue }
+      const wreck = t.wrecked[i]! > 0
       const aside = (cars[o + 2]! += ((Math.abs(turn) * v) / dt - cars[o + 2]!) * k), brake = (cars[o + 3]! += ((was - v) / dt - cars[o + 3]!) * k), x = t.x[i]!, y = t.y[i]!, z = t.z[i]!, s = Math.sin(heading), c = Math.cos(heading)
       if (v < 0.1) cars[o + 4]! += dt
       else if (cars[o + 4]! > 0) {
@@ -99,7 +100,8 @@ export class Tracks {
         if (cars[o + 4]! > STOOD && warm > 0.02) { this.patches.add(x, y, z, heading, 0.75, 1.9, 0.5, 1.2 + 1.6 * warm, time); this.patches.add(x + s * 1.45, y, z + c * 1.45, heading, 0.55, 0.55, 0.5, 2 + 5 * warm, time) }
         cars[o + 4] = 0
       }
-      const both = smoothstep(brake, ...BRAKES), side = v < 2 ? 0 : smoothstep(aside, ...ASIDE)
+      // a burning wreck drags its rims over the street until it stands
+      const both = wreck ? 1 : smoothstep(brake, ...BRAKES), side = v < 2 ? 0 : smoothstep(aside, ...ASIDE)
       for (let w = 0; w < 4; w++) {
         // in a bend the back breaks out, and its weight lies on the outer wheel; under the brakes all four stand still
         const p = i * 8 + w * 2, ahead = w < 2 ? -AXLE : AXLE, left = w & 1 ? SIDE : -SIDE, wx = x + c * left + s * ahead, wz = z - s * left + c * ahead, ax = open[p]!, az = open[p + 1]!, on = w < 2 ? Math.max(side * (turn > 0 === !!(w & 1) ? 0.4 : 1), both) : both
@@ -107,7 +109,7 @@ export class Tracks {
         if (Number.isNaN(ax)) { open[p] = wx; open[p + 1] = wz; continue }
         const long = Math.hypot(wx - ax, wz - az)
         if (long < PIECE) continue
-        if (long < 4) { this.marks.add((ax + wx) / 2, y, (az + wz) / 2, Math.atan2(wx - ax, wz - az), 0.1, long / 2, 0.05, 0.62 * on, time); if (w < 2) slips(wx, y, wz, on, i) }
+        if (long < 4) { this.marks.add((ax + wx) / 2, y, (az + wz) / 2, Math.atan2(wx - ax, wz - az), 0.1, long / 2, 0.05, 0.62 * on, time); if (w < 2 && !wreck) slips(wx, y, wz, on, i) }
         open[p] = wx; open[p + 1] = wz
       }
     }

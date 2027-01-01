@@ -7,7 +7,7 @@ import { KIND } from '../src/sim/traffic.ts'
 import { whole } from '../src/world/read.ts'
 import { MISSIONS } from '../src/game/missions.ts'
 import { makeCity } from './city.ts'
-import { models, small, town } from './town.ts'
+import { level, models, small, town } from './town.ts'
 
 const zoom = (game: Game): number => WIDE / game.sim.drone.short
 const run = (game: Game, seconds: number): void => { for (let i = Math.round(seconds * 60); i > 0; i--) game.step() }
@@ -129,4 +129,31 @@ test('who drags the laser away himself has done the same', () => {
   Object.assign(q, { x: p.x + 2, z: p.z, doing: 'phone', until: 1e9, want: 0, path: [] }); run(game, 0.9); assert.equal(game.hud.steer, true)
   for (let i = 0; i < 20; i++) { Object.assign(game.control, { drag: true, fromX: 0, fromY: 0, toX: 0.03, toY: 0.02 }); game.step() }
   assert.equal(game.hud.steered, true); run(game, 5.5); assert.ok(q.alive); assert.equal(game.hud.unarmedKilled, 0)
+})
+
+test('the game says ten seconds ahead that a house will hide the locked man, about everybody, and whoever waits then seldom misses', () => {
+  let shots = 0, missed = 0, told = 0, unarmed = 0
+  for (const mission of [level('market'), level('doors')]) for (let seed = 1; seed <= 5; seed++) {
+    const game = begin(town, mission, seed), { sim } = game, { drone, crowd } = sim
+    game.control.panX = 1e-5; run(game, 10 + seed * 2)
+    for (let round = 0; round < 4 && game.hud.phase === 'playing'; round++, run(game, 7)) {
+      // somebody unarmed gets the same warning: otherwise it would say who is armed
+      for (const list of [crowd.list.filter((q) => !q.armed && !q.outer).slice(round * 7, round * 7 + 7), sim.armed.men]) {
+        const p = list.find((q) => { if (!q.alive || !q.visible || q.car >= 0) return false; drone.pose({ x: q.x, z: q.z, short: 0.5 }); return !town.world.between(q.x, q.y + 1.2, q.z, ...drone.position, false) })
+        if (!p) continue
+        drone.pose({ x: p.x, z: p.z, short: 0.5 }); game.step(); game.control.tap = true; game.control.tapX = game.control.tapY = 0; run(game, 0.6)
+        if (!p.armed) { if (game.hud.hides) unarmed++; continue }
+        if (game.hud.hides) told++
+        for (let i = 0; i < 60 * 25 && drone.mark && (game.hud.hides || drone.blockedFor > 0); i++) game.step()
+        if (drone.mark?.id !== p.id || drone.mark.kind !== 'person') continue
+        game.hud.missiles.left = 9; game.fire(); run(game, 0.1)
+        // the radio has just broken in: no missile starts then
+        if (!sim.missile.active) continue
+        assert.equal(game.hud.hides, undefined, 'not while a missile flies'); run(game, 10.4)
+        shots++; if (p.alive) missed++
+      }
+    }
+  }
+  console.log(`a house will hide him: said about ${told} armed and ${unarmed} unarmed people; ${missed} of ${shots} shots of somebody who waits miss`)
+  assert.ok(told > 2 && unarmed > 2 && shots > 20 && missed / shots < 0.06)
 })

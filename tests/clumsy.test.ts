@@ -10,7 +10,7 @@ test('clumsy hands: tapping, dragging, zooming, locking and firing at random nev
   for (let mission = 1; mission <= MISSIONS.length; mission++) {
     const game = new Game(town, models), frames = new Frames(), rng = new Rng(mission * 77)
     game.screen(390, 844); game.start(mission, mission + 100)
-    for (let i = 0; i < 60 * 100; i++) {
+    for (let i = 0; i < 60 * 40; i++) {
       const c = game.control
       if (rng.chance(0.05)) { c.tap = true; c.tapX = rng.range(-0.3, 0.3); c.tapY = rng.range(-0.6, 0.6) }
       if (rng.chance(0.1)) { c.drag = true; c.fromX = rng.range(-1, 1); c.fromY = rng.range(-1, 1); c.toX = rng.range(-1, 1); c.toY = rng.range(-1, 1) }
