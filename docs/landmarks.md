@@ -58,7 +58,7 @@ All numbers, place by place, are in `tools/survey/facts.json`: `beach`, `beach_k
 | House (number in the map) | Middle | Floors, height | Looks |
 |---|---|---|---|
 | Twin towers (50, 56) | (367, 479), (325, 438) | 40, 148 m | 35 x 30 m; from the air finished: **dark blue-grey glass** from foot to top (`#3a445b` to `#6f7384`), smooth, no balconies to be seen, flat clean top; both on one podium of 3 to 4 floors with a round ramp |
-| Tallest single (33) | (230, 562) | 41, 141 m | 32 x 30 m; white to light grey (`#b4bac6`), a level band of balconies with solid rails on every floor, dark windows between (`#3e485d`), flat top with a small box; podium of 2 to 3 floors |
+| Tallest single (33) | (238, 541), at the northern end of its podium, turned by 41 degrees | 41, 141 m | 33 x 30 m; white to light grey (`#b4bac6`), a level band of balconies with solid rails on every floor, dark windows between (`#3e485d`), flat top with a small box; podium of 2 to 3 floors |
 | Pair by the hall (36, 30) | (118, 559), (68, 572) | 17, 61 m | 36 x 29 m; cream stone (`#d8ceb6`), **upright ribs over the full height,** dark windows deep between them, at the top a large **round arch with a fan window** on each side; flat roof behind it; a small round garden at the foot |
 | Office tower (19) | (148, 609) | 14, 50 m | beige stone (`#d7cdbe`), a round tower of glass on slanting columns beside it |
 | Tower in the north (317) | (480, -494) | 24, 86 m | white, rounded corners with balconies going round |

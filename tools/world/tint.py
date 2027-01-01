@@ -1,12 +1,11 @@
 """The colour of the bare ground, spot by spot, as the real place has it: factors for the colours that the drawing uses. Reads the two pictures from above that the
 survey keeps at home, and a finished map; writes tint.json beside it. Only the tool that bakes the ground reads that.
 
-    .venv/bin/python tint.py FOLDER [PLAN]
+    .venv/bin/python tint.py FOLDER
 
-Each number is a factor times 100 in linear light, red, green, blue, row by row from north to south: the real colour divided by the middle colour that the drawing
-gives to the kind of ground that lies there. PLAN is a folder with the drawing's own view of the square from above, without light and shade: q0.png to q3.png,
-north-west, north-east, south-west, south-east, 700 x 700 m each; without it the middle of the real colours takes its place. Houses with their shadows, crowns
-with theirs, and cars are left out; gaps are filled from the neighbours, and where nobody can know it is 100.
+Each number is a factor times 100 in linear light, red, green, blue, row by row from north to south: the real colour divided by the middle one of the kind of
+ground that lies there. Houses with their shadows, crowns with theirs, and cars are left out; gaps are filled from the neighbours, and where nobody can know it
+is 100.
 
 `scrub`, only for the square: how many per cent of the open ground are covered by low dark plants that the map does not have as bushes of their own.
 """
@@ -29,10 +28,6 @@ LEAST, MOST = 0.55, 1.7     # for a single cell; where a whole stretch is dark, 
 DARK = 0.22
 SKIP = ('water', 'court', 'playground', 'parking')     # have a colour of their own, or cars stand on them: those are like the ground beside them
 LINEAR = np.array([c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in np.arange(256) / 255], np.float32)
-
-
-def hexed(v) -> str:
-    return '#' + ''.join(f'{int(round(255 * min(1, c * 12.92 if c <= 0.0031308 else 1.055 * c ** (1 / 2.4) - 0.055))):02x}' for c in v)
 
 
 def shrink(picture: np.ndarray, half: float, size: float, cell: float) -> np.ndarray:
@@ -110,16 +105,7 @@ def scrub(inner, city: dict, ground: Triangles) -> np.ndarray:
     return 100 * gaussian_filter(spots, 0.6) / np.maximum(gaussian_filter(seen, 0.6), 0.02)
 
 
-def drawn(folder: pathlib.Path) -> np.ndarray:
-    """The view of the square that the drawing makes, as light, one number for every half metre within 692 m."""
-    q = [np.asarray(Image.open(folder / f'q{i}.png').convert('RGB')) for i in range(4)]
-    whole = np.vstack([np.hstack(q[:2]), np.hstack(q[2:])])
-    k = len(whole) // 1400 // 2             # pixels in half a metre
-    light = LINEAR[whole].reshape(len(whole) // k, k, len(whole) // k, k, 3).mean((1, 3))
-    return light[16:-16, 16:-16]
-
-
-def main(folder: pathlib.Path, plan: pathlib.Path | None = None) -> None:
+def main(folder: pathlib.Path) -> None:
     city = json.loads((folder / 'city.json').read_text())
     facts = json.loads((folder / 'facts.json').read_text())
     ground = Triangles(city, (folder / 'ground.bin').read_bytes())
@@ -131,13 +117,6 @@ def main(folder: pathlib.Path, plan: pathlib.Path | None = None) -> None:
     light, kinds = shrink(inner, 690.0, 692.0, 0.5), raster(ground, 692.0, 0.5)
     hidden = covered(city, near_trees, 692.0, 0.5) | ~np.isfinite(light[..., 0])
     middle = {name: np.median(light[(kinds == k) & ~hidden], axis=0) for k, name in enumerate(LAYERS) if name not in SKIP}
-    if plan:
-        game, size = drawn(plan), {name: int(((kinds == k) & ~hidden).sum()) for k, name in enumerate(LAYERS) if name not in SKIP}
-        mine = {name: np.median(game[(kinds == k) & ~hidden], axis=0) for k, name in enumerate(LAYERS) if name not in SKIP}
-        # how much brighter the real picture is as a whole says nothing: that is its sun and its camera
-        sun = np.exp(sum(size[n] * np.log(middle[n] / mine[n]) for n in middle) / sum(size.values()))
-        print('the drawing beside the real place, middle colours in the same light:', {n: f'{hexed(mine[n] * sun)} {hexed(middle[n])} {np.round(middle[n] / mine[n] / sun, 2).tolist()}' for n in middle})
-        middle = {n: mine[n] * sun for n in mine}
     near = measure(light, kinds, hidden, middle, 16)
 
     # the other picture was taken in another light: compare both where they show the same place
@@ -159,4 +138,4 @@ def main(folder: pathlib.Path, plan: pathlib.Path | None = None) -> None:
 
 
 if __name__ == '__main__':
-    main(*map(pathlib.Path, sys.argv[1:3]))
+    main(pathlib.Path(sys.argv[1]))

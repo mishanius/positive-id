@@ -61,7 +61,7 @@ async function main(): Promise<void> {
     const at: Vec3 = [num(q, 'x', x), num(q, 'y', y), num(q, 'z', z)], crowd = crowdOf(city, at[0], at[2], num(q, 'people', 240), bodies)
     // person=1 looks at the first armed man, person=0, 2, 3 … at others
     if (q.has('person')) { const i = num(q, 'person', 1); at[0] = crowd.x[i]!; at[1] = 0.9; at[2] = crowd.z[i]! }
-    view.without = q.get('without') ?? ''; shared.sfSunWide.value = num(q, 'sun', 0.016)
+    view.without = q.get('without') ?? ''; shared.sfSunWide.value = num(q, 'sun', 0.006)
     // shift=7 looks past the same place seven dots to the right: laid over each other, whatever differs would flicker while the camera moves
     const lens = num(q, 'fov', fov), step1 = (num(q, 'shift', 0) * 2 * Math.tan((lens * Math.PI) / 360) * l) / view.stats().height
     at[0] -= Math.cos(a) * step1; at[2] -= Math.sin(a) * step1

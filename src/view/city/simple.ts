@@ -162,9 +162,16 @@ export function wide(w: MeshWriter, d: Design): void {
     w.paint(MAT.plaster, s.wall, 1, d.seed); w.ao = 0.8
     for (let i = 0; i < n; i += 2) { const j = (i + 2) % n, l = Math.hypot(lip[j]! - lip[i]!, lip[j + 1]! - lip[i + 1]!); new Frame(w, lip[j]!, lip[j + 1]!, (lip[i]! - lip[j]!) / l, (lip[i + 1]! - lip[j + 1]!) / l).front(0, d.deck, l, d.b.h, 0, 0.8, 0.4) }
     w.ao = 1
+    // the shade of its south side on the roof: too narrow for the shadow map of a wide picture, so it is painted
+    w.paint(MAT.coping, dim(d)); w.dirt = 0
+    for (let i = 0; i < n; i += 2) {
+      const j = (i + 2) % n, l = Math.hypot(lip[j]! - lip[i]!, lip[j + 1]! - lip[i + 1]!), f = new Frame(w, lip[i]!, lip[i + 1]!, (lip[j]! - lip[i]!) / l, (lip[j + 1]! - lip[i + 1]!) / l, d.deck)
+      if (f.nz > 0.35 && l > 1) f.top(0.3, l - 0.3, -0.85 * (d.b.h - d.deck) * f.nz - 0.1, 0, 0.03)
+    }
   }
   for (const h of plan.heads) {
     const f = new Frame(w, h.ox, h.oz, h.tx, h.tz, d.deck)
+    if (!h.from) { const c = (h.u0 + h.u1) / 2, e = (h.d0 + h.d1) / 2, g = new Frame(w, f.x(c, e), f.z(c, e), 1, 0, d.deck), a = Math.abs(h.tx) * (h.u1 - h.u0) / 2 + Math.abs(h.tz) * (h.d1 - h.d0) / 2, b = Math.abs(h.tz) * (h.u1 - h.u0) / 2 + Math.abs(h.tx) * (h.d1 - h.d0) / 2; w.paint(MAT.coping, dim(d)); w.dirt = 0; g.top(-a * 0.9, a * 0.9, -b - 0.7 * (h.high - h.from), 0, 0.032) }
     w.paint(MAT.plaster, h.paint, 1, d.seed); w.dirt = 0.4; f.block(h.u0, h.u1, h.from, h.high, h.d0, h.d1)
     if (h.windows) { w.paint(MAT.glass, [0.5, 0.5, 0.5], 4, d.seed & 0xffff); w.dirt = 0; f.front(h.u0 + 0.6, h.from + 0.9, h.u1 - 0.6, h.high - 0.6, h.d1 + 0.02); f.back(h.u0 + 0.6, h.from + 0.9, h.u1 - 0.6, h.high - 0.6, h.d0 - 0.02) }
     w.paint(MAT.deck, lidOf(d, h), s.deck, h.lift ? 3 : 1); w.dirt = 0.1; f.top(h.u0 + 0.12, h.u1 - 0.12, h.d0 + 0.12, h.d1 - 0.12, h.high + 0.03)
@@ -217,6 +224,11 @@ export function caster(w: MeshWriter, d: Design, near: boolean): void {
   things(w, d, 1)
 }
 
+/** the roof where no sun comes */
+const dim = (d: Design): RGB => d.style.top.map((v) => v * 0.5) as unknown as RGB
+/** half the width of its shade, and how far it reaches */
+const SHADE: Record<string, [number, number]> = { solar_heater: [1, 1.75], solar_heater_double: [1.25, 1.75], water_tank: [0.62, 1.2], ac_unit_big: [0.66, 1.05], satellite_dish: [0.4, 0.9] }
+
 /** What stands on the roof, in a few faces. rough: 0 for the middle distance, 1 as a shadow, 2 for a whole district */
 export function things(w: MeshWriter, d: Design, rough: 0 | 1 | 2): void {
   w.grime = 1; w.dirt = 0; w.ao = 1; w.warm = 0; w.e2 = 0; w.e3 = 0
@@ -224,6 +236,8 @@ export function things(w: MeshWriter, d: Design, rough: 0 | 1 | 2): void {
     const k = q.scale ?? 1, sin = Math.sin(q.heading), cos = Math.cos(q.heading)
     // d runs to where the thing looks, u to its side
     const f = new Frame(w, q.x, q.z, cos, -sin, q.y), seed = hash(Math.round(q.x * 20), Math.round(q.z * 20))
+    // from far away nothing so small throws a shadow of its own: its shade is painted beside it, to the north, where it always lies
+    if (rough === 2 && !d.tiled && SHADE[q.name]) { const [a, e] = SHADE[q.name]!, g = new Frame(w, q.x, q.z, 1, 0, d.deck); w.paint(MAT.coping, dim(d)); g.top(-a * k, a * k, -e * k - 0.45, 0.15, 0.035) }
     const pole = (r: number, high: number): void => { f.front(-r, 0, r, high, 0); f.right(0, -r, r, 0, high); f.back(-r, 0, r, high, 0); f.left(0, -r, r, 0, high) }
     switch (q.name) {
       case 'solar_heater': case 'solar_heater_double': {
@@ -249,7 +263,7 @@ export function things(w: MeshWriter, d: Design, rough: 0 | 1 | 2): void {
         break
       }
       case 'ac_unit_big':
-        w.paint(MAT.ac, [0.78, 0.78, 0.75], 0, seed & 0xffff); w.warm = 0.8; w.dirt = 0.3
+        w.paint(MAT.ac, rough === 2 ? [0.9, 0.9, 0.88] : [0.84, 0.84, 0.81], 0, seed & 0xffff); w.warm = 0.8; w.dirt = 0.2
         if (rough === 2) { f.top(-0.6 * k, 0.6 * k, -0.45 * k, 0.45 * k, 1.05 * k); f.front(-0.6 * k, 0, 0.6 * k, 1.05 * k, 0.45 * k) } else f.block(-0.6 * k, 0.6 * k, 0.08, 1.05 * k, -0.45 * k, 0.45 * k)
         w.warm = 0; w.dirt = 0
         break

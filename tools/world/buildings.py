@@ -85,8 +85,10 @@ STAGE = shapely.geometry.polygon.orient(Polygon([(-126.0, 51.0), (-167.0, 36.0),
 # the open map has the tallest tower and its shopping floor as one outline; where the tower stands on it was read from its walls and its shadow in the picture
 TALLEST, ITS_BASE = 33, (27, 35)
 TALLEST_FOOT = Polygon([(236.0, -563.0), (260.7, -541.1), (240.8, -518.6), (216.1, -540.5)])
-# two low white houses beside the seats of the theatre that the open map does not have, 3 m high, flat pale roofs
-HUTS = [Polygon([(-124.7, -55.5), (-143.7, -56.5), (-143.3, -64.5), (-124.3, -63.5)]), Polygon([(-84.3, -27.5), (-97.2, -41.4), (-91.7, -46.5), (-78.8, -32.6)])]
+# low white houses with flat roofs that the open map does not have, x and y (north) of their corners, and the height: two beside the seats of the theatre, a
+# clubhouse at the courts in the north
+HUTS = [([(-124.7, -55.5), (-143.7, -56.5), (-143.3, -64.5), (-124.3, -63.5)], 3.2), ([(-84.3, -27.5), (-97.2, -41.4), (-91.7, -46.5), (-78.8, -32.6)], 3.2),
+        ([(202.5, 392.8), (211.0, 402.3), (227.0, 401.3), (226.5, 395.8), (219.0, 388.3), (213.5, 386.8)], 4.0)]
 # the quarter of small houses behind the beach: x, y (north) from and to; tiled roofs come in clusters there
 VILLAS = (-20.0, -60.0, 205.0, 690.0)
 CHOICE = {'tower': [0, 5, 0, 3, 0, 4], 'slab': [1, 2, 1, 4, 3, 1, 6, 2, 0, 4], 'villa': [0, 1, 1, 2, 6], 'public': [1, 0, 2, 3],
@@ -271,7 +273,7 @@ def load() -> list[House]:
     for i, q in zip(ITS_BASE, sorted(rest, key=lambda q: -q.area)):
         in_order[i].stand(q)
     # houses that came later stand behind the last near one; the far ones whose numbers they take go to the very end, all others keep theirs
-    huts, first = [House(p, {'building': 'public', 'building:levels': '1', 'height': '3.2'}, True) for p in HUTS], sum(h.near for h in in_order)
+    huts, first = [House(Polygon(p), {'building': 'public', 'building:levels': '1', 'height': str(high)}, True) for p, high in HUTS], sum(h.near for h in in_order)
     in_order = in_order[:first] + huts + in_order[first + len(huts):] + in_order[first:first + len(huts)]
     out += huts
     for h in out:

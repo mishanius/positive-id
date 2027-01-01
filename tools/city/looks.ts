@@ -35,7 +35,7 @@ const wallPaint = (hex: string, grey = 0.35): RGB => {
 }
 /** the survey's notes on single houses; gates and single arched windows do not count */
 const FRONTS: [RegExp, NonNullable<Look['front']>][] = [
-  [/arched windows/i, 'arches'], [/arcade|arched (storefronts|ground)/i, 'arcade'], [/dark glass from foot to top/i, 'glass'], [/floors turn/i, 'turn'], [/run in waves/i, 'waves'], [/step from floor to floor/i, 'steps'], [/leans out/i, 'lean'], [/level bands of balconies/i, 'level'], [/rounded corner tower with curved/i, 'round'], [/upright ribs|dome crown|stepped crown/i, 'ribs'], [/straight, small box/i, 'sides'],
+  [/arched windows/i, 'arches'], [/arcade|arched ground/i, 'arcade'], [/dark glass from foot to top/i, 'glass'], [/floors turn/i, 'turn'], [/run in waves/i, 'waves'], [/step from floor to floor/i, 'steps'], [/leans out/i, 'lean'], [/level bands of balconies/i, 'level'], [/rounded corner tower with curved/i, 'round'], [/upright ribs|dome crown|stepped crown/i, 'ribs'], [/straight, small box/i, 'sides'],
 ]
 const nearest = (hex: string): number => { const c = paint(hex, 1, 1), d = SHUTTERS.map((s) => Math.hypot(s[0] - c[0], s[1] - c[1], s[2] - c[2])); return d.indexOf(Math.min(...d)) }
 const word = <T extends string>(v: string | undefined, ...known: T[]): T | undefined => known.find((k) => k === v)
@@ -64,7 +64,7 @@ export function looksOf(data: CityData, facts: Facts, reach: number): (Look | nu
     const own = facts.buildings[i]?.roof, [kind, colour] = b.near ? [own && own.sure > 0.5 ? own.kind : '', own?.colour] : (facts.ring?.roofs?.[i] ?? ['', ''])
     if (!kind || !colour) return undefined
     // both are measured on the finished picture: the shader darkens tiles by its pattern and brightens whitewash
-    return b.roof === 'tiled' && kind !== 'tiled' ? undefined : (above(colour).map((v) => dark(Math.min(0.8, v * (b.roof === 'tiled' ? 1.45 : 0.84)))) as unknown as RGB)
+    return b.roof === 'tiled' && kind !== 'tiled' ? undefined : (above(colour).map((v) => dark(Math.min(0.8, v * (b.roof === 'tiled' ? 1.45 : 0.76)))) as unknown as RGB)
   }
   const lend = [...seen].map(([i, l]) => ({ b: data.buildings[i]!, l }))
   return data.buildings.map((b, i) => {

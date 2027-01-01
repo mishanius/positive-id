@@ -45,7 +45,9 @@ const LEVELS: Record<Quality | 'safe', { shadow: number; samples: number; slices
  * The most dots of a picture on a phone, two for each point of the page. Each takes 56 bytes of the chip's memory, and there are 165 MB for everything:
  * so many dots with two samples show more than two thirds of them with four.
  */
-const DOTS = 1.42e6
+const DOTS = 1.2e6
+/** so many dots must one metre have before the shadow of these can be seen: kerbs only from near by, people not in the widest picture, where one is two dots tall */
+const SHADOW_FROM: Record<string, number> = { ground: 10, people: 1.6 }
 
 export class GameView implements View {
   /** single pictures for tests: exposure and contrast settle at once; `without`: leave one part of the light out to see what it does */
@@ -79,9 +81,12 @@ export class GameView implements View {
   private frame = 0
   /** what was drawn last: after a change of camera or hour the new picture settles at once */
   private last = ''
+  /** where the drone was in the last picture, and its lens: nobody flies that far in between, so a mission has begun somewhere else, and that picture too settles at once */
+  private readonly was = new THREE.Vector4()
   private time = 0
   private readonly casters: THREE.Mesh[] = []
-  private near = true
+  /** dots of one metre under the cross */
+  private dots = 100
   /** the chip was taken away from the page: nothing can be drawn until it is back */
   private gone = false
   /** test runs tell when a phone would get too much to draw, and what the chip refuses. The questions stop the page for a moment: ?debug=1&quick leaves them out, to measure time */
@@ -205,9 +210,8 @@ export class GameView implements View {
     this.scene.traverseVisible((o) => {
       const m = o as THREE.Mesh
       if (!m.isMesh) return
-      // the shadow of a kerb is seen only from near by. Who stops throwing one leaves the layer, or it would be drawn into the map with its
-      // normal shader, which reads that same map
-      if (m.castShadow && m.customDepthMaterial && (this.near || (m.material as THREE.Material).name !== 'ground')) { m.layers.enable(CASTS); this.casters.push(m) } else m.layers.disable(CASTS)
+      // who stops throwing a shadow leaves the layer, or it would be drawn into the map with its normal shader, which reads that same map
+      if (m.castShadow && m.customDepthMaterial && this.dots > (SHADOW_FROM[(m.material as THREE.Material).name] ?? 0)) { m.layers.enable(CASTS); this.casters.push(m) } else m.layers.disable(CASTS)
     })
     return this.casters
   }
@@ -265,8 +269,9 @@ export class GameView implements View {
     this.time = state.time
     this.sky.set(state.timeOfDay as TimeOfDay)
     // measured: before that the day camera uses what is usual at this hour
-    const measured = this.builder.has('probe'), now = `${thermal} ${this.sky.now} ${measured}`, fresh = now !== this.last
-    this.last = now
+    const measured = this.builder.has('probe'), now = `${thermal} ${this.sky.now} ${measured}`, { position: [x, y, z], fov } = state.camera, { was } = this
+    const fresh = now !== this.last || Math.hypot(x - was.x, y - was.y, z - was.z) > 60 || Math.abs(Math.log(fov / was.w)) > 0.5
+    this.last = now; was.set(x, y, z, fov)
     r.info.reset(); this.drawn?.clear()
     this.aim(state)
     shared.sfClouds.value.y = -state.time * 6.5; shared.sfClouds.value.z = -state.time * 2.6
@@ -278,7 +283,7 @@ export class GameView implements View {
     this.parts.update(state, this.camera, this.pixelsPerMetre)
 
     if (this.without === 'shadow') for (const m of shared.sfShadowM.value) m.makeScale(0, 0, 0).setPosition(9, 9, 0)
-    this.near = this.pixelsPerMetre(this.camera.position.distanceTo(this.spot)) > 10
+    this.dots = this.pixelsPerMetre(this.camera.position.distanceTo(this.spot))
     this.shadow.draw(r, this.scene, this.collect())
 
     const veil = this.sky.horizon

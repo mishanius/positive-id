@@ -19,6 +19,8 @@ class Probe {
   readonly pass: Pass
   private readonly bytes = new Uint8Array(64 * 36 * 4)
   private busy = false
+  /** how often somebody could not wait: what was asked before that shows another view, and comes too late */
+  private turn = 0
   /** sorted */
   readonly values = new Float32Array(64 * 36)
   fresh = false
@@ -37,9 +39,10 @@ class Probe {
       for (let i = 0; i < this.values.length; i++) this.values[i] = this.low + (this.span * (this.bytes[i * 4]! + this.bytes[i * 4 + 1]! / 255)) / 255
       this.values.sort(); this.fresh = true; this.busy = false
     }
-    if (now) { renderer.readRenderTargetPixels(this.small, 0, 0, this.w, this.h, this.bytes); sort(); return }
+    if (now) { this.turn++; renderer.readRenderTargetPixels(this.small, 0, 0, this.w, this.h, this.bytes); sort(); return }
     this.busy = true
-    renderer.readRenderTargetPixelsAsync(this.small, 0, 0, this.w, this.h, this.bytes).then(sort, () => { this.busy = false })
+    const turn = this.turn, mine = (then: () => void) => () => { if (turn === this.turn) then() }
+    renderer.readRenderTargetPixelsAsync(this.small, 0, 0, this.w, this.h, this.bytes).then(mine(sort), mine(() => { this.busy = false }))
   }
   at(q: number): number { return this.values[Math.min(this.values.length - 1, Math.floor(q * this.values.length))]! }
 }

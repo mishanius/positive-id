@@ -87,7 +87,7 @@ export const shared = {
   sfTime: { value: 0 },
   sfNight: { value: 0 },
   /** half the width of the sun as seen from the ground, in metres for each metre between a thing and its shadow; the real sun alone: 0.0047 */
-  sfSunWide: { value: 0.016 },
+  sfSunWide: { value: 0.006 },
   /** changes every frame, so that the fine pattern in soft shadows does not stand still */
   sfFrame: { value: 0 },
   sfSunDir: { value: new THREE.Vector3(-0.45, 0.72, 0.53).normalize() },
@@ -182,7 +182,7 @@ vec2 sfSlope(vec3 n) { vec3 l = sfShadowAxes * n; return clamp(l.xy / max(l.z, .
 
 /*
  * The share of the sun's disc that is seen from P. The edge of a shadow is as soft as the thing that throws it is far away: 1 cm under a hand,
- * a metre at the end of a tower's shadow. The sun is half a degree wide; dust in the air and two kilometres of it before the lens make the edge about three times as soft.
+ * half a metre at the end of a tower's shadow. The sun is half a degree wide, and the air makes that only a little more: an edge that is softer than in reality looks like a game.
  * Warm walls remember: for temperature the edge is always wide.
  */
 #ifdef SF_LEAN
@@ -283,9 +283,9 @@ vec4 sfDayLight(Surface s, vec3 V, float sun) {
   paint *= vec3(.71, .57, .52);
 #endif
 
-  // bumps finer than a pixel make a surface rougher, otherwise they glitter
+  // bumps finer than a pixel make a surface rougher, otherwise they glitter; and an edge that turns further within one pixel than the sun is wide would lose its glint
   vec3 dx = dFdx(N), dy = dFdy(N);
-  float a2 = s.roughness * s.roughness; a2 = clamp(a2 * a2 + min(.3, .5 * (dot(dx, dx) + dot(dy, dy))), 2e-5, 1.);
+  float bend = min(.3, .5 * (dot(dx, dx) + dot(dy, dy))), a2 = s.roughness * s.roughness; a2 = clamp(a2 * a2 + bend, 2e-5, 1.);
 
   vec3 direct = paint * max(nl, 0.); float shine = 1.;
 #ifdef SF_CROWN
@@ -315,7 +315,7 @@ vec4 sfDayLight(Surface s, vec3 V, float sun) {
     // dust makes the coat dull: what it mirrors is blurred, and the glint of the sun is a broad pale spot
     float dull = 1. - s.clearcoat;
     mirrored += sfReflection(reflect(-V, vNormal), .06 + .5 * dull) * coat * s.ao;
-    if (facing > 0.) direct += vec3(coat * min(sfPeak(3e-5 + .02 * dull * dull, max(dot(vNormal, H), 0.)) * .25, 300.));
+    if (facing > 0.) direct += vec3(coat * min(sfPeak(3e-5 + .02 * dull * dull + bend, max(dot(vNormal, H), 0.)) * .25, 300.));
   }
 #endif
 #ifdef SF_CROWN

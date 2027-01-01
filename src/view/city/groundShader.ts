@@ -68,7 +68,7 @@ void cLook(vec2 p) {
   vec2 a = (p - cTintAt[0].xy) * cTintAt[0].z, b = (p - cTintAt[1].xy) * cTintAt[1].z; cSpot = vec4(1., 1., 1., -1.);
   if (min(b.x, b.y) > 0. && max(b.x, b.y) < 1.) cSpot.rgb = texture(cTintFar, b).rgb * 2.55;
   float in_ = smoothstep(0., .02, min(min(a.x, a.y), 1. - max(a.x, a.y)));
-  if (in_ > 0.) { vec4 v = texture(cTint, a); cSpot = vec4(mix(cSpot.rgb, v.rgb * 2.55, in_), v.a > .6 ? -1. : v.a * 2.55); }
+  if (in_ > 0.) { vec4 v = texture(cTint, a); cSpot = vec4(mix(cSpot.rgb, v.rgb * 2.55, in_), v.a > .6 ? -1. : v.a * 3.2); }
 }
 
 /* small things that lie about, at most one in a cell and only in this share of the cells (0..1); r: numbers of the one that was hit */
@@ -120,7 +120,7 @@ void cAsphalt(inout Surface s, vec2 p, bool lot) {
   // roads are laid in sections of different age: greyer and coarser, or younger and darker
   vec4 age = cParts(cHash(uint(l.more.z) + 7u, uint(max(l.along, 0.) / 57.)));
   float old = drive ? age.x : a.r, worn = smoothstep(.40, .60, a.g * .4 + b.r * .35 + old * .25);
-  vec3 col = (lot ? vec3(1.10) : vec3(1.)) * mix(vec3(.104, .102, .099), vec3(.240, .236, .229), old * .65 + a.r * .35) * (.52 + .46 * b.g + .46 * a.g) * (.62 + .76 * c.r) * (.91 + .18 * e.r);
+  vec3 col = (lot ? .93 : 1.) * mix(vec3(.104, .102, .099), vec3(.240, .236, .229), old * .65 + a.r * .35) * (.52 + .46 * b.g + .46 * a.g) * (.62 + .76 * c.r) * (.91 + .18 * e.r);
   float rough = .93;
   if (fine > 0.) { Tex x = cTex(worn < .5 ? L_ASPHALT : L_ASPHALT_WORN, p); col *= mix(vec3(1.), x.c * x.c * .6 + x.c * .4, fine); cGrain(s, x, .9 * fine); rough = mix(rough, x.r, fine); }
   if (drive) {
@@ -133,7 +133,7 @@ void cAsphalt(inout Surface s, vec2 p, bool lot) {
     float seam = 1. - smoothstep(.012, .03 + sfPixel, abs(l.d - 1.74 - .05 * (e.g - .5))); col *= 1. - .5 * seam * smoothstep(.35, .55, b.a * .5 + old * .5) * (1. - smoothstep(.06, .2, sfPixel));
     // drops of oil and spilt water, drawn out in the direction of travel
     float drops = smoothstep(.70, .80, cNoise(vec2(l.along / 4.7, l.across / 2.1) + age.y).a); col *= 1. - .22 * drops * (1. - smoothstep(.05, .3, sfPixel));
-  } else if (!lot) col *= mix(1.06, .88, smoothstep(.35, .7, b.r));
+  } else if (!lot) col *= mix(.98, .80, smoothstep(.35, .7, b.r));
   else col *= mix(1.08, .84, smoothstep(.38, .62, c.g * .5 + b.r * .5));
   // pale rings where puddles have dried
   float pool = b.b * .6 + c.g * .4, ring = smoothstep(.045, .0, abs(pool - .60)); col *= 1. + .10 * smoothstep(.60, .66, pool) - .10 * ring;
@@ -323,6 +323,8 @@ void cSoil(inout Surface s, vec2 p) {
   cLand(col, weed, p, open);
   // from near by: the lumps that feet and wheels have left
   if (sfPixel < .12) col *= 1. + 1.5 * (1. - smoothstep(.05, .12, sfPixel)) * (cN(p, 7.3).g - cN(p - vec2(.06, .2), 7.3).g);
+  // dunes without scrub are calm
+  float calm = .35 * dunes * step(0., cSpot.a) * (1. - smoothstep(.07, .13, cSpot.a)); col = mix(col, vec3(.437, .386, .303), calm); weed *= 1. - calm;
   float scrub = cScrub(p, cSpot.a < 0. ? (.05 + .02 * dunes) * open * smoothstep(.2, .55, a.g * .5 + b.r * .5) : cSpot.a);
   col = mix(mix(col, herb, weed), vec3(.125, .112, .066) * mix(1., .4 + 1.2 * e.r, fine), min(scrub, 1.) * .80); weed = clamp(max(weed, scrub), 0., 1.);
   // dead leaves under trees
@@ -526,10 +528,10 @@ const SURFACE = /* glsl */ `
     else if (layer <= G_PARKING) tone = mix(tone, vec3(l), .6) * vec3(1.03, 1., 1.01);
     else if (layer == G_PAVEMENT) tone = vec3(l);
     else if (layer == G_PLAZA || layer == G_PATH) tone *= vec3(.92, .86, .92);
-    else if (green) tone = sqrt(l) * vec3(.62, .60, .30);
+    else if (green) tone = sqrt(l) * vec3(.65, .58, .42);
     else if (layer == G_GRASS) tone *= vec3(.69, .63, .60);
     else if (layer == G_SAND && kind != ${DUNES} && kind != D_TRACK) tone *= vec3(1.08, 1., .96);
-    else tone *= mix(vec3(.62, .60, .65), vec3(.88, .84, .84), cDunes);
+    else tone *= mix(vec3(.53, .54, .63), vec3(.88, .84, .84), cDunes);
     if (!worn) s.albedo *= tone;
     if (kind > 0 && kind < 16) cDecal(s, kind, layer, vUv, half_, p, mask);
     if (worn) s.albedo *= tone;

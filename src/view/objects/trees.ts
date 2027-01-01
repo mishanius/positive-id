@@ -43,6 +43,8 @@ const SPECIES: Record<string, Species> = {
 const GREEN = [0.58, 0.63, 0.46], MIDDLE = [98, 106, 81], HAZE = 0.02
 /** the camera makes dark things darker and light ones lighter: taken back a little within the crowns (LIGHT in trees_far.py), and between them */
 const LIGHT = 1.15, APART = 0.7
+/** what is left of the colour of leaves when one looks at a crown from the side */
+const SLANT = [0.9, 0.82, 0.78]
 const BUDGET = { phone: 150_000, computer: 320_000 }
 /** pixels a metre: many leaf cards from the first on (sooner on a computer), few from the second, below that the picture down to the third; low things later */
 const FROM = { phone: [20, 7.5, 0], computer: [14, 7.5, 0] }, FROM_LOW = [34, 12, 0.45]
@@ -134,6 +136,12 @@ vec3 leaf = vGreen * (1. + smoothstep(.72, .95, matter) * vec3(.6, .45, .1));
 if (vGreen.x < 0.) leaf = vec3(.27, .185, .1);
 if (wood) leaf = mix(vec3(.2, .16, .12), vec3(.24, .2, .165), vOwn.x);
 else if (dry) leaf = species == 11 ? (vOwn.x < .62 ? vec3(.5, .035, .22) : vOwn.x < .8 ? vec3(.6, .12, .03) : vOwn.x < .92 ? vec3(.34, .04, .3) : vec3(.7, .66, .6)) : vec3(.3, .2, .11);
+// From straight above one sees the leaves that lie in the sun, slantwise more and more of those that hang in the shade of others: darker, and hardly green any more.
+// Measured on the same park in a real picture from the air, 42 degrees down, against what came out here. And within a crown no two branches have quite the same green
+if (!wood) {
+  float steep = smoothstep(.85, .99, normalize(cameraPosition - vWorld).y); vec3 q = vCrown * 1.15 + vOwn.x * 40.; float warm = sfNoise(q) * .6 + sfNoise(q * 3.7 + 7.) * .4;
+  leaf *= mix(vec3(${SLANT.join()}), vec3(1.), steep) * mix(vec3(.84, .98, 1.1), vec3(1.16, 1.04, .8), smoothstep(.25, .75, warm));
+}
 s.albedo = leaf * bright; s.ao = min(bright * 2.2, 1.1);
 #ifndef SF_HEAT
 // a mirror of the sky would lie over the crowns like a blue veil: leaves look every way

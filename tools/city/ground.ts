@@ -207,7 +207,10 @@ function beds(v: Float32Array, ix: Uint32Array, kind: Uint8Array, layerAt: (x: n
     const q = of(ix[t]!), out = layerAt((v[a]! + v[b]!) / 2 - (dz / l) * 1.2, (v[a + 2]! + v[b + 2]!) / 2 + (dx / l) * 1.2); q[1] += l
     if (out === LAYER.asphalt || out === LAYER.parking) q[2] += l; else if (out === LAYER.plaza || out === LAYER.pavement) q[3] += l
   }
-  for (let t = 0; t < ix.length; t += 3) { const [area, border, cars, paved] = of(ix[t]!); if ((area < 60 && cars > 0.5 * border && cars + paved > 0.8 * border) || (area < 150 && paved > 0.8 * border)) kind[t / 3] = BED }
+  for (let t = 0; t < ix.length; t += 3) {
+    const [area, border, cars, paved] = of(ix[t]!)
+    if ((area < 60 && cars > 0.5 * border && cars + paved > 0.8 * border) || (area < 150 && paved > 0.8 * border)) kind[t / 3] = BED
+  }
 }
 
 /** Paving is a public square, or the yards of many houses, each with its own. */

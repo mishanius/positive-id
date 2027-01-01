@@ -12,8 +12,9 @@ import { slope, SLOPE, sound, southSlope, tiledParts } from './roof.ts'
 import { KIND } from './simple.ts'
 
 /** a dark plate that looks south, and a white tank behind its upper edge */
-function heater(w: MeshWriter, f: Frame, seed: number): void {
-  w.calm(); w.paint(MAT.panel, [0.09, 0.12, 0.2], 0, seed)
+function heater(w: MeshWriter, f: Frame, seed: number, shade?: RGB): void {
+  w.calm(); if (shade) { w.paint(MAT.coping, shade); new Frame(w, f.ox, f.oz, 1, 0, f.y).top(-1, 1, -2.2, 0.15, 0.035) }
+  w.paint(MAT.panel, [0.09, 0.12, 0.2], 0, seed)
   const up = 0.79, out = 0.6, a = w.add(f.x(-0.95, 1), f.y + 0.18, f.z(-0.95, 1), f.nx * out, up, f.nz * out, 0, 0); w.e2 = 1; w.add(f.x(0.95, 1), f.y + 0.18, f.z(0.95, 1), f.nx * out, up, f.nz * out, 1, 0); w.e3 = 1; w.add(f.x(0.95, -0.45), f.y + 1.25, f.z(0.95, -0.45), f.nx * out, up, f.nz * out, 1, 1); w.e2 = 0; w.add(f.x(-0.95, -0.45), f.y + 1.25, f.z(-0.95, -0.45), f.nx * out, up, f.nz * out, 0, 1); w.e3 = 0; w.quad(a)
   w.paint(MAT.metal, [0.88, 0.88, 0.86]); w.warm = 0.3; f.top(-0.62, 0.62, -1, -0.5, 1.5); w.warm = 0
 }
@@ -104,6 +105,8 @@ export function outer(w: MeshWriter, t: MeshWriter, b: Building, index: number, 
     taken.push([u, v, Math.hypot(a, e)])
   }
   // what makes these roofs: rows of water heaters along the house, all looking south, a white tank behind a dark plate; between them machines, tanks, a dish
+  // their shade on the roof, painted, as in simple.ts; farther out nobody can see it
+  const dim = Math.hypot(b.p[0]!, b.p[1]!) < 1100 ? (s.top.map((v) => v * 0.52) as unknown as RGB) : undefined
   const flats = b.kind === 'slab' || b.kind === 'tower' || b.kind === 'villa', south = -(axis - Math.round(axis / (Math.PI / 2)) * (Math.PI / 2)), area = o.a * o.b * 4, low = flats && b.floors < 10
   const put = (u: number, v: number, need: number): Frame | null => {
     if (Math.abs(u) > o.a - 1.2 || Math.abs(v) > o.b - 1.2 || !room(u, v, need) || taken.some((q) => Math.hypot(q[0] - u, q[1] - v) < q[2] + need)) return null
@@ -117,7 +120,7 @@ export function outer(w: MeshWriter, t: MeshWriter, b: Building, index: number, 
       const v = rows === 1 ? r.range(-0.3, 0.3) * o.b : (row ? 1 : -1) * r.range(0.3, 0.6) * o.b
       for (let u = -o.a + r.range(1.4, 3); u < o.a - 1.3 && done < most; u += every * r.range(0.9, 1.1)) {
         const f = r.chance(full) ? put(u, v, 1.05) : null
-        if (f) heater(w, f, hash(seed, ++done) & 0xffff)
+        if (f) heater(w, f, hash(seed, ++done) & 0xffff, dim)
       }
     }
   }
@@ -126,7 +129,7 @@ export function outer(w: MeshWriter, t: MeshWriter, b: Building, index: number, 
     const n = sectionsOf(b, 2 * Math.max(o.a, o.b))
     for (let i = 0; i < n; i++) {
       const mid = -o.a + (2 * o.a * (i + 0.5)) / n, v = r.range(-0.55, 0.55) * o.b, many = 1 + r.int(Math.min(4, 1 + Math.round(area / n / 90)))
-      for (let m = 0; m < many; m++) { const f = put(mid + (m - (many - 1) / 2) * 1.9, v, 0.9); if (!f) continue; w.calm(); w.paint(MAT.ac, [0.78, 0.78, 0.75], 0, i); w.warm = 0.7; w.dirt = 0.3; const e = r.range(0.5, 0.75); f.top(-e, e, -0.5, 0.5, 1.15); f.front(-e, 0, e, 1.15, 0.5) }
+      for (let m = 0; m < many; m++) { const f = put(mid + (m - (many - 1) / 2) * 1.9, v, 0.9); if (!f) continue; w.calm(); w.paint(MAT.ac, [0.9, 0.9, 0.88], 0, i); w.warm = 0.7; w.dirt = 0.2; const e = r.range(0.5, 0.75); f.top(-e, e, -0.5, 0.5, 1.15); f.front(-e, 0, e, 1.15, 0.5) }
       if (r.chance(0.5)) { const f = put(mid, v + (v > 0 ? -2.6 : 2.6), 1.6), e = r.range(1.6, 4); if (f) { w.calm(); w.paint(MAT.metal, r.chance(0.3) ? [0.8, 0.85, 0.87] : [0.7, 0.71, 0.71]); w.dirt = 0.3; f.top(-e, e, -0.35, 0.35, 0.6); f.front(-e, 0, e, 0.6, 0.35) } }
     }
     w.calm()

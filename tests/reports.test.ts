@@ -132,7 +132,9 @@ test('whoever searches an area for long gets closer reports, and hears that nobo
   look(7); assert.ok(!game.hud.nobody); look(2); assert.ok(game.hud.nobody)
   p.visible = true; look(0.5, true); assert.ok(!game.hud.nobody, 'there he is')
   look(33); assert.equal(r.about(p)!.r, 60); look(41); assert.equal(r.about(p)!.r, 40); look(41); assert.equal(r.about(p)!.r, 40)
-  drone.pose({ x: -500, z: 500, short: 3 }); game.step(); assert.ok(!game.hud.nobody)
+  // a place in nobody's area
+  const far = [-500, -250, 0, 250, 500], [x, z] = far.flatMap((x) => far.map((z) => [x, z])).find(([x, z]) => game.hud.hints!.every((a) => Math.hypot(a.x - x, a.z - z) > a.r + 60))!
+  drone.pose({ x, z, short: 3 }); for (let i = 0; i < 15; i++) game.step(); assert.ok(!game.hud.nobody)
 })
 
 test('about a car the radio says more after half a minute', () => {

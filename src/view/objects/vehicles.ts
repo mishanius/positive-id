@@ -49,6 +49,8 @@ if (part >= 100) { // two boxes, one metre large: body and cabin
 }
 vOwn = P; vLook = vec4(pow(aLook.rgb, vec3(2.2)), aLook.a);
 // panes are bent a little both ways: what they mirror runs from light to dark within a hand's breadth
+// and no roof or bonnet is flat: sky and sun run over it from one side to the other
+if (part == 0 && color.r > .5 && N.y > .75) N = normalize(N + vec3(P.x * .2, 0., (P.z - (P.y > vRoof.w - .1 ? (vRoof.x + vRoof.y) * .5 : vRoof.y + .8)) * .07));
 if (part == 0 && color.g > .5) N = normalize(N + vec3(P.x * .16, (P.y - size.y * .8) * .25, (P.z - (vRoof.x + vRoof.y) * .5) * .05));
 turnY(P, aPlace.w); turnY(N, aPlace.w); P += aPlace.xyz; vSight = P - cameraPosition; turnY(vSight, -aPlace.w);
 `
@@ -170,8 +172,27 @@ void main() {
 }`,
 }
 
+/** under a car and at its foot the ground sees no sky: darker than the shadow of the sun beside it. aSize: half its width and length */
+const foot = {
+  vertex: /* glsl */ `
+attribute vec4 aPlace; attribute vec2 aSize; varying vec2 vAt; flat varying vec2 vHalf;
+void main() {
+  vHalf = aSize; vAt = vec2(position.x, position.y * 2. - 1.) * (aSize + .5); float c = cos(aPlace.w), s = sin(aPlace.w);
+  gl_Position = projectionMatrix * viewMatrix * vec4(aPlace.xyz + vec3(vAt.x * c + vAt.y * s, .04, vAt.y * c - vAt.x * s), 1.);
+}`,
+  fragment: /* glsl */ `
+varying vec2 vAt; flat varying vec2 vHalf;
+void main() { vec2 q = abs(vAt) - vHalf + .35; float d = length(max(q, 0.)) + min(max(q.x, q.y), 0.) - .35; gl_FragColor = vec4(vec3(mix(.3, 1., smoothstep(-.16, .3, d))), 1.); }`,
+}
+
 export class Vehicles {
   readonly object = new THREE.Group()
+  private readonly feet = new THREE.Mesh(new THREE.InstancedBufferGeometry(), announce(new THREE.ShaderMaterial({
+    name: 'under cars', vertexShader: foot.vertex, fragmentShader: foot.fragment, transparent: true, depthWrite: false, toneMapped: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2,
+    blending: THREE.CustomBlending, blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
+  })))
+  private readonly places = new THREE.InstancedBufferAttribute(new Float32Array(4 * 512), 4)
+  private readonly sizes = new THREE.InstancedBufferAttribute(new Float32Array(2 * 512), 2)
   private readonly beams = new THREE.Mesh(new THREE.InstancedBufferGeometry(), announce(new THREE.ShaderMaterial({
     name: 'headlamps', uniforms: { sfSh: shared.sfSh, sfSunColor: shared.sfSunColor, sfSunDir: shared.sfSunDir, sfMode: shared.sfMode, sfNight: shared.sfNight }, vertexShader: beam.vertex, fragmentShader: beam.fragment,
     transparent: true, depthWrite: false, toneMapped: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.DstColorFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
@@ -253,6 +274,8 @@ export class Vehicles {
     const { beams, lamps } = this, card = new THREE.PlaneGeometry(2, 1).translate(0, 0.5, 0)
     beams.geometry.index = card.index; beams.geometry.setAttribute('position', card.getAttribute('position')); beams.geometry.setAttribute('aPlace', lamps.setUsage(THREE.DynamicDrawUsage)); beams.geometry.instanceCount = 0
     beams.geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e5); beams.frustumCulled = false; beams.visible = false; this.object.add(beams)
+    const g = this.feet.geometry; g.index = card.index; g.setAttribute('position', card.getAttribute('position')); g.setAttribute('aPlace', this.places.setUsage(THREE.DynamicDrawUsage)); g.setAttribute('aSize', this.sizes.setUsage(THREE.DynamicDrawUsage)); g.instanceCount = 0
+    this.feet.frustumCulled = false; this.feet.visible = false; this.object.add(this.feet)
   }
 
   /** `thrower`: a simpler body that throws the shadow in place of this one */
@@ -285,6 +308,7 @@ export class Vehicles {
     if (this.scale.length < n) { const b = new Float32Array(traffic.x.length).fill(-1); b.set(this.burnt); this.burnt = b; this.scale = new Float32Array(b.length); this.seen = new Uint8Array(b.length) }
     for (const b of all) b.count = 0
     budget.clear()
+    let feet = 0; const places = this.places.array, sizes = this.sizes.array, day = shared.sfMode.value === 0
     let lit = 0; const lamps = this.lamps.array, dark = shared.sfNight.value > 0.2 && shared.sfMode.value === 0
     for (let i = 0; i < n; i++) {
       const x = traffic.x[i]!, y = traffic.y[i]!, z = traffic.z[i]!, kind = this.kinds[traffic.kind[i]!]!, seen = needed(x, y + kind.height / 2, z, kind.radius)
@@ -304,10 +328,13 @@ export class Vehicles {
       if (dark && lit < 128 && traffic.speed[i]! > 0.05 && !traffic.wrecked[i]) { const k = lit++ * 4; lamps[k] = traffic.x[i]!; lamps[k + 1] = traffic.y[i]!; lamps[k + 2] = traffic.z[i]!; lamps[k + 3] = traffic.heading[i]! }
       const id = kind.models[level > 1 ? 0 : Math.floor(((i * 0.754877) % 1) * kind.models.length)]!, sign = this.signs[id]?.[level]
       this.put(level === FAR ? this.far : this.bodies[id]![level]!, traffic, i, id, time)
+      if (day && level < 3 && feet < 512 && seen !== 1) { const k = feet++ * 4, [w, , l] = this.models[id]!.size; places[k] = traffic.x[i]!; places[k + 1] = traffic.y[i]!; places[k + 2] = traffic.z[i]!; places[k + 3] = traffic.heading[i]!; sizes[k / 2] = w / 2; sizes[k / 2 + 1] = l / 2 }
       if (sign) this.put(sign, traffic, i, id, time)
       const bars = (i * 0.5497) % 1, share = RACKS[this.models[id]!.kind] ?? 0
       if (level < 2 && bars < share && !traffic.wrecked[i] && this.racks.length) this.put(this.racks[bars < share / 6 ? 1 : 0]!, traffic, i, id, time)
     }
+    this.feet.visible = feet > 0; this.feet.geometry.instanceCount = feet
+    if (feet) for (const a of [this.places, this.sizes]) { a.clearUpdateRanges(); a.addUpdateRange(0, feet * a.itemSize); a.needsUpdate = true }
     this.beams.visible = lit > 0; this.beams.geometry.instanceCount = lit
     if (lit) { this.lamps.clearUpdateRanges(); this.lamps.addUpdateRange(0, lit * 4); this.lamps.needsUpdate = true }
     for (const b of all) {

@@ -38,6 +38,10 @@ def facts() -> dict:
     return json.loads((HERE.parent / 'survey' / 'facts.json').read_text())
 
 
+# floors and height of the white hall by the sea, as people judge it from the street: the survey was not sure from above
+JUDGED = {214: (2, 8.0)}
+
+
 def house(number: int, centre) -> dict:
     """Roof ('flat', 'tiled' or 'mixed'), floors and height of a house, as far as they are known. The numbers are those of city.json."""
     f = facts()['buildings'].get(str(number))
@@ -47,7 +51,9 @@ def house(number: int, centre) -> dict:
     assert math.dist(f['at'], (centre.x, -centre.y)) < 1, f'house {number}: the survey has counted other houses'
     half = f['roof']['kind'] == 'tiled' and f['roof'].get('tiles', 1) < 0.6
     out = {'roof': 'mixed' if half else f['roof']['kind']}
-    if f['sure'] >= 0.6:
+    if number in JUDGED:
+        out |= dict(zip(('floors', 'h'), JUDGED[number]), sure=0.9)
+    elif f['sure'] >= 0.6:
         n = f['floors']         # a storey is 3 m high, and the roof has an edge
         out |= {'sure': f['sure'], 'floors': n, 'h': round(min(max(f['h'], 2.95 * n + 0.6), 5.0 * n + 1), 2)}
     return out

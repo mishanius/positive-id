@@ -59,9 +59,10 @@ vec3 cRoof(int kind, vec2 q, float id, vec3 paint, float edge, float px, out flo
   float age = 1. - smoothstep(.2, .56, dot(paint, vec3(.2126, .7152, .0722))), strip = sfHash(vec2(floor(q.y / 1.02), id)), old = mid.r * .6 + big.g * .4, rim = smoothstep(.05, .0, abs(old - .6)); vec3 c;
   wet = smoothstep(.56, .74, old);
   if (kind == 0) {
-    // whitewash over old sheets: worn where people walk and where water stands
-    c = paint * 1.17 * mix(vec3(1.), vec3(.66, .64, .59), smoothstep(.35, .85, big.r) * (.35 + .6 * age)) * (.82 + .36 * mid.g) * (.965 + .07 * strip) * (1. - .16 * cLines(q.y, 1.02, .035, px) * (.4 + small.g));
-    c = mix(c, vec3(.27, .26, .22), smoothstep(.72 - .22 * age, .86 - .22 * age, small.r * .45 + mid.r * .55) * .75);
+    // whitewash over old sheets: each of them wears in its own way, and all where people walk and where water stands
+    float sheet = cNoise(vec2(q.x / 47., (floor(q.y / 1.02) + id) * .0731)).r;
+    c = paint * 1.17 * mix(vec3(1.), vec3(.60, .59, .565), smoothstep(.34, .74, big.r * .5 + sheet * .5) * (.45 + .5 * age)) * (.80 + .40 * mid.g) * (.90 + .20 * small.g) * (.955 + .09 * strip) * (1. - .16 * cLines(q.y, 1.02, .035, px) * (.4 + small.g));
+    c *= mix(vec3(1.), vec3(.50, .49, .47), smoothstep(.62 - .10 * age, .84 - .10 * age, small.r * .35 + mid.r * .35 + sheet * .3) * .8);
   } else if (kind == 1) {
     // sheets of roofing felt with slate grains, a metre wide, each from another roll; mended with silver paint
     float along = q.x / 9.6 + strip; vec2 cell = q / 6.3 + id * .21; vec4 h = cParts(cHash(uint(int(floor(cell.x)) + 999), uint(int(floor(cell.y)) + 999) + cSeed)); vec2 o = .5 + h.yz * 3.;
@@ -70,16 +71,24 @@ vec3 cRoof(int kind, vec2 q, float id, vec3 paint, float edge, float px, out flo
   } else if (kind == 4) c = mix(paint * mix(vec3(.88, .8, .76), vec3(1.14, 1.2, 1.24), smoothstep(.3, .75, mid.g)) * (.88 + .3 * big.r), vec3(.31, .295, .26), smoothstep(.62, .76, small.r * .5 + mid.r * .5) * .7) * (.965 + .06 * strip) * (1. - .16 * cLines(q.y, 1.02, .035, px));
   else if (kind == 2) c = paint * 1.06 * (.84 + .32 * mid.r);
   else c = paint * 1.08 * (.9 + .2 * mid.r) * (1. + (sfHash(floor(q / .4) + id) - .5) * .14 * (1. - smoothstep(.1, .3, px))) * (1. - .3 * max(cLines(q.x, .4, .012, px), cLines(q.y, .4, .012, px)));
+  // what has been mended: a sheet of tar over a leak, a piece painted white again; whole fields first, single sheets on top of them
+  if (kind != 3) for (int i = 0; i < 2; i++) {
+    vec2 wide = i == 0 ? vec2(14.3, 9.7) : vec2(6.3, 5.1), cell = q / wide + id * (i == 0 ? .61 : .37), k = floor(cell), f = (cell - k) * wide, was = cPx; uint n = cSeed * 3u + uint(i * 977);
+    vec4 h = cParts(cHash(uint(int(k.x) + 2048), uint(int(k.y) + 2048) + n)), g = cParts(cHash(n + uint(int(k.y) + 700), uint(int(k.x) + 900)));
+    bool tar = h.x < .25; vec2 z = i == 0 ? vec2(5., 3.1) + g.xy * vec2(8., 5.) : tar ? .9 + g.xy * vec2(4.4, 2.5) : 1.4 + g.xy * vec2(4.2, 3.2), a = h.yz * max(wide - z, vec2(.1)); cPx = vec2(px); float in_ = cBox(f, vec4(a, a + z)); cPx = was;
+    // new tar is black and bleaches, new paint is white and wears off
+    c = tar ? mix(c, c * .10 + vec3(.018), in_ * (i == 0 ? .25 + .35 * g.z : .42 + .53 * g.z)) : h.x < .62 ? mix(c, max(c * 1.4, vec3(.78, .77, .74) * (1. - .55 * age)), in_ * (i == 0 ? .3 + .3 * g.z : .55 + .45 * g.z)) : h.x > .72 ? c * (1. - .40 * in_) : c;
+  }
   // where a puddle has dried there is dust, with a darker rim; dust and leaves gather along the parapet
   c = mix(c, c * vec3(.72, .65, .54), wet * .7); c = mix(c, c * vec3(.62, .51, .38), rim * (.35 + .65 * small.g) * .85);
-  return mix(c, vec3(.27, .235, .185), edge * edge * (.28 + .5 * small.r) * .8);
+  return mix(c, vec3(.25, .22, .175), edge * edge * (.40 + .6 * small.r) * .85);
 }
 /* every staircase has had its own piece of the roof done, in another year and now and then with something else */
 void cSection(float x, vec2 ext, inout int kind, inout vec3 paint) {
   float n = floor(ext.y * 8. + .5); if (n < 1.5) return;
   cSeed = cHash(cSeed, uint(max(floor((x / (ext.x * 128.) + .5) * n), 0.)) + 31u) & 65535u; vec4 h = cParts(cHash(cSeed, 3u));
-  if (h.x < .68) paint *= .74 + .5 * h.y;
-  else { kind = h.y < .5 ? 0 : h.y < .85 ? 1 : 4; paint = kind == 0 ? vec3(.49, .47, .41) : kind == 1 ? vec3(.25, .24, .205) : vec3(.32, .20, .145); }
+  if (h.x < .56) paint *= .72 + .5 * h.y;
+  else { kind = h.y < .62 ? 0 : h.y < .88 ? 1 : 4; paint = kind == 0 ? vec3(.64, .63, .585) : kind == 1 ? vec3(.25, .24, .205) : vec3(.32, .20, .145); }
 }
 `
 
