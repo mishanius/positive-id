@@ -105,10 +105,10 @@ void cGlass(inout Surface s, vec2 f, float y, uint h, int kind, float share) {
   // panes are never quite in one plane: each mirrors another piece of the sky
   D(s.normal = normalize(vNormal + (cT * (r.x - .5) + vec3(0., r.y - .5, 0.)) * .025);)
 #ifndef SF_HEAT
-  if (sfNight > .01) {
-    float on = step(r.z, kind == 1 ? .2 : kind == 2 ? .12 : kind == 3 ? .95 : .34);
+  if (sfLamps.x > 0.) {
+    float on = step(r.z, (kind == 1 ? .2 : kind == 2 ? .12 : kind == 3 ? .95 : .34) * sfLamps.y);
     vec3 lamp = mix(vec3(1., .66, .34), vec3(.85, .93, 1.), step(.72, t.x));
-    s.emission = lamp * on * sfNight * (.0035 + .011 * t.y) * (.35 + .65 * dot(room, vec3(1.6)));
+    s.emission = lamp * on * sfLamps.x * (.0035 + .011 * t.y) * (.35 + .65 * dot(room, vec3(1.6)));
   }
 #endif
 }
@@ -268,7 +268,7 @@ const SURFACE = /* glsl */ `
       float ink = max(max(top, right), max((bits & 1u) > 0u ? left * step(k.y, (bits & 8u) > 0u ? .55 : 1.) : 0., (bits & 6u) == 2u ? low : 0.)) * step(k.x, .82) * step(.0, at.x) * step(at.x, n) * step(0., at.y) * step(at.y, 1.);
       ink = mix(ink, .3 * step(abs(at.x - n * .5), n * .5) * step(abs(at.y - .5), .5), smoothstep(.05, .12, px));
       vec3 letter = luminance3(paint) > .3 ? (r.y < .5 ? vec3(.32, .03, .025) : vec3(.03, .05, .16)) : r.y < .7 ? vec3(.74, .73, .69) : vec3(.70, .52, .10);
-      s.albedo = mix(paint * (.9 + .16 * cNoise(q / 4.).r), letter, ink); D(s.roughness = .4; s.emission = s.albedo * sfNight * .02 * step(r.z, .45);) T(s.sunWarm = 9.;)
+      s.albedo = mix(paint * (.9 + .16 * cNoise(q / 4.).r), letter, ink); D(s.roughness = .4; s.emission = s.albedo * sfLamps.x * .02 * step(r.z, .45);) T(s.sunWarm = 9.;)
     }
     else if (m == M_RAIL) {
       s.albedo = paint * .62; D(s.roughness = .12;) T(s.mirror = .5;)

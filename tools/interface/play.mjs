@@ -1,6 +1,6 @@
 /**
  * Plays the real game with fingers, in a browser on another machine, and takes a picture at every step.
- *   DIST=<built game> OUT=<folder> CHROME=<browser> node play.mjs [upright|sideways] [visitor|still|levels|chase|round3]
+ *   DIST=<built game> OUT=<folder> CHROME=<browser> node play.mjs [upright|sideways] [visitor|fingers|still|levels|chase|round3]
  * It checks what only shows in the real thing: that a drag moves the ground with the finger, that a pinch zooms round the fingers,
  * that a tap on a person locks this person, that the buttons do what they say, and that nothing of this makes a mouse event.
  */
@@ -27,6 +27,30 @@ page.on('console', (m) => { if (m.type() !== 'error' && m.type() !== 'warning') 
 await page.addInitScript(() => { window.__heard = []; const start = AudioBufferSourceNode.prototype.start; AudioBufferSourceNode.prototype.start = function (when = 0, from = 0, length) { window.__heard.push([performance.now() / 1000, from]); return start.call(this, when, from, length) }
   window.__mouse = []; for (const t of ['mousedown', 'mouseup', 'mousemove', 'click', 'dblclick']) addEventListener(t, (e) => window.__mouse.push(`${t} ${e.target.className || e.target.id || e.target.tagName}`), true) })
 const shot = async (name) => { await page.screenshot({ path: `${process.env.OUT}/play-${tag}-${name}.png` }); log('picture', name) }
+/** Fingers as an iPhone tells them: whoever comes back to the glass has a new number. */
+async function hand() { const cdp = await context.newCDPSession(page); let n = 0; return async (type, points) => { await cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id: n + id })) }); if (!points.length) n += 10 } }
+if (process.argv[3] === 'fingers') {
+  // a finger that is on the glass in every moment in which something disappears under it: the title, the still picture, the end of a level. It and every later one move the camera and never zoom
+  const touch = await hand(), look = () => page.evaluate(() => { const s = window.__pid.state(), f = s.footprint; return { x: (f[0] + f[2] + f[4] + f[6]) / 4, z: (f[1] + f[3] + f[5] + f[7]) / 4, zoom: s.zoom, phase: s.phase, level: s.mission.number } })
+  const drag = async (x, y, dx, dy) => { for (let i = 1; i <= 12; i++) { await touch('touchMove', [[x + (dx * i) / 12, y + (dy * i) / 12]]); await page.waitForTimeout(25) } }
+  // the camera comes closer by itself until it is touched: the finger that was there already takes hold first, then the zoom is compared
+  const hold = async (x, y) => { await drag(x, y, 16, 0); await page.waitForTimeout(200) }
+  const tell = async (what, work) => { const a = await look(); await work(); await page.waitForTimeout(350); const b = await look(), way = Math.hypot(b.x - a.x, b.z - a.z); log(`${way > 15 && Math.abs(b.zoom / a.zoom - 1) < 0.02 ? 'ok  ' : 'BAD '} ${what}: the camera moved ${way.toFixed(0)} m, zoom ${a.zoom.toFixed(2)} to ${b.zoom.toFixed(2)}`) }
+  const again = (what, n = 2) => tell(`${what}, the next finger`, async () => { await touch('touchStart', [[w * 0.3, h * 0.6]]); await drag(w * 0.3, h * 0.6, 70, -50); await touch('touchEnd', []) }).then(() => (n > 1 ? again(what, n - 1) : null))
+  for (const from of ['title', 'still']) {
+    await page.goto('about:blank'); await page.goto(`http://127.0.0.1:${server.address().port}/?debug=1`, { waitUntil: 'commit' })
+    if (from === 'title') await page.waitForFunction(() => document.querySelector('.loading')); else await page.waitForFunction(() => document.querySelector('.hud.playing') && document.querySelector('#still:not(.gone)'), null, { timeout: 60000, polling: 30 })
+    await touch('touchStart', [[w / 2, h * 0.55]]); await page.waitForFunction(() => window.__pid && document.querySelector('.hud.playing') && !document.querySelector('#still'), null, { timeout: 60000 }); await page.waitForTimeout(600)
+    await hold(w / 2, h * 0.55); await tell(`a finger from the ${from} on`, () => drag(w / 2 + 16, h * 0.55, 90, 70)); await touch('touchEnd', []); await again(`after the ${from}`)
+  }
+  await page.evaluate(() => window.__pid.start(1)); await page.waitForTimeout(300); await touch('touchStart', [[w * 0.3, h * 0.5]]); await drag(w * 0.3, h * 0.5, 40, 0)
+  await page.evaluate(() => { window.__pid.game.hud.armed.left = 0 }); await page.waitForFunction(() => window.__pid.state().phase === 'won', null, { timeout: 20000 }); await drag(w * 0.4, h * 0.5, 120, 60); await page.waitForFunction(() => window.__pid.state().mission.number === 2, null, { timeout: 15000 }); await page.waitForTimeout(600)
+  await hold(w * 0.5, h * 0.6); await tell('a finger over the end of a level', () => drag(w * 0.5 + 16, h * 0.6, -80, 60)); await touch('touchEnd', []); await again('after the end of a level')
+  // the graphics are taken away: the button of the page needs its tap, also while a level runs
+  await page.evaluate(() => { window.__old = 1; const c = document.querySelector('#picture'); (c.getContext('webgl2')).getExtension('WEBGL_lose_context').loseContext() }); await page.waitForFunction(() => !document.querySelector('#lost').hidden, null, { timeout: 10000 }); await page.waitForTimeout(300)
+  await touch('touchStart', [[w / 2, h / 2]]); await page.waitForTimeout(60); await touch('touchEnd', []); await page.waitForTimeout(2500); log(`${await page.evaluate(() => !window.__old) ? 'ok  ' : 'BAD '} the picture was lost: one tap loads the page again`)
+  await browser.close(); server.close(); process.exit(0)
+}
 if (process.argv[3] === 'visitor') {
   // what a normal visitor sees: the title, the level with its card, the first step; no record, no line for builders. And what he hears: nothing until he touches.
   // Everything is read through the protocol, because evaluate() of Playwright counts as a gesture of the user, which would give the page its sound
@@ -110,7 +134,7 @@ if (process.argv[3] === 'round3') {
   // the later missions: what is said at their start, and an unarmed man who steps into the ring while the missile flies
   await page.goto(`http://127.0.0.1:${server.address().port}/?debug=1`)
   await page.waitForFunction(() => window.__pid, null, { timeout: 60000 }); await page.evaluate(() => window.__pid.ready)
-  const cdp = await context.newCDPSession(page), touch = (type, points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) })
+  const touch = await hand()
   const tapAt = async (x, y) => { await touch('touchStart', [[x, y]]); await page.waitForTimeout(50); await touch('touchEnd', []) }
   const words = () => page.evaluate(() => ['.hints p', '.laser', '.message', '.fire'].map((q) => { const e = document.querySelector(q); return e && getComputedStyle(e).visibility !== 'hidden' && +getComputedStyle(e).opacity > 0.5 ? e.innerText.replace(/\s+/g, ' ') : '' }).filter(Boolean).join(' / '))
   const steps = ['zoom', 'lock', 'fire', 'area', 'look']
@@ -138,8 +162,7 @@ await page.goto(`http://127.0.0.1:${server.address().port}/?debug=1`)
 await page.waitForTimeout(700); await shot('0-loading')
 await page.waitForFunction(() => window.__pid, null, { timeout: 100000 })
 await page.evaluate(() => Promise.race([window.__pid.ready, new Promise((_, no) => setTimeout(() => no(new Error('not ready after 90 s')), 90000))]))
-const cdp = await context.newCDPSession(page)
-const touch = (type, points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) })
+const touch = await hand()
 const state = () => page.evaluate(() => { const s = window.__pid.state(); return { phase: s.phase, zoom: +s.zoom.toFixed(2), lock: s.lock.state, mode: s.mode, foot: s.footprint.map(Math.round), left: s.missiles.left, flying: s.missiles.inFlight, tgo: +s.missiles.tgo.toFixed(1), messages: s.messages.map((m) => m.text) } })
 // the place under the cross is where the diagonals of the ground in the picture meet
 const middle = ([ax, az, bx, bz, cx, cz, dx, dz]) => { const px = cx - ax, pz = cz - az, qx = dx - bx, qz = dz - bz, t = ((bx - ax) * qz - (bz - az) * qx) / (px * qz - pz * qx); return [ax + px * t, az + pz * t] }

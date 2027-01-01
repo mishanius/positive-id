@@ -1,5 +1,5 @@
 import type { HudState, SensorMode } from '../contracts.ts'
-import { clamp, clock, draw, el, flag, press, put } from './dom.ts'
+import { clamp, clock, draw, el, flag, hold, press, put } from './dom.ts'
 import { arrow, bars } from './glyphs.ts'
 import type { HudActions } from './hud.ts'
 
@@ -71,6 +71,7 @@ export class Panel {
       this.rail = e.clientHeight - this.thumb.offsetHeight
       from = p.clientY; start = this.want = this.near
       e.classList.add('down')
+      hold(end)
     })
     e.addEventListener('pointermove', (p) => {
       if (this.want < 0) return

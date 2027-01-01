@@ -14,7 +14,7 @@ interface Hour {
   /** share of the sky with small clouds */
   clouds: number
   /** share of the ground in the shade of clouds */
-  shade: number
+  clouded: number
   /** thickness of the air at the ground in 1/m, share of it that thermal feels */
   air: number; thermalAir: number
   /** light that the air itself throws towards the camera, as real pictures from the air show it on dark things 0.4 to 4 km away; without it the one in the file is taken */
@@ -28,16 +28,22 @@ interface Hour {
   key: number
   /** exposure in stops and black level of a usual wide picture: what the day camera starts with, before it has measured anything */
   start: [number, number]
+  /** lamps behind windows: how bright against the light of the hour (1 at night), and the share that is on */
+  lamps?: [bright: number, share: number]
+  /** what the sun and the light in the shade are multiplied with after they have been worked out */
+  sun?: [number, number, number]; shade?: [number, number, number]
 }
 
 export const HOURS: Record<TimeOfDay, Hour> = {
-  morning: { height: 19, azimuth: 121, haze: 0.07, clouds: 0.15, shade: 0.25, air: 1.05e-4, veil: [0.055, 0.082, 0.112], thermalAir: 0.68, warm: 0.2, kept: 0.1, sky: -42, night: 0, gain: [0.5, 5.8], white: 0.45, key: 0.176, start: [2.15, 0] },
-  noon: { height: 52, azimuth: 188, haze: 0.12, clouds: 0.25, shade: 0.3, air: 1.16e-4, veil: [0.063, 0.106, 0.174], thermalAir: 0.56, warm: 0.36, kept: 0, sky: -38, night: 0, gain: [0.45, 2.5], white: 0.97, key: 0.185, start: [0.7, 0] },
-  afternoon: { height: 30, azimuth: 238, haze: 0.1, clouds: 0.3, shade: 0.35, air: 1.2e-4, veil: [0.06, 0.094, 0.142], thermalAir: 0.63, warm: 0.42, kept: 0.08, sky: -38, night: 0, gain: [0.45, 3.45], white: 0.6, key: 0.185, start: [1.55, 0] },
-  dusk: { height: 11, azimuth: 256, haze: 0.1, clouds: 0.35, shade: 0, air: 1.5e-4, veil: [0.19, 0.182, 0.172], thermalAir: 0.48, warm: 0.08, kept: 0.45, sky: -41, night: 0.45, gain: [1, 14], white: 0.34, key: 0.115, start: [1.77, 0.018] },
-  night: { height: 40, azimuth: 146, haze: 0.16, clouds: 0.1, shade: 0, air: 6.0e-5, thermalAir: 0.8, warm: 0, kept: 0.7, sky: -45, night: 1, gain: [8, 26], white: 0.3, key: 0.2, start: [4.7, 0] },
-  dust: { height: 40, azimuth: 212, haze: 1.5, clouds: 0, shade: 0, air: 7.5e-4, thermalAir: 0.3, warm: 0.18, kept: 0.2, sky: -14, night: 0, gain: [0.6, 2.4], white: 0.55, key: 0.24, start: [0.75, 0.17] },
+  morning: { height: 19, azimuth: 121, haze: 0.07, clouds: 0.15, clouded: 0.25, air: 1.05e-4, veil: [0.055, 0.082, 0.112], thermalAir: 0.68, warm: 0.2, kept: 0.1, sky: -42, night: 0, gain: [0.5, 5.8], white: 0.45, key: 0.176, start: [2.15, 0] },
+  noon: { height: 52, azimuth: 188, haze: 0.12, clouds: 0.25, clouded: 0.3, air: 1.16e-4, veil: [0.063, 0.106, 0.174], thermalAir: 0.56, warm: 0.36, kept: 0, sky: -38, night: 0, gain: [0.45, 2.5], white: 0.97, key: 0.185, start: [0.7, 0] },
+  afternoon: { height: 30, azimuth: 238, haze: 0.1, clouds: 0.3, clouded: 0.35, air: 1.2e-4, veil: [0.06, 0.094, 0.142], thermalAir: 0.63, warm: 0.42, kept: 0.08, sky: -38, night: 0, gain: [0.45, 3.45], white: 0.6, key: 0.185, start: [1.55, 0] },
+  dusk: { height: 8, azimuth: 256, haze: 0.1, clouds: 0.35, clouded: 0, air: 1.05e-4, veil: [0.055, 0.068, 0.095], thermalAir: 0.68, warm: 0.08, kept: 0.45, sky: -41, night: 0.45, gain: [1, 14], white: 0.25, key: 0.085, start: [2.25, 0.007], lamps: [13, 0.5], sun: [2.1, 1.75, 1.35], shade: [0.34, 0.51, 0.86] },
+  night: { height: 40, azimuth: 146, haze: 0.16, clouds: 0.1, clouded: 0, air: 6.0e-5, thermalAir: 0.8, warm: 0, kept: 0.7, sky: -45, night: 1, gain: [8, 26], white: 0.3, key: 0.2, start: [4.7, 0], lamps: [1, 1] },
+  dust: { height: 40, azimuth: 212, haze: 1.5, clouds: 0, clouded: 0, air: 7.5e-4, thermalAir: 0.3, warm: 0.18, kept: 0.2, sky: -14, night: 0, gain: [0.6, 2.4], white: 0.55, key: 0.24, start: [0.75, 0.17] },
 }
+
+const tint = new THREE.Vector3()
 
 /** size of the largest picture in the file, and how many numbers stand before it: nine colours of light, sun, veil, white */
 export const SKY = { width: 128, height: 64 }, NUMBERS = 36
@@ -79,8 +85,9 @@ export class Sky {
     this.now = time
     const h = (this.hour = HOURS[time]), n = new Float32Array(file, 0, NUMBERS), e = THREE.MathUtils.degToRad(h.height), a = THREE.MathUtils.degToRad(h.azimuth)
     shared.sfSunDir.value.set(Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e))
-    shared.sfSh.value.forEach((v, i) => v.fromArray(n, i * 3))
-    shared.sfSunColor.value.fromArray(n, 27); this.horizon.fromArray(n, 30); shared.sfAirColor.value.fromArray(h.veil ?? n, h.veil ? 0 : 30); this.white.fromArray(n, 33)
+    shared.sfSh.value.forEach((v, i) => { v.fromArray(n, i * 3); if (h.shade) v.multiply(tint.fromArray(h.shade)) })
+    shared.sfSunColor.value.fromArray(n, 27); if (h.sun) shared.sfSunColor.value.multiply(tint.fromArray(h.sun))
+    this.horizon.fromArray(n, 30); shared.sfAirColor.value.fromArray(h.veil ?? n, h.veil ? 0 : 30); this.white.fromArray(n, 33)
     const levels: { data: Uint32Array; width: number; height: number }[] = []
     for (let w = SKY.width, hh = SKY.height, at = NUMBERS * 4; ; w = Math.max(1, w >> 1), hh = Math.max(1, hh >> 1)) {
       levels.push({ data: new Uint32Array(file, at, w * hh), width: w, height: hh }); at += w * hh * 4
@@ -92,9 +99,9 @@ export class Sky {
     shared.sfSky.value?.dispose()
     shared.sfSky.value = map
     shared.sfSkyLod.value = 4.5
-    shared.sfNight.value = h.night
+    shared.sfNight.value = h.night; shared.sfLamps.value.set(...(h.lamps ?? [0, 0]))
     shared.sfHeat.value.set(h.warm, h.kept, h.sky, 0.24)
-    shared.sfClouds.value.x = h.shade
+    shared.sfClouds.value.x = h.clouded
     shared.sfAir.value.set(h.air, time === 'dust' ? 1800 : 1200, h.thermalAir, time === 'dust' ? 0.5 : 0.7)
   }
 }

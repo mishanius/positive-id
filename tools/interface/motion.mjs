@@ -50,7 +50,9 @@ const cost = await page.evaluate(() => { window.__show('flight'); const s = wind
 check(cost.mean < 0.5, `an update costs ${cost.mean.toFixed(3)} ms, at worst ${cost.worst.toFixed(2)} ms`)
 
 // both hands: the left on the slider, the right on the picture
-const cdp = await context.newCDPSession(page), touch = (type, p) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: p.map(([id, x, y]) => ({ id, x, y })) })
+// like on an iPhone: a finger that comes back has a new number
+let glass = 0
+const cdp = await context.newCDPSession(page), touch = async (type, p) => { await cdp.send('Input.dispatchTouchEvent', { type, touchPoints: p.map(([id, x, y]) => ({ id: glass + id, x, y })) }); if (!p.length) glass += 10 }
 await page.evaluate(() => { window.__show('search'); window.__calls.length = 0 })
 const l = await page.locator('.lens').boundingBox(), lx = l.x + 34, ly = l.y + l.height / 2
 await touch('touchStart', [[1, lx, ly]])
@@ -205,6 +207,33 @@ await page.waitForTimeout(1700); orders.push(await order({}), await order({ lock
 check(orders.join(' > ') === 'CLEARED TO ENGAGE > MISSILE ON ITS WAY > HE IS BEHIND A HOUSE > HE IS BEHIND A HOUSE > MISSILE ON ITS WAY > FOLLOW HIM > FIRE AGAIN', `the order: ${orders.join(' > ')}`)
 await page.evaluate(() => { window.__state().chase = undefined }); await page.waitForTimeout(600)
 check(/visible$/.test(await plateText()) && (await page.evaluate(() => getComputedStyle(document.querySelector('.orders')).opacity)) === '0', `after the chase: the lessons are ${(await plateText()).split(' / ')[2]}, the plate is gone`)
+
+// nothing stays pressed: a finger that lies there while something disappears under it, a button or the slider when a level ends, the page that is left, the phone that is turned
+const trail = () => page.evaluate(() => { const q = window.__calls.filter((c) => c.startsWith('pan')).map((c) => c.match(/-?[\d.]+/g).map(Number)); return { way: Math.round(q.reduce((a, c) => a + Math.abs(c[0]) + Math.abs(c[1]), 0)), zoomed: window.__calls.some((c) => c.startsWith('zoom')) } })
+const drag = async (id, x, y, dx, more = []) => { for (let i = 1; i <= 6; i++) { await touch('touchMove', [[id, x + (dx * i) / 6, y], ...more]); await page.waitForTimeout(16) } }
+const pressed = () => page.evaluate(() => document.querySelectorAll('.down').length)
+await page.evaluate(() => localStorage.setItem('positive-id', JSON.stringify({ steps: ['look', 'zoom', 'film', 'lock', 'fire', 'area', 'fly', 'blocked'] }))); await page.goto(`${page.url().replace(/&keep=1/, '')}&keep=1`); await page.waitForTimeout(700)
+const open2 = async (state) => { await level(state ?? 'start'); await page.waitForTimeout(200); await clean() }, next = () => page.evaluate(() => { window.__show('won'); window.__show('start') })
+await open2(); const fly2 = await page.locator('.turn button').first().boundingBox()
+await touch('touchStart', [[1, fly2.x + 20, fly2.y + 20]]); await page.waitForTimeout(80); await page.evaluate(() => window.__show('won')); await page.waitForTimeout(80); const flew = [await made(), await pressed()]; await next(); await touch('touchEnd', [])
+check(flew.join() === 'circle(-1) circle(0),0', `FLY is held when the level ends: ${flew[0]}`)
+for (const kind of ['blur', 'pagehide', 'resize']) { await open2(); await touch('touchStart', [[1, fly2.x + 20, fly2.y + 20]]); await page.waitForTimeout(60); await page.evaluate((k) => dispatchEvent(new Event(k)), kind); const got = [await made(), await pressed()]; await touch('touchEnd', []); check(got.join() === 'circle(-1) circle(0),0', `FLY is held, then ${kind}: ${got[0]}`) }
+await open2(); const rod = await page.locator('.lens').boundingBox(), rx = rod.x + 34, ry = rod.y + rod.height / 2
+await touch('touchStart', [[1, rx, ry]]); await touch('touchMove', [[1, rx, ry - 20]]); await page.waitForTimeout(40); await next(); await clean(); await touch('touchMove', [[1, rx, ry - 60]]); await page.waitForTimeout(40); const slid = [await made(), await pressed()]; await touch('touchEnd', [])
+check(slid.join() === ',0', `the slider is held when the level ends: afterwards ${slid[0] || 'nothing'}`)
+// a finger drags over the end of a level, and the next one; then a new finger
+await open2(); await touch('touchStart', [[1, 120, 380]]); await drag(1, 120, 380, 60); await page.evaluate(() => window.__show('won')); await drag(1, 180, 380, 150); await page.evaluate(() => window.__show('start')); await clean(); await drag(1, 330, 380, -24); const over = await trail(); await touch('touchEnd', []); await clean()
+await touch('touchStart', [[1, 120, 380]]); await drag(1, 120, 380, 60); const after2 = await trail(); await touch('touchEnd', [])
+check(over.way > 8 && over.way < 30 && !over.zoomed && after2.way > 45 && !after2.zoomed, `a finger that stays over the end of a level: ${over.way} px in the next one, a new finger ${after2.way} px, zoomed ${over.zoomed || after2.zoomed}`)
+// it rests on the result card, which goes by itself; the next finger moves the camera
+await open2('won'); await touch('touchStart', [[1, 195, 760]]); await page.waitForTimeout(3300); const began = await made(); await clean(); await touch('touchStart', [[1, 195, 760], [2, 120, 380]]); await drag(2, 120, 380, 60, [[1, 195, 760]]); const card2 = await trail(); await touch('touchEnd', [])
+check(/next\(\)/.test(began) && card2.way > 45 && !card2.zoomed, `a finger rests on the result card when it goes: the next finger moves ${card2.way} px, zoomed ${card2.zoomed}`)
+// it is there before the level: on the title
+await page.goto(`${page.url().replace(/state=\w+/, 'state=loading')}`); await page.waitForTimeout(600); await touch('touchStart', [[1, 200, 200]]); await page.waitForTimeout(80); await page.evaluate(() => { window.__show('start'); window.__calls.length = 0 }); await page.waitForTimeout(700); await drag(1, 200, 200, 60); const early2 = await trail(); await touch('touchEnd', []); await clean(); await touch('touchStart', [[1, 120, 380]]); await drag(1, 120, 380, 60); const then2 = await trail(); await touch('touchEnd', [])
+check(early2.way > 30 && !early2.zoomed && then2.way > 45 && !then2.zoomed, `a finger lies on the title when the level begins: it moves ${early2.way} px, the next one ${then2.way} px, zoomed ${early2.zoomed || then2.zoomed}`)
+// the phone is turned under it
+await open2(); await touch('touchStart', [[1, 120, 380]]); await drag(1, 120, 380, 30); await page.setViewportSize({ width: 844, height: 390 }); await page.waitForTimeout(200); await clean(); await drag(1, 400, 200, 24); const turned = await trail(); await touch('touchEnd', []); await page.setViewportSize({ width: 390, height: 844 }); await page.waitForTimeout(200)
+check(turned.way < 30 && !turned.zoomed, `the phone is turned under a finger: ${turned.way} px, zoomed ${turned.zoomed}`)
 
 // the list of levels begins at the present one, scrolls under the thumb without starting anything, and a tap starts a level
 await page.evaluate(() => document.fullscreenElement && document.exitFullscreen()); await page.waitForTimeout(400)

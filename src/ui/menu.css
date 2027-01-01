@@ -39,7 +39,7 @@
 .list .row { height: 56px; font-size: 18px; border-top: 1px solid rgb(255 255 255 / .22); color: #fff; }
 
 /* while the city comes: the title over the still picture, a line runs under it. index.html holds the same page */
-.loading { justify-content: space-between; background: linear-gradient(rgb(0 9 7 / .66), rgb(0 9 7 / .6) 130px, rgb(0 9 7 / 0) 260px), linear-gradient(to top, rgb(0 9 7 / .6), rgb(0 9 7 / 0) 90px); animation: none; }
+.loading { pointer-events: none; justify-content: space-between; background: linear-gradient(rgb(0 9 7 / .66), rgb(0 9 7 / .6) 130px, rgb(0 9 7 / 0) 260px), linear-gradient(to top, rgb(0 9 7 / .6), rgb(0 9 7 / 0) 90px); animation: none; }
 .loading.leave { opacity: 0; pointer-events: none; transition: opacity 450ms; }
 .progress { height: 2px; margin-top: 20px; background: rgb(255 255 255 / .3); }
 .progress.early { animation: wait 900ms ease-in-out infinite alternate; }

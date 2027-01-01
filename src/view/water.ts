@@ -105,7 +105,7 @@ export class Water {
         s.normal = normalize(vec3(-g.x, 1., -g.y));
         // of every wave one sees the side that looks at the camera: it mirrors the deep blue high up and not the pale sky over the horizon
         vec2 eye = cameraPosition.xz - p; float low = smoothstep(1., .25, cameraPosition.y / length(eye)); s.normal = normalize(s.normal + .2 * low * vec3(normalize(eye), 0.).xzy);
-        s.roughness = clamp(sqrt(sqrt(.0004 + lost * .55)), .05, .5);
+        s.roughness = clamp(sqrt(sqrt(.0004 + lost * (sfSunDir.y < .3 ? .2 : .55))), .05, .5);
         // sand shines through where it is shallow, and clouds of it hang in the water
         float cloud = CALM(p * .012 + 3.), reef = smoothstep(.52, .68, CALM(vec2(p.x * .022, p.y * .011) + 70.)) * smoothstep(20., 60., off) * smoothstep(420., 160., off), silt = CALM(vec2(p.x * .03, p.y * .008) + 20.); vec3 shallow = vec3(.105, .155, .14), mid = mix(vec3(.02, .088, .092), vec3(.01, .09, .12), low), sea = mix(vec3(.005, .034, .044), vec3(.002, .056, .108), low); // dark and green from straight above, blue from the side: both measured
         s.albedo = mix(mix(shallow, mid, smoothstep(6., 60., off + 40. * (silt - .5))), sea, clamp(deep * 1.3 - .1 + .5 * (cloud - .5), 0., 1.)) * (.85 + .3 * cloud) * (1. - .45 * reef);
@@ -119,6 +119,13 @@ export class Water {
         float wash = 1.4 + 2.4 * sin(sfTime * .38 + 7. * sfNoise(vec2(p.y * .02, 1.))) + 2. * tear; foam = max(foam, smoothstep(1., .15, abs(off - wash - 1.)) * .75);
         foam = max(foam, .5 * smoothstep(.8, .95, lace) * smoothstep(48., 6., off));
         foam *= .88; float bubbles = mix(1., .55 + .7 * sfNoise(p * 14.), smoothstep(.1, .02, sfPixel)); foam = clamp(foam * bubbles, 0., 1.);
+        // towards a low sun the slopes of the small waves flash one after the other, each for a second
+        if (sfSunDir.y < .3) {
+          vec3 half_ = normalize(normalize(cameraPosition - vWorld) + sfSunDir); float cell = exp2(ceil(log2(max(sfPixel, .05) * 1.5))), tilt = 1. / max(half_.y * half_.y, .01) - 1.;
+          // the crests lie across the wind, so each flash is a short line
+          vec2 q = mat2(.95, -.31 * .3, .31, .95 * .3) * bent / cell; float flash = sfNoise(q + sfTime * vec2(.6, .1)) + sfNoise(q.yx * vec2(.9, 2.1) - sfTime * vec2(.2, .9)) * .7 + sfNoise(q * .13 + 40.) * .5;
+          s.emission = sfSunColor * smoothstep(1.42, 1.85, flash) * exp(-tilt / .1) * 3.5 * (1. - foam);
+        }
         s.albedo = mix(s.albedo, vec3(.6, .63, .63), foam); s.roughness = mix(s.roughness, .8, foam); s.normal = normalize(mix(s.normal, vNormal, foam * .6)); }
         #endif`,
     }).material)

@@ -32,7 +32,7 @@ export class Effects {
   size(width: number, height: number): void { this.volumes.size(width, height) }
 
   /** anything at all for the picture-wide steps to do? */
-  get busy(): boolean { return this.marks > 0 || this.join.uniforms.uLaser.value > 0 || this.clouds.some((c) => c.alive) }
+  get busy(): boolean { return this.marks > 0 || this.volumes.trails.busy || this.join.uniforms.uLaser.value > 0 || this.clouds.some((c) => c.alive) }
 
   /** a new mission begins on clean streets */
   clear(): void {
@@ -131,8 +131,8 @@ export class Effects {
     this.drawn.length = 0
     for (const c of this.clouds) if (c.alive && c.filled && c.age > 0.012) this.drawn.push(c)
     const u = this.join.uniforms
-    u.uCloudy.value = this.drawn.length ? 1 : 0
-    if (!this.drawn.length) return
+    u.uCloudy.value = this.drawn.length || this.volumes.trails.busy ? 1 : 0
+    if (!u.uCloudy.value) return
     u.tCloud.value = this.volumes.draw(renderer, this.drawn, depth, camera, this.wind, thermal); u.uWindow.value.copy(this.volumes.window); u.uPart.value.copy(this.volumes.part)
   }
 }

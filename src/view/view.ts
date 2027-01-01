@@ -6,7 +6,9 @@ import { blocksWork } from '../load/blocks.ts'
 import { Builder, STRICT } from './builder.ts'
 import { Calm, packed } from './calm.ts'
 import { Effects } from './fx/effects.ts'
+import { Tracks } from './fx/tracks.ts'
 import { Join } from './join.ts'
+import { Lamps } from './lamps.ts'
 import { Pace } from './pace.ts'
 import { target, type Target } from './pass.ts'
 import { DayCamera, ThermalCamera } from './sensors.ts'
@@ -65,6 +67,7 @@ export class GameView implements View {
   private light!: Target; private joined!: Target
   private readonly join = new Join()
   readonly effects = new Effects(this.join)
+  private lamps!: Lamps; private tracks!: Tracks
   private shade: ContactShade | null = null; private calm: Calm | null = null; private day!: DayCamera; private thermal!: ThermalCamera
   private width = 1280; private height = 720
   /**
@@ -132,6 +135,7 @@ export class GameView implements View {
     b.pass(this.join.passes[2]!, 'heat')
     b.pass(this.thermal.last, 'heat', 'screen')
     this.loader.early(this.phone, this.blocks)
+    this.lamps = new Lamps(); this.tracks = new Tracks()
     this.waking = Math.round(performance.now() - from)
   }
   private blocks = false
@@ -146,11 +150,11 @@ export class GameView implements View {
     // the chip works on the shaders while the city is on its way
     const city = await coming
     this.builder.held = true
-    this.shadow.know(city.buildings ?? []); this.effects.know(city.buildings ?? [])
+    this.shadow.know(city.buildings ?? []); this.effects.know(city.buildings ?? []); this.lamps.know(city)
     this.warmth = new Warmth(import.meta.env.BASE_URL, (city.half ?? 600) + 60, this.phone ? 1024 : 2048)
     // files count up to six sevenths, the rest is for the shaders
     this.parts = await this.loader.load(city, onProgress, this.phone, this.blocks)
-    for (const o of [...this.parts.objects, this.effects.object]) this.scene.add(o)
+    for (const o of [...this.parts.objects, this.effects.object, this.lamps.object, this.tracks.object]) this.scene.add(o)
     await Promise.all([this.builder.first(), this.sky.load(this.hour)])
     // the next shaders wait until the first picture has been handed over: while the chip builds one it takes no picture and no shape, and the page would stand still for seconds
     this.builder.hurry = false
@@ -290,7 +294,7 @@ export class GameView implements View {
     const r = this.renderer, thermal = state.camera.mode === 'day' ? !this.builder.ready(false) : this.builder.ready(true)
     this.builder.change(thermal)
     this.frame++
-    if (state.time < this.time - 0.5) this.effects.clear()
+    if (state.time < this.time - 0.5) { this.effects.clear(); this.tracks.clear() }
     this.time = state.time
     this.sky.set(state.timeOfDay as TimeOfDay)
     // measured: before that the day camera uses what is usual at this hour
@@ -308,7 +312,9 @@ export class GameView implements View {
     this.shadow.fit(this.camera, state.camera, this.height)
     const calm = !this.without.includes('calm') && this.builder.has('calm') ? this.calm : null
     this.effects.update(state, dt)
+    this.traffic = state.traffic; this.tracks.update(state.traffic, state.time, this.smoke); this.tracks.show(thermal)
     this.parts.update(state, this.camera, this.pixelsPerMetre)
+    this.lamps.update(1 / this.pixelsPerMetre(1))
 
     if (this.without.includes('shadow')) for (const m of shared.sfShadowM.value) m.makeScale(0, 0, 0).setPosition(9, 9, 0)
     this.dots = this.pixelsPerMetre(this.camera.position.distanceTo(this.spot))
@@ -350,6 +356,15 @@ export class GameView implements View {
     if (this.drawn && this.phone && r.info.render.triangles > 900_000) console.warn(`a picture of ${r.info.render.triangles} triangles in ${r.info.render.calls} calls: ${[...this.drawn].sort((a, b) => b[1] - a[1]).slice(0, 7).map(([k, n]) => `${k} ${Math.round(n / 1000)}k`).join(', ')}`)
   }
 
+  /** a tyre slips: a little smoke and dust behind the car, three times a second */
+  private readonly smoke = (x: number, y: number, z: number, strong: number, car: number): void => {
+    const t = shared.sfTime.value, { traffic } = this, v = traffic!.speed[car]!, a = traffic!.heading[car]!
+    if (Math.abs(t - this.smoked) < 0.3 || v < 3) return
+    this.smoked = t
+    this.effects.volumes.trails.slip(this.spot2.set(x, y + 0.25, z), Math.sin(a) * v, Math.cos(a) * v, 0.3, 0.8, strong)
+  }
+  private smoked = -1; private traffic: FrameState['traffic'] | null = null; private readonly spot2 = new THREE.Vector3()
+
   /** the numbers behind the picture, for tests */
   light0() {
     const v = (x: THREE.Vector3) => x.toArray().map((n) => +n.toFixed(4))
@@ -357,7 +372,7 @@ export class GameView implements View {
   }
 
   /** The city that was handed over has got its surroundings. */
-  grow(city: CityData): void { this.shadow.know(city.buildings); this.parts.grow?.() }
+  grow(city: CityData): void { this.shadow.know(city.buildings); this.lamps.know(city); this.parts.grow?.() }
 
   /** The last picture was as good as it gets: now the still one that stood in its place can go. Before that the ground and the finer houses are still missing. */
   get complete(): boolean { return this.last !== '' && (this.parts.settled ?? true) }

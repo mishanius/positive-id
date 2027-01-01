@@ -20,7 +20,7 @@
  *   vec3 vWorld      metres                      vec2 vUv, vec4 vColor   from the geometry; vColor is 1 without colours
  *   vec3 vNormal     world, length 1, on double sided things turned to the camera; `s.normal` starts with it
  *   float sfPixel    metres one pixel covers here: fade out what is finer, or it flickers
- *   float sfTime     seconds                     float sfNight           0 day .. 1 night, for lamps and lit windows
+ *   float sfTime     seconds                     float sfNight           0 day .. 1 night      vec2 sfLamps  for lit windows
  *   float sfHash(vec2), sfHash(vec3), sfNoise(vec2), sfNoise(vec3), sfFbm(vec2)     0..1
  * `s` starts as a dull grey wall: set only what differs. `s.emission` is in the same unit as light: 1 is a white wall in the
  * noon sun, a lit window at night 0.004 to 0.02, the glass of a street lamp 2, a headlamp 10.
@@ -88,6 +88,8 @@ export const shared = {
   /** many pictures are added up (calm.ts) and show things finer than the dots they are drawn with: their size in those dots */
   sfFine: { value: 1 },
   sfNight: { value: 0 },
+  /** how bright the lamps behind windows are against the light of the hour (1 at night), and which share of them is on */
+  sfLamps: { value: new THREE.Vector2() },
   /** half the width of the sun as seen from the ground, in metres for each metre between a thing and its shadow; the real sun alone: 0.0047 */
   sfSunWide: { value: 0.006 },
   /** changes every frame, so that the fine pattern in soft shadows does not stand still */
@@ -134,7 +136,7 @@ struct Surface {
   vec3 albedo; vec3 normal; float roughness; float metal; float ao; float clearcoat; float translucency; vec3 emission; float alpha;
   /* °C above the air */ float heat; /* °C gained in full sun */ float sunWarm; /* 0..1, share of the cold sky it mirrors in thermal */ float mirror; /* only for the names in MOVES: 0 for a thing that stands still now, as a parked car */ float moves;
 };
-uniform float sfTime, sfNight, sfFine; uniform sampler2D sfGrain;
+uniform float sfTime, sfNight, sfFine; uniform vec2 sfLamps; uniform sampler2D sfGrain;
 float sfPixel;
 float luminance(vec3 c) { return dot(c, vec3(.2126729, .7151522, .0721750)); }
 float sfHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }

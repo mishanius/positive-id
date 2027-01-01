@@ -122,7 +122,7 @@ void cCurtain(inout Surface s, vec2 q, float rise, float every, vec3 paint, vec3
   g = mix(g, paint * (.45 + .3 * r.y), step(.86, r.z) * .6);
   s.albedo = mix(mix(g, paint * .36, min(band, 1.)), paint * .8 + .03, bar * .55);
   D(s.metal = mix(.35, .88, glass); s.roughness = mix(.38, .10, glass); s.normal = normalize(vNormal + (side * (r.y - .5) + vec3(0., r.w - .5, 0.)) * .018 * glass);
-    s.emission = mix(vec3(1., .64, .32), vec3(.9, .93, 1.), step(.8, room.y)) * step(room.x, .36) * (.35 + .65 * r.x) * glass * sfNight * .011;)
+    s.emission = mix(vec3(1., .64, .32), vec3(.9, .93, 1.), step(.8, room.y)) * step(room.x, .36 * sfLamps.y) * (.35 + .65 * r.x) * glass * sfLamps.x * .011;)
   T(s.mirror = .6 * glass; s.sunWarm = mix(7., 2., glass); s.heat += .5 * band - 1.2 * glass;)
   if (every > .5 && k.y > .5 && mod(k.y, every) < .5) { float slat = cLines(q.y, .45, .2, cPx.y); s.albedo = vec3(.27, .285, .31) * (1. - .45 * slat) * (1. - .35 * bar); D(s.metal = .2; s.roughness = .5; s.emission = vec3(0.);) T(s.mirror = .1; s.sunWarm = 7.; s.heat = 2.;) }
 }
@@ -216,7 +216,7 @@ const SURFACE = /* glsl */ `
           uint m = cHash(h, 15u); vec4 t = cParts(m); float x = c.x - .3 - .4 * wide * t.w, i = floor(x / .7);
           if (t.z < .3 && (flat_ & 1u) == 0u && i >= 0. && i <= float(m & 3u)) { vec4 g = cParts(cHash(m, uint(i))); s.albedo = mix(s.albedo, g.z < .3 ? vec3(.71) : g.z < .5 ? vec3(.20, .25, .34) : g.z < .62 ? vec3(.40, .16, .13) : g.z < .8 ? vec3(.62, .54, .40) : vec3(.10, .11, .135), cBox(vec2(x - i * .7, c.y), vec4(.03, .71 - .45 * g.y, .62, 1.06)) * (1. - smoothstep(.3, .7, cPx.x))); }
         }
-        T(s.sunWarm *= 1. - .5 * mouth;) D(s.emission = vec3(1., .7, .4) * step(r.w, .32) * mouth * sfNight * .006;)
+        T(s.sunWarm *= 1. - .5 * mouth;) D(s.emission = vec3(1., .7, .4) * step(r.w, .32 * sfLamps.y) * mouth * sfLamps.x * .006;)
       } else if (kind == 9) {
         // open pillars: one looks into the shade under the house
         s.albedo = mix(s.albedo, mix(vec3(.05, .048, .045), vec3(.13, .125, .115), smoothstep(1.6, .0, c.y)), mouth); s.ao *= 1. - .7 * mouth; T(s.sunWarm *= 1. - .8 * mouth;)
@@ -246,7 +246,7 @@ const SURFACE = /* glsl */ `
         room += vec3(.086, .091, .093) * (ln > 0. ? 1. : 2.5) * (.5 + 1.3 * smoothstep(.3, .7, cNoise(vec2(q.x / 31. + a.x, q.y / 23. + a.y)).r) + .8 * a.x * a.x);
         s.albedo = mix(s.albedo, room * mix(.6, 1., sunny), glass);
         D(s.roughness = mix(mix(s.roughness, .5, open), .07, glass); s.normal = normalize(vNormal + (cT * (a.x - .5) + vec3(0., a.y - .5, 0.)) * .025 * glass);
-          s.emission = mix(vec3(1., .66, .34), vec3(.85, .93, 1.), step(.72, t.x)) * step(a.z, kind == 2 || kind == 5 ? .2 : kind == 6 || kind == 7 ? .12 : kind == 8 ? .95 : .34) * sfNight * (.0035 + .011 * t.y) * (.35 + .65 * dot(room, vec3(1.6))) * glass;)
+          s.emission = mix(vec3(1., .66, .34), vec3(.85, .93, 1.), step(.72, t.x)) * step(a.z, (kind == 2 || kind == 5 ? .2 : kind == 6 || kind == 7 ? .12 : kind == 8 ? .95 : .34) * sfLamps.y) * sfLamps.x * (.0035 + .011 * t.y) * (.35 + .65 * dot(room, vec3(1.6))) * glass;)
         T(s.mirror = mix(s.mirror, .7, glass); s.sunWarm = mix(s.sunWarm, 1.5, glass); s.heat = mix(s.heat, -3. + 5. * smoothstep(.78, 1., t.w), glass);)
         // their colour: that of the house, or what single flats have put in later
         vec4 b = cParts(cHash(h, 21u)); int own = (habits >> 2) & 7, tone = b.x * 255. < (own > 3 ? 129.5 : mixed ? 99.5 : 214.5) ? own : int(b.y * 255. + .5) % (own > 3 ? 3 : 6);

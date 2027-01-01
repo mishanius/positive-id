@@ -65,7 +65,7 @@ void main() {
 
 /** the two colours of the dust: earth from below is dark and damp; what the blast sweeps off the street is dry and pale, and plaster is paler still */
 const DUST: Partial<Record<CloudKind, [number[], number[]]>> = { blast: [[0.335, 0.262, 0.188], [0.262, 0.238, 0.21]], dust: [[0.45, 0.355, 0.24], [0.36, 0.3, 0.225]], wall: [[0.45, 0.4, 0.34], [0.37, 0.35, 0.325]], fall: [[0.45, 0.4, 0.34], [0.37, 0.35, 0.325]] }
-const middle = new THREE.Vector3(), corner = new THREE.Vector3()
+const middle = new THREE.Vector3(), corner = new THREE.Vector3(), room = new THREE.Box3()
 /** their picture has two thirds of the dots of the real one, each way: half would blur the billows when a cloud fills the screen */
 const SHARE = 0.66
 
@@ -111,7 +111,7 @@ export class Volumes {
       }
     }
     for (const c of clouds) box(c.min, corner.copy(c.min).add(c.size))
-    if (this.trails.busy) box(this.trails.box.min, this.trails.box.max)
+    if (this.trails.busy) { this.trails.box(room); box(room.min, room.max) }
     const { width: w, height: h } = this.half, rim = 0.006
     x0 = THREE.MathUtils.clamp(x0 - rim, 0, 0.99); y0 = THREE.MathUtils.clamp(y0 - rim, 0, 0.99); x1 = THREE.MathUtils.clamp(x1 + rim, x0 + 0.01, 1); y1 = THREE.MathUtils.clamp(y1 + rim, y0 + 0.01, 1)
     const vw = Math.min(w, Math.ceil(((x1 - x0) * w) / SHARE)), vh = Math.min(h, Math.ceil(((y1 - y0) * h) / SHARE))

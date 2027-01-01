@@ -34,6 +34,15 @@ export const clock = (seconds: number): string => {
   return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`
 }
 
+/** The buttons and the slider that are held down at the moment, each with how it is let go. */
+const held = new Set<() => void>()
+export const hold = (end: () => void): void => { held.add(end) }
+/**
+ * Lets go of all of them. The end of a touch is not always told: what disappears under a finger takes it along, and so do a call,
+ * the notification centre and another app.
+ */
+export function release(): void { const all = [...held]; held.clear(); for (const end of all) end() }
+
 /**
  * A button for playing: it acts the moment the finger touches it, shows it at once, and never takes the keyboard,
  * because Space belongs to the game. `up` is called when the finger leaves, however that happens.
@@ -44,6 +53,7 @@ export function press(b: HTMLElement, down: () => void, up?: () => void): void {
     e.preventDefault()
     b.setPointerCapture(e.pointerId)
     b.classList.add('down')
+    hold(end)
     down()
   })
   const end = (): void => {

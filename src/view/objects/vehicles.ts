@@ -174,7 +174,7 @@ void main() {
   float light = 0.;
   for (int i = -1; i < 2; i += 2) { vec2 q = vec2(vAt.x - .62 * float(i), vAt.y - 2.1); float r = length(q) + .6, side = q.x / r * 3.1; light += exp(-side * side) * smoothstep(0., 3.5, q.y) * 34. / (r * r + 38.) * smoothstep(27., 12., q.y); }
   vec3 there = sfSh[0] + sfSh[1] + sfSunColor * max(sfSunDir.y, 0.) / 3.14159;
-  gl_FragColor = vec4(sfMode == 0 ? vec3(1., .93, .8) * light * .0016 * smoothstep(.2, .5, sfNight) / max(dot(there, vec3(.333)), 1e-6) : vec3(0.), 0.);
+  gl_FragColor = vec4(sfMode == 0 ? vec3(1., .93, .8) * light * mix(.03, .0016, smoothstep(.5, .9, sfNight)) * smoothstep(.2, .5, sfNight) / max(dot(there, vec3(.333)), 1e-6) : vec3(0.), 0.);
 }`,
 }
 

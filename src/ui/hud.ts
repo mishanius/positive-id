@@ -2,7 +2,7 @@ import type { CityData, HudState, Quality, SensorMode } from '../contracts.ts'
 import { outlook } from './areas.ts'
 import { begun } from './begun.ts'
 import { Card } from './card.ts'
-import { clamp, el, flag } from './dom.ts'
+import { clamp, el, flag, release } from './dom.ts'
 import { Hints } from './hints.ts'
 import { SmallMap } from './map.ts'
 import { Menu } from './menu.ts'
@@ -92,6 +92,8 @@ export class Hud {
   /** when the player last steered a laser away */
   private sent = -9999
   private before = { killed: 0, flying: false, locked: false }
+  /** every button, the slider and every finger on the picture */
+  private letGo: () => void
 
   constructor(private root: HTMLElement, private on: HudActions) {
     this.settings = this.store.settings
@@ -102,13 +104,18 @@ export class Hud {
     this.play = el('div.play', this.shade, this.map.root, this.map.place, this.panel.root, this.card.root, this.orders.alarm, this.orders.root, this.hints.root, this.sight.root)
     root.classList.add('hud')
     root.append(this.play, this.menu.root)
-    fingers(root, () => this.was.phase === 'playing', on, (what, x, y) => {
+    const forget = fingers(root, () => this.was.phase === 'playing', on, (what, x, y) => {
       if (what === 'tap') this.touched(x, y)
       else this.hints.done(what)
     })
+    this.letGo = () => { release(); forget() }
     // whoever takes the mouse on a machine with both gets the controls for the mouse, and the other way round
     addEventListener('pointerdown', (e) => this.hands(e.pointerType !== 'mouse'), true)
     addEventListener('contextmenu', (e) => { if (this.touch) e.preventDefault() })
+    // nothing may stay pressed when the page is left or the phone is turned; and no button when a finger comes that is the only one on the glass
+    for (const kind of ['blur', 'pagehide', 'resize']) addEventListener(kind, this.letGo)
+    document.addEventListener('visibilitychange', this.letGo)
+    addEventListener('pointerdown', (e) => { if (e.isPrimary) release() }, true)
     addEventListener('gesturestart', (e) => e.preventDefault())
     addEventListener('keydown', (e) => {
       // the mouse belongs to the camera while playing, so a computer needs a key for what a finger does on the map
@@ -170,6 +177,7 @@ export class Hud {
   private enter(s: HudState, fresh: boolean): void {
     if (!this.was.phase) { this.on.quality(this.settings.quality); this.on.sound(this.settings.sound) }
     this.was.phase = s.phase; this.was.mission = s.mission.number; this.wait = 0
+    this.letGo()
     flag(this.root, 'playing', s.phase === 'playing')
     if (fresh) {
       this.card.show(s)

@@ -4,17 +4,18 @@ import { test } from 'node:test'
 interface Finger { identifier: number; clientX: number; clientY: number }
 const heard: Record<string, (e: unknown) => void> = {}
 Object.assign(globalThis, { addEventListener: (kind: string, f: (e: unknown) => void) => { heard[kind] = f }, innerWidth: 402, innerHeight: 714 })
-const { fingers } = await import('../src/ui/touch.ts')
+const { fingers } = await import('../src/ui/touch.ts'), { press, release } = await import('../src/ui/dom.ts')
 
 const did = { x: 0, y: 0, zoom: 1, locks: 0 }
-fingers({ contains: () => false } as unknown as HTMLElement, () => true, {
+let playing = true
+const forget = fingers({ contains: () => false } as unknown as HTMLElement, () => playing, {
   pan: (x: number, y: number) => { did.x += x; did.y += y }, zoom: (k: number) => { did.zoom *= k }, lock: () => { did.locks++ },
 } as never, () => {})
 
 let now = 0
 const at = (identifier: number, clientX: number, clientY: number): Finger => ({ identifier, clientX, clientY })
 /** `all`: who is on the glass after this event, as the browser says it */
-const send = (type: string, changedTouches: Finger[], all: Finger[] = changedTouches): void => heard[type]({ type, changedTouches, touches: all, timeStamp: (now += 16), cancelable: true, preventDefault() {}, target: {} })
+const send = (type: string, changedTouches: Finger[], all: Finger[] = changedTouches, target: unknown = {}): boolean => { let prevented = false; heard[type]({ type, changedTouches, touches: all, timeStamp: (now += 16), cancelable: true, preventDefault() { prevented = true }, target }); return prevented }
 const fresh = (): void => { Object.assign(did, { x: 0, y: 0, zoom: 1, locks: 0 }) }
 
 test('a finger whose end was never told is forgotten: the next one moves the camera and does not zoom', () => {
@@ -40,4 +41,45 @@ test('two fingers zoom, and one of them that stays goes on dragging', () => {
   for (let i = 1; i <= 5; i++) send('touchmove', [at(4, 100 + i * 10, 350)])
   assert.ok(did.x - x < -40 && did.zoom === k)
   send('touchend', [at(4, 150, 350)], [])
+})
+
+test('a finger that stays on the glass over the end of a level goes on in the next one, without a jump', () => {
+  fresh()
+  send('touchstart', [at(6, 100, 300)]); send('touchmove', [at(6, 130, 300)])
+  assert.ok(did.x < -29 && did.x > -31)
+  playing = false; forget() // the result card
+  for (let i = 1; i <= 5; i++) send('touchmove', [at(6, 130 + i * 30, 300)])
+  playing = true; forget() // the next level
+  send('touchmove', [at(6, 285, 300)]); send('touchmove', [at(6, 295, 300)])
+  assert.ok(did.x === -40 && did.zoom === 1, `moved ${did.x}`)
+  send('touchend', [at(6, 295, 300)], [])
+  assert.equal(did.locks, 0, 'and its end is no tap')
+})
+
+test('a finger that lay there before the level began takes hold as soon as it moves', () => {
+  fresh(); playing = false
+  send('touchstart', [at(7, 200, 600)])
+  playing = true
+  send('touchmove', [at(7, 200, 590)]); send('touchmove', [at(7, 200, 560)])
+  assert.ok(did.y === 30 && did.zoom === 1, `moved ${did.y}`)
+  send('touchend', [at(7, 200, 560)], [])
+})
+
+test('a button of the page itself keeps its click while a level runs', () => {
+  const lost = { closest: () => lost }
+  assert.equal(send('touchstart', [at(8, 200, 350)], undefined, lost), false)
+  assert.equal(send('touchend', [at(8, 200, 350)], [], lost), false)
+  assert.equal(send('touchstart', [at(9, 200, 350)]), true, 'on the picture there is none')
+  send('touchend', [at(9, 200, 350)], [])
+})
+
+test('a button whose end is never told is let go, once', () => {
+  const on: Record<string, (e: unknown) => void> = {}, names = new Set<string>(), did: string[] = []
+  const button = { tabIndex: 0, setPointerCapture() {}, classList: { add: (n: string) => names.add(n), remove: (n: string) => names.delete(n), contains: (n: string) => names.has(n) }, addEventListener: (kind: string, f: (e: unknown) => void) => { on[kind] = f } }
+  press(button as unknown as HTMLElement, () => did.push('down'), () => did.push('up'))
+  on.pointerdown({ preventDefault() {}, pointerId: 1 })
+  release(); release(); on.pointerup({})
+  assert.deepEqual(did, ['down', 'up']); assert.equal(names.size, 0)
+  on.pointerdown({ preventDefault() {}, pointerId: 2 }); on.pointerup({})
+  assert.deepEqual(did, ['down', 'up', 'down', 'up'])
 })
