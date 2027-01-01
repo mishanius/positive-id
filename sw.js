@@ -3,7 +3,7 @@
  * The page itself is always asked for first: nobody plays an old version while there is a line.
  * tools/pack/pack.mjs writes the name of the build and its files into this line.
  */
-const BUILD = '450ee63e', FILES = ["./","packs/first-28da6557.bin","packs/more-b6d7a290.bin","manifest.webmanifest","assets/index-jxHMbe4Y.js","assets/index-q7_2bvHq.css","fonts/B612-Bold.woff2","fonts/B612-Regular.woff2","fonts/B612Mono-Bold.woff2","fonts/B612Mono-Regular.woff2","icons/apple-touch-icon.png","icons/icon-192.png","icons/icon-32.png","icons/icon-512.png","icons/icon-maskable-512.png","icons/icon.svg","still/side.webp","still/up.webp"]
+const BUILD = 'f5a4f597', FILES = ["./","packs/first-5c337e58.bin","packs/more-fa4a70c3.bin","manifest.webmanifest","assets/index-Bqu8XBi1.js","assets/index-nLLcv22x.css","fonts/B612-Bold.woff2","fonts/B612-Regular.woff2","fonts/B612Mono-Bold.woff2","fonts/B612Mono-Regular.woff2","icons/apple-touch-icon.png","icons/icon-192.png","icons/icon-32.png","icons/icon-512.png","icons/icon-maskable-512.png","icons/icon.svg","still/side.webp","still/up.webp"]
 const KEPT = `game-${BUILD}`, PATIENCE = 2500
 const HOME = new URL('./', location).href, known = new Set(FILES.map((f) => new URL(f, HOME).href))
 /** a name that changes with its content: what is kept under it is never old */
