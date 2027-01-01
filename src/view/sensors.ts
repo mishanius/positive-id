@@ -1,13 +1,14 @@
 /** The two cameras under the drone: what happens between the light (or the heat) that arrives and the picture on the operator's screen. */
 import * as THREE from 'three'
+import { OPEN, packed } from './calm.ts'
 import { ONE, Pass, target, type Target } from './pass.ts'
 import { shared } from './surface.ts'
 
-const smallShader = /* glsl */ `
+const smallShader = OPEN + /* glsl */ `
 uniform sampler2D tIn; uniform float uLog; uniform vec2 uRange;
 void main() {
   float sum = 0.; vec2 px = vec2(dFdx(uvAt.x), dFdy(uvAt.y));
-  for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) { vec3 c = textureLod(tIn, uvAt + (vec2(x, y) - 1.5) * .25 * px, 0.).rgb; sum += uLog > .5 ? log2(max(dot(c, vec3(.2126, .7152, .0722)), 1e-7)) : c.r; }
+  for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) { vec3 c = opened(textureLod(tIn, uvAt + (vec2(x, y) - 1.5) * .25 * px, 0.).rgb); sum += uLog > .5 ? log2(max(dot(c, vec3(.2126, .7152, .0722)), 1e-7)) : c.r; }
   // sixteen bits in two bytes: plain bytes are what every phone can read back; and once more in one, which can be blended
   float v = clamp((sum / 16. - uRange.x) / uRange.y, 0., 1.) * 255.; o = vec4(floor(v) / 255., fract(v), v / 255., 1.);
 }`
@@ -28,7 +29,7 @@ class Probe {
   constructor(log: boolean, private readonly low: number, private readonly span: number, upright: boolean) {
     this.w = upright ? 36 : 64; this.h = upright ? 64 : 36
     this.small = target(this.w, this.h, { type: THREE.UnsignedByteType })
-    this.pass = new Pass('probe', smallShader, { tIn: { value: null }, uLog: { value: log ? 1 : 0 }, uRange: { value: new THREE.Vector2(low, span) } })
+    this.pass = new Pass('probe', smallShader, { tIn: { value: null }, uLog: { value: log ? 1 : 0 }, uRange: { value: new THREE.Vector2(low, span) }, ...(log ? packed : { uCode: { value: 0 }, uGain: { value: 1 } }) })
   }
 
   look(renderer: THREE.WebGLRenderer, picture: THREE.Texture, now = false): void {
@@ -65,11 +66,11 @@ vec3 grain(vec2 dot_, float t) {
 
 // ------------------------------------------------------------------------------------------------------------ day
 
-const brightShader = /* glsl */ `
+const brightShader = OPEN + /* glsl */ `
 uniform sampler2D tIn; uniform float uOver; // light brighter than this glows
 void main() {
   vec2 px = 1. / vec2(textureSize(tIn, 0)); vec3 sum = vec3(0.); float w = 0.;
-  for (int i = 0; i < 4; i++) { vec3 c = texture(tIn, uvAt + (vec2(i & 1, i >> 1) * 2. - 1.) * px).rgb; float l = max(max(c.r, c.g), c.b), k = 1. / (1. + l / uOver); sum += min(c * max(l - uOver, 0.) / max(l, 1e-6), vec3(uOver * 5.)) * k; w += k; }
+  for (int i = 0; i < 4; i++) { vec3 c = opened(texture(tIn, uvAt + (vec2(i & 1, i >> 1) * 2. - 1.) * px).rgb); float l = max(max(c.r, c.g), c.b), k = 1. / (1. + l / uOver); sum += min(c * max(l - uOver, 0.) / max(l, 1e-6), vec3(uOver * 5.)) * k; w += k; }
   o = vec4(sum / w, 1.);
 }`
 const downShader = /* glsl */ `
@@ -83,8 +84,8 @@ void main() {
   o = vec4(c / 12., 1.);
 }`
 
-const dayShader = SHIMMER + GRAIN + /* glsl */ `
-uniform sampler2D tIn, tGlow, tLocal; uniform vec3 uWhite, uVeil; uniform float uCrisp, uBite, uExposure, uSharp, uTime, uNoise, uGlow, uColour, uBlack, uLocal; uniform vec4 uGlare; uniform vec2 uSide;
+const dayShader = SHIMMER + GRAIN + OPEN + /* glsl */ `
+uniform sampler2D tIn, tGlow, tLocal; uniform vec3 uWhite, uVeil; uniform float uFine, uBite, uExposure, uSharp, uTime, uNoise, uGlow, uColour, uBlack, uLocal; uniform vec4 uGlare; uniform vec2 uSide;
 /* straight for most of the range, like video; only the last part of the highlights bends over, and very bright things lose their colour */
 vec3 curve(vec3 c) {
   float peak = max(c.r, max(c.g, c.b)), knee = .72;
@@ -100,7 +101,7 @@ float around(vec2 uv) {
   vec2 a = f * f, b = a * f, w0 = (-b + 3. * a - 3. * f + 1.) / 6., w1 = (3. * b - 6. * a + 4.) / 6., w2 = (-3. * b + 3. * a + 3. * f + 1.) / 6., w3 = b / 6., g0 = w0 + w1, g1 = w2 + w3, h0 = (w1 / g0 - 1. + p) / s, h1 = (w3 / g1 + 1. + p) / s;
   return (g0.y * (g0.x * texture(tLocal, h0).b + g1.x * texture(tLocal, vec2(h1.x, h0.y)).b) + g1.y * (g0.x * texture(tLocal, vec2(h0.x, h1.y)).b + g1.x * texture(tLocal, h1).b)) * 28. - 20.;
 }
-/* between the dots: a curve through four of them each way, five reads. Only for a picture in which nothing is finer than a dot, every other one would show its stairs */
+/* between the dots of the sum: a curve through four of them each way, five reads */
 vec3 between(vec2 uv, vec2 size) {
   vec2 p = uv * size, c = floor(p - .5) + .5, f = p - c, f2 = f * f, f3 = f2 * f, w0 = -.5 * f3 + f2 - .5 * f, w1 = 1.5 * f3 - 2.5 * f2 + 1., w3 = .5 * f3 - .5 * f2, w12 = 1. - w0 - w3;
   vec2 a = (c - 1.) / size, b = (c + (w12 - w1) / w12) / size, d = (c + 2.) / size; float u = w12.x * w0.y, l = w0.x * w12.y, m = w12.x * w12.y, r = w3.x * w12.y, o = w12.x * w3.y;
@@ -108,10 +109,17 @@ vec3 between(vec2 uv, vec2 size) {
 }
 void main() {
   vec2 size = vec2(textureSize(tIn, 0)), px = 1. / size, at = shimmer(uvAt, size), v = uvAt - .5; float corner = dot(v, v) * 2.; corner *= corner; // 1 in the corners: no lens is as sharp there as in the middle
-  // Between our dots and those of the screen lies no whole number. Four reads a third of a dot away from the place keep fine things equally sharp everywhere, one read would not
   vec3 a = vec3(0.), b = vec3(0.);
-  for (int i = 0; i < 4; i++) { vec2 q = (vec2(i & 1, i >> 1) * 2. - 1.) * px; a += texture(tIn, at + q * (.36 + .7 * corner)).rgb; b += texture(tIn, at + q * (1.5 + .7 * corner)).rgb; }
-  a *= .25; if (uCrisp > .5) a = mix(between(at, size), a, min(corner * 1.5, 1.)); a = max(a - uVeil, 0.); b = max(b * .25 - uVeil, 0.);
+  for (int i = 0; i < 4; i++) { vec2 q = vec2(i & 1, i >> 1) * 2. - 1.; b += texture(tIn, at + q * px * (1.5 + .7 * corner)).rgb; }
+  if (uCode > .5) {
+    // the sum has the dots of the screen. It is made of dots half as large again: what that takes from the finest things is given back here, and nothing else gets harder
+    a = between(at, size); vec3 n = vec3(0.); for (int i = 0; i < 4; i++) n += texture(tIn, at + (i < 2 ? vec2(float(i) * 2. - 1., 0.) : vec2(0., float(i) * 2. - 5.)) * px).rgb;
+    a = clamp(a + clamp(dot(a - n * .25, vec3(.299, .587, .114)) * uFine * (1. - .7 * corner), -.07, .07), 0., 1.);
+  } else {
+    // Between our dots and those of the screen lies no whole number. Four reads a third of a dot away from the place keep fine things equally sharp everywhere, one read would not
+    for (int i = 0; i < 4; i++) a += texture(tIn, at + (vec2(i & 1, i >> 1) * 2. - 1.) * px * (.36 + .7 * corner)).rgb * .25;
+  }
+  a = max(opened(a) - uVeil, 0.); b = max(opened(b * .25) - uVeil, 0.);
   // the electronics lift what differs from its surroundings, so that walls in sun and shade stand apart even through two kilometres of air
   float own = log2(max(dot(b, vec3(.2126, .7152, .0722)), 1e-7)), lift = exp2(clamp(own - log2(max(exp2(around(uvAt)) - dot(uVeil, vec3(.2126, .7152, .0722)), 1e-7)), -2.2, 1.6) * uLocal);
   vec3 k = uExposure * uWhite * lift, glow = texture(tGlow, uvAt).rgb * uGlow;
@@ -132,19 +140,17 @@ void main() {
 export class DayCamera {
   private readonly probe: Probe
   private readonly glow: Target[] = []
-  private readonly bright = new Pass('bright', brightShader, { tIn: { value: null }, uOver: { value: 1 } })
+  private readonly bright = new Pass('bright', brightShader, { tIn: { value: null }, uOver: { value: 1 }, ...packed })
   private readonly down = new Pass('down', downShader, { tIn: { value: null } })
   private readonly up = new Pass('up', upShader, { tIn: { value: null } }, { blending: THREE.AdditiveBlending, transparent: true })
   private readonly out = new Pass('day', dayShader, {
-    tIn: { value: null }, tGlow: { value: null }, uWhite: { value: new THREE.Vector3(1, 1, 1) }, uCrisp: { value: 0 }, uBite: { value: 0.36 }, uExposure: { value: 1 }, uSharp: { value: 0.55 }, uVeil: { value: new THREE.Vector3() }, uTime: { value: 0 },
+    tIn: { value: null }, tGlow: { value: null }, uWhite: { value: new THREE.Vector3(1, 1, 1) }, ...packed, uFine: { value: 0.25 }, uBite: { value: 0.36 }, uExposure: { value: 1 }, uSharp: { value: 0.55 }, uVeil: { value: new THREE.Vector3() }, uTime: { value: 0 },
     uNoise: { value: 0.012 }, uGlow: { value: 0.05 }, uColour: { value: 1.12 }, uBlack: { value: 0.012 }, uShimmer: { value: 0 }, uClock: { value: 0 }, tLocal: { value: null }, uLocal: { value: 0.2 }, /** colour and strength of stray sunlight, and where in the picture the sun is */ uGlare: { value: new THREE.Vector4() }, uSide: { value: new THREE.Vector2() },
   })
   /** no grain and no stray light, for a picture that has to be small as a file */
   clean = false
-  /** nothing in the picture is finer than its dots (calm.ts): then the electronics may sharpen it without making it sparkle */
-  calm = false
-  /** for tests: how much it is sharpened; null: as usual */
-  sharp: number | null = null
+  /** for tests: how much it is sharpened, the finest things and everything; null: as usual */
+  sharp: [number, number] | null = null
   /** stops of light, and the light that lies over everything and is taken off as black */
   stops: number | null = null
   veil = 0
@@ -169,7 +175,7 @@ export class DayCamera {
     const { gain, key } = hour, late = Math.min(hour.night * 2.5, 1)
     // by day the shade is open and the air pale, as on photographs from up there; in the evening and at night it may be deep
     this.out.uniforms.uBite!.value = 0.24 + 0.12 * late
-    this.out.uniforms.uCrisp!.value = this.calm ? 1 : 0; this.out.uniforms.uSharp!.value = this.sharp ?? (this.calm ? 0.65 : 0.55)
+    ;[this.out.uniforms.uFine!.value, this.out.uniforms.uSharp!.value] = this.sharp ?? [0.25, packed.uCode.value ? 0.5 : 0.55]
     this.out.uniforms.uShimmer!.value = shimmer; this.out.uniforms.uClock!.value = time % 500
     if (measured) this.probe.look(renderer, picture.texture, still); else [this.stops, this.veil] = hour.start
     if (this.probe.fresh) {
@@ -212,13 +218,13 @@ export class DayCamera {
 const SHORT = 512
 const BINS = 64
 
-const detectorShader = GRAIN + /* glsl */ `
+const detectorShader = GRAIN + OPEN + /* glsl */ `
 uniform sampler2D tIn; uniform float uFrame, uGrain;
 float hash(vec3 p) { p = fract(p * vec3(.1031, .1030, .0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
 void main() {
   // every element of the detector collects the heat of its patch and a little of its neighbours'
   vec2 cell = vec2(dFdx(uvAt.x), dFdy(uvAt.y)); float t = 0., w = 0.;
-  for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) { float k = exp(-float(x * x + y * y) * .3); t += k * min(texture(tIn, uvAt + vec2(x, y) * .6 * cell).r, 900.); w += k; }
+  for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) { float k = exp(-float(x * x + y * y) * .3); t += k * min(opened(texture(tIn, uvAt + vec2(x, y) * .6 * cell).rgb).r, 900.); w += k; }
   vec2 g = floor(gl_FragCoord.xy);
   float n = grain(g, uFrame).x * 3.2;
   float columns = (hash(vec3(g.x, 1.7, 4.)) - .5) * .32 + (hash(vec3(floor(g.x / 2.), 7.7, 9.)) - .5) * .26 + (hash(vec3(g.x, 3.1, floor(uFrame / 9.))) - .5) * .16;
@@ -248,7 +254,7 @@ void main() {
 export class ThermalCamera {
   private readonly probe: Probe
   private readonly detector: Target; private readonly half: Target; private readonly wide: Target; private readonly halo: Target; private readonly spare: Target
-  private readonly read = new Pass('detector', detectorShader, { tIn: { value: null }, uFrame: { value: 0 }, uGrain: { value: 0.075 } })
+  private readonly read = new Pass('detector', detectorShader, { tIn: { value: null }, uFrame: { value: 0 }, uGrain: { value: 0.075 }, ...packed })
   private readonly gauss = new Pass('gauss', gaussShader, { tIn: { value: null }, uStep: { value: new THREE.Vector2() }, uTop: { value: 1e4 } })
   private readonly out = new Pass('thermal', thermalShader, {
     tIn: { value: null }, tWide: { value: null }, tHalo: { value: null }, tCurve: { value: null }, uLow: { value: 0 }, uHigh: { value: 10 }, uDetail: { value: 0.5 }, uInvert: { value: 0 }, uFlash: { value: 0 }, uEnd: { value: 1 }, uShimmer: { value: 0 }, uClock: { value: 0 },

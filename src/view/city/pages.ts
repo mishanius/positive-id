@@ -78,7 +78,7 @@ export class Pages {
           vec2 f = fract(g * exp2(-float(e.b))); f.y = 1. - f.y;
           vec2 at = (vec2(e.xy) * ${PAGE}. + ${RIM}. + f * ${CORE}.) * cPlace.yz;
           // seen at a slant a dot covers two or three dots of the page: reading it twice along that line keeps lines and edges from sparkling
-          vec2 dx = dFdx(vWorld.xz), dy = dFdy(vWorld.xz), o = (dot(dx, dx) > dot(dy, dy) ? dx : dy) * vec2(1., -1.) * cPlace.x * exp2(-float(e.b)) * ${CORE}.; float far = length(o);
+          vec2 dx = dFdx(vWorld.xz), dy = dFdy(vWorld.xz), o = (dot(dx, dx) > dot(dy, dy) ? dx : dy) * vec2(1., -1.) * cPlace.x * exp2(-float(e.b)) * ${CORE}. * sfFine; float far = length(o);
           o *= min(.36 * max(far - 1., 0.), 1.6) / max(far, 1e-3) * cPlace.yz;
           vec4 a = .5 * (textureLod(cPageA, at + o, 0.) + textureLod(cPageA, at - o, 0.)); s.albedo = a.rgb;
           #ifdef C_FLAT

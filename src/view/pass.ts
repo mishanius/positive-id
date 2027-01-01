@@ -33,19 +33,22 @@ export class Pass {
 }
 
 /**
- * Tells the chip what nobody will look at again: the colours of a shadow map, and the four samples of a dot once they are one.
- * A phone draws in small tiles inside the chip, and this saves it the way to the memory, which costs most of its warmth.
+ * A shadow map needs no colours, but the library cannot make a target without: they are taken off again. That is a third of its memory (4 MB on a phone), and nothing has to be carried there
+ * with every picture. Call it before each drawing: after a lost chip everything is made anew.
  */
-export function forget(renderer: THREE.WebGLRenderer, t: Target, what: 'colour' | 'samples'): void {
-  const gl = renderer.getContext() as WebGL2RenderingContext, made = renderer.properties.get(t) as { __webglFramebuffer?: WebGLFramebuffer; __webglMultisampledFramebuffer?: WebGLFramebuffer }
-  const frame = what === 'samples' ? made.__webglMultisampledFramebuffer : made.__webglFramebuffer
-  if (!frame) return
-  renderer.state.bindFramebuffer(gl.FRAMEBUFFER, frame)
-  gl.invalidateFramebuffer(gl.FRAMEBUFFER, what === 'samples' ? [gl.COLOR_ATTACHMENT0, gl.DEPTH_ATTACHMENT] : [gl.COLOR_ATTACHMENT0])
+export function bare(renderer: THREE.WebGLRenderer, t: Target): void {
+  // the library notes which colours it draws into: once it has done that, it does not ask again
+  renderer.setRenderTarget(t)
+  const gl = renderer.getContext() as WebGL2RenderingContext, made = renderer.properties.get(t) as { bare?: boolean }, colour = renderer.properties.get(t.texture) as { __webglTexture?: WebGLTexture }
+  if (made.bare) return
+  made.bare = true
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, null, 0); gl.drawBuffers([gl.NONE]); gl.deleteTexture(colour.__webglTexture ?? null)
 }
 
 /** for steps that keep a single number for each dot */
 export const ONE: THREE.RenderTargetOptions = { format: THREE.RedFormat }
+/** ten bits for each of three colours and two for the rest: half the room of half floats. The library has no name for the type, but takes that of the browser */
+export const TEN = { type: 'UNSIGNED_INT_2_10_10_10_REV' as unknown as THREE.TextureDataType, internalFormat: 'RGB10_A2' } as const
 
 export function target(width: number, height: number, options: THREE.RenderTargetOptions = {}): Target {
   return new THREE.WebGLRenderTarget<THREE.Texture>(Math.max(1, Math.round(width)), Math.max(1, Math.round(height)), {

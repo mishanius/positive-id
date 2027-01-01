@@ -18,7 +18,7 @@
 import * as THREE from 'three'
 import type { CityData } from '../../contracts.ts'
 import { blocksWork, loadBlocks } from '../../load/blocks.ts'
-import { needed } from '../surface.ts'
+import { needed, shared } from '../surface.ts'
 import { detail, floorsOf, partsOf } from './detail.ts'
 import { findPlans, Footprints, makeDesign, type Garden, type Site } from './design.ts'
 import { Ground, type Job } from './ground.ts'
@@ -211,7 +211,7 @@ export class City {
       const { pages, bake } = this.skins
       this.jobs.shift()?.(this.renderer)
       pages.reach = !bake.visible || !this.ground.fine ? 0 : this.ground.all ? Infinity : CENTRE
-      pages.update(this.renderer, camera, 1 / middle)
+      pages.update(this.renderer, camera, shared.sfFine.value / middle)
     }
 
     // the nearest to the cross first; what is not ready is stood in for by the simpler form

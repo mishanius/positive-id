@@ -131,6 +131,8 @@ vec2 e = b.rb * 2. - 1.; s.normal = normalize(vRight * e.x + vUp * e.y + vTo * s
 `
 const LEAF = /* glsl */ `
 int species = int(vOwn.y + .5); bool wood = matter < .18, dry = matter < .42 && !wood;
+// the gaps between the branches of real crowns are not as dark as those of ours: measured at one to four metres on two real pictures from the air
+bright = .08 + .86 * bright;
 vec3 leaf = vGreen * (1. + smoothstep(.72, .95, matter) * vec3(.6, .45, .1));
 // a palm whose heart has died is brown
 if (vGreen.x < 0.) leaf = vec3(.27, .185, .1);

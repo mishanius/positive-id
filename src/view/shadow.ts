@@ -7,7 +7,7 @@
 import * as THREE from 'three'
 import type { CameraState } from '../contracts.ts'
 import { shared, sight } from './surface.ts'
-import { type Target } from './pass.ts'
+import { bare, type Target } from './pass.ts'
 
 /** objects with this layer throw a shadow */
 export const CASTS = 1
@@ -23,7 +23,7 @@ class Map {
   constructor(public size: number, short: boolean) {
     const depth = new THREE.DepthTexture(size, size, short ? THREE.UnsignedShortType : THREE.UnsignedIntType)
     depth.minFilter = depth.magFilter = THREE.NearestFilter
-    // only the depth is wanted; the smallest colour that a target can have goes with it
+    // the smallest colour that a target can have: it is taken off at once (`bare`)
     this.target = new THREE.WebGLRenderTarget<THREE.Texture>(size, size, { format: THREE.RedFormat, depthTexture: depth, depthBuffer: true, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter })
     this.camera.matrixAutoUpdate = false
     this.camera.matrixWorldAutoUpdate = false
@@ -174,7 +174,7 @@ export class SunShadow {
     const worn = casters.map((m) => m.material)
     for (const m of casters) m.material = m.customDepthMaterial!
     for (const m of this.alone ? [this.fine] : [this.fine, this.wide]) {
-      renderer.setRenderTarget(m.target)
+      bare(renderer, m.target)
       renderer.clear()
       renderer.render(scene, m.camera)
     }

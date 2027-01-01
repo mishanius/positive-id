@@ -129,6 +129,7 @@ void cCurtain(inout Surface s, vec2 q, float rise, float every, vec3 paint, vec3
 `
 
 const HEAD = /* glsl */ `
+#define C_BIAS log2(sfFine)
 flat varying vec4 vMat; varying vec4 vExt;
 ${define(MAT)}${SIDES}${HASH}${NOISE}${RULER}${FLAT}${ROOF}${CURTAIN}`
 
@@ -138,11 +139,11 @@ const SURFACE = /* glsl */ `
   bool flatTop = vNormal.y > .5; vec3 cT = flatTop ? vec3(1., 0., 0.) : normalize(vec3(vNormal.z, 0., -vNormal.x));
   bool roof = m == M_DECK || m == M_FARDECK; vec2 q = roof || m == M_TILES ? vUv : flatTop ? vWorld.xz : vec2(dot(vWorld, cT), vWorld.y);
   // a dot and a half: what is finer melts into its surroundings instead of sparkling while the camera moves
-  cPx = max(abs(dFdx(q)) + abs(dFdy(q)), vec2(1e-4)) * 1.4;
+  cPx = max((abs(dFdx(q)) + abs(dFdy(q))) * sfFine, vec2(1e-4)) * 1.4;
   vec3 paint = cPaint(vColor.rgb), V = normalize(cameraPosition - vWorld); float dirt = vColor.a, id = float(cSeed & 4095u);
   bool opened = m == M_FACADE || m == M_OUTER;
   if (!opened) { s.ao = vExt.x; T(s.heat = vExt.y * 16.;) }
-  if (m == M_CURTAIN) { q = vec2(vUv.x, vWorld.y - .15); cPx = max(abs(dFdx(q)) + abs(dFdy(q)), vec2(1e-4)); cCurtain(s, q, vExt.z * 8., floor(vExt.w * 64. + .5), paint, cT, V); }
+  if (m == M_CURTAIN) { q = vec2(vUv.x, vWorld.y - .15); cPx = max((abs(dFdx(q)) + abs(dFdy(q))) * sfFine, vec2(1e-4)); cCurtain(s, q, vExt.z * 8., floor(vExt.w * 64. + .5), paint, cT, V); }
   else if (opened || m <= M_CONCRETE || m == M_SHEET) {
     // --- one column of one floor: c: metres in it, wide: its width, hole: the opening, kind, h: number of the flat
     int skin = m == M_STONE ? 1 : m == M_CONCRETE ? 2 : m == M_SHEET ? 3 : 0, kind = 0, band = 0, habits = 0;

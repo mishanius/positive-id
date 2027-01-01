@@ -85,6 +85,8 @@ export const shared = {
   /** 0 day camera, 1 thermal camera (writes °C against the air) */
   sfMode: { value: 0 },
   sfTime: { value: 0 },
+  /** many pictures are added up (calm.ts) and show things finer than the dots they are drawn with: their size in those dots */
+  sfFine: { value: 1 },
   sfNight: { value: 0 },
   /** half the width of the sun as seen from the ground, in metres for each metre between a thing and its shadow; the real sun alone: 0.0047 */
   sfSunWide: { value: 0.006 },
@@ -132,7 +134,7 @@ struct Surface {
   vec3 albedo; vec3 normal; float roughness; float metal; float ao; float clearcoat; float translucency; vec3 emission; float alpha;
   /* °C above the air */ float heat; /* °C gained in full sun */ float sunWarm; /* 0..1, share of the cold sky it mirrors in thermal */ float mirror; /* only for the names in MOVES: 0 for a thing that stands still now, as a parked car */ float moves;
 };
-uniform float sfTime, sfNight; uniform sampler2D sfGrain;
+uniform float sfTime, sfNight, sfFine; uniform sampler2D sfGrain;
 float sfPixel;
 float luminance(vec3 c) { return dot(c, vec3(.2126729, .7151522, .0721750)); }
 float sfHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
@@ -262,8 +264,16 @@ float sfGrit(vec3 P) {
 vec3 sfWeather(vec3 P, vec3 c) {
   float wide = sfNoise(P.xz * .043 + 3.7), near = sfNoise(P * mix(vec3(.33), vec3(1.15, .07, 1.15), smoothstep(.7, .3, abs(vNormal.y))) + 7.9);
   // grass and earth change their colour from step to step, fresh and dry; grey things and sand much less
-  float lively = .4 + .6 * smoothstep(.25, .42, 1. - min(c.r, min(c.g, c.b)) / max(max(c.r, max(c.g, c.b)), .01)) * smoothstep(.3, .7, abs(vNormal.y));
-  return (1. + (wide - .5) * .26 + (near - .5) * .3) * (1. + (1. - 2. * (wide * .4 + near * .6)) * lively * vec3(.11, 0., -.16));
+  float soil = smoothstep(.25, .42, 1. - min(c.r, min(c.g, c.b)) / max(max(c.r, max(c.g, c.b)), .01)) * smoothstep(.3, .7, abs(vNormal.y));
+  vec3 tone = (1. + (wide - .5) * .26 + (near - .5) * .3) * (1. + (1. - 2. * (wide * .4 + near * .6)) * (.4 + .6 * soil) * vec3(.11, 0., -.16));
+#ifndef SF_CROWN
+  // tufts, stones and bare spots from half a metre to three: on real pictures from the air open earth is as restless as a roof, a lawn much less
+  if (soil > .01 && P.y < .6) {
+    vec3 size = vec3(3.1, 1.3, .55), seen = smoothstep(vec3(.9), vec3(.3), sfPixel / size); vec2 a = mat2(.8, .6, -.6, .8) * P.xz, b = mat2(.35, .94, -.94, .35) * P.xz;
+    tone *= 1. + soil * mix(.4, 1.2, smoothstep(.95, 1.3, c.r / max(c.g, .01))) * dot(vec3(sfNoise(a / size.x), sfNoise(b / size.y + 31.), sfNoise(a / size.z + 7.)) - .5, seen * vec3(.75, .7, .6)) * vec3(1.05, .95, 1.);
+  }
+#endif
+  return tone;
 }
 #endif
 
@@ -284,7 +294,7 @@ vec4 sfDayLight(Surface s, vec3 V, float sun) {
 #endif
 
   // bumps finer than a pixel make a surface rougher, otherwise they glitter; and an edge that turns further within one pixel than the sun is wide would lose its glint
-  vec3 dx = dFdx(N), dy = dFdy(N);
+  vec3 dx = dFdx(N) * sfFine, dy = dFdy(N) * sfFine;
   float bend = min(.3, .5 * (dot(dx, dx) + dot(dy, dy))), a2 = s.roughness * s.roughness; a2 = clamp(a2 * a2 + bend, 2e-5, 1.);
 
   vec3 direct = paint * max(nl, 0.); float shine = 1.;
@@ -407,7 +417,7 @@ vec3 vNormal;
 ${TOOLS}${light}
 ${spec.fragmentHead ?? ''}
 void main() {
-  sfPixel = max(length(dFdx(vWorld)), length(dFdy(vWorld)));
+  sfPixel = max(length(dFdx(vWorld)), length(dFdy(vWorld))) * sfFine;
   vNormal = normalize(sfNormal);
 #ifdef SF_DOUBLE
   if (!gl_FrontFacing) vNormal = -vNormal;

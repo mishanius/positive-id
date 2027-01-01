@@ -7,7 +7,7 @@
  */
 import * as THREE from 'three'
 import { listen, wear, type Made } from './surface.ts'
-import { ONE, target, type Pass, type Target } from './pass.ts'
+import { bare, ONE, target, TEN, type Pass, type Target } from './pass.ts'
 
 /** a test run in which everything is checked */
 export const STRICT = /[?&]debug=1\b/.test(location.search) && !/[?&]quick\b/.test(location.search)
@@ -62,7 +62,7 @@ export class Builder {
   private readonly done = new Set<string>()
   private readonly known = new Set<string>()
   private readonly all: { made: Made; keys: Record<Side, string> }[] = []
-  private readonly lit: Target; private readonly dark: Target; private readonly plain = target(8, 8); private readonly one = target(8, 8, ONE)
+  private readonly lit: Target; private readonly dark: Target; private readonly plain = target(8, 8); private readonly one = target(8, 8, ONE); private readonly ten = target(8, 8, TEN)
   private heat = false
   private running = false
   private wishes: { until: (j: Job) => boolean; done: () => void }[] = []
@@ -79,7 +79,8 @@ export class Builder {
     this.lit = target(8, 8, { samples, depthBuffer: true, depthTexture: depth() })
     this.dark = new THREE.WebGLRenderTarget<THREE.Texture>(8, 8, { format: THREE.RedFormat, depthBuffer: true, depthTexture: depth(), generateMipmaps: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter })
     // the library asks the chip what it can do when it sets up its first target: now, before a shader keeps the chip from answering
-    for (const t of [this.lit, this.dark, this.plain, this.one]) renderer.initRenderTarget(t)
+    for (const t of [this.lit, this.dark, this.plain, this.one, this.ten]) renderer.initRenderTarget(t)
+    bare(renderer, this.dark); renderer.setRenderTarget(null)
     // the page must not ask what went wrong: the question alone costs as much as the shader
     renderer.debug.checkShaderErrors = STRICT
     listen((m) => this.notice(m))
@@ -115,13 +116,13 @@ export class Builder {
     return side === 'heat' ? (first || HOT.includes(name) ? 0 : 1) : (first && name.endsWith(' shadow')) || name === 'probe' ? 0 : 2
   }
 
-  /** picture-wide steps; `into`: it draws to the page itself, or keeps one number for each dot */
-  pass(p: Pick<Pass, 'material' | 'scene' | 'eye'>, side: Side = 'day', into: 'screen' | 'one' | null = null): void {
+  /** picture-wide steps; `into`: it draws to the page itself, keeps one number for each dot, or ten bits for each colour */
+  pass(p: Pick<Pass, 'material' | 'scene' | 'eye'>, side: Side = 'day', into: 'screen' | 'one' | 'ten' | null = null): void {
     const id = `pass ${p.material.name}`
     if (this.known.has(id)) return
     this.known.add(id)
     const at = FIRST.indexOf(p.material.name)
-    this.queue({ name: p.material.name, side, material: p.material, fragment: id, into: into === 'screen' ? null : into === 'one' ? this.one : this.plain, scene: p.scene, eye: p.eye, turn: this.turn(p.material.name, side), since: 0 }, at)
+    this.queue({ name: p.material.name, side, material: p.material, fragment: id, into: into === 'screen' ? null : into ? this[into] : this.plain, scene: p.scene, eye: p.eye, turn: this.turn(p.material.name, side), since: 0 }, at)
   }
 
   private readonly rank = new Map<Job, number>()

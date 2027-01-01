@@ -10,6 +10,7 @@ import { HASH } from './rand.ts'
 import { TEXTURES } from './textures.ts'
 
 const HEAD = /* glsl */ `
+#define C_BIAS log2(sfFine)
 flat varying vec4 vMat; varying vec4 vExt;
 ${define(MAT)}${SIDES}${HASH}${TEXTURES}${RULER}${FLAT}${ROOF}${CURTAIN}
 float luminance3(vec3 c) { return dot(c, vec3(.2126, .7152, .0722)); }
@@ -188,11 +189,11 @@ const SURFACE = /* glsl */ `
   cT = flatTop ? vec3(1., 0., 0.) : normalize(vec3(vNormal.z, 0., -vNormal.x)); cB = flatTop ? vec3(0., 0., -1.) : vec3(0., 1., 0.);
   vec2 q = flatTop ? vWorld.xz : vec2(dot(vWorld, cT), vWorld.y);
   // a dot and a half, as in the far form: what is finer melts into its surroundings instead of sparkling
-  cDx = dFdx(q); cDy = dFdy(q); cPx = max(abs(cDx) + abs(cDy), vec2(1e-4)) * 1.4;
+  cDx = dFdx(q) * sfFine; cDy = dFdy(q) * sfFine; cPx = max(abs(cDx) + abs(cDy), vec2(1e-4)) * 1.4;
   vec3 paint = cPaint(vColor.rgb); float dirt = vColor.a;
   bool strip = m == M_FACADE; int code = int(vMat.y + .5);
   if (!strip) { s.ao = vExt.x; T(s.heat = vExt.y * 16.;) }
-  if (m == M_CURTAIN) { q = vec2(vUv.x, vWorld.y - .15); cPx = max(abs(dFdx(q)) + abs(dFdy(q)), vec2(1e-4)); cCurtain(s, q, vExt.z * 8., floor(vExt.w * 64. + .5), paint, cT, normalize(cameraPosition - vWorld)); }
+  if (m == M_CURTAIN) { q = vec2(vUv.x, vWorld.y - .15); cPx = max((abs(dFdx(q)) + abs(dFdy(q))) * sfFine, vec2(1e-4)); cCurtain(s, q, vExt.z * 8., floor(vExt.w * 64. + .5), paint, cT, normalize(cameraPosition - vWorld)); }
   else if (strip || m == M_PLASTER || m == M_STONE || m == M_CONCRETE || m == M_SHEET) {
     int skin = strip ? code >> 6 : m == M_STONE ? 1 : m == M_CONCRETE ? 2 : m == M_SHEET ? 3 : 0, kind = code & 15, habits = int(vUv.x + 128.001);
     // a strip of simple.ts: the opening and all habits come with the corners

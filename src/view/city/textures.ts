@@ -122,7 +122,11 @@ export function makeNoise(): THREE.DataTexture {
 /** GLSL: `cNoise` is the picture above; paint comes as sRGB. */
 export const NOISE = /* glsl */ `
 uniform sampler2D cClouds;
-vec4 cNoise(vec2 p) { return texture(cClouds, p); }
+/* the next finer level of a picture where many pictures are added up (sfFine in surface.ts) */
+#ifndef C_BIAS
+#define C_BIAS 0.
+#endif
+vec4 cNoise(vec2 p) { return texture(cClouds, p, C_BIAS); }
 vec3 cPaint(vec3 c) { return c * (c * (c * .305306011 + .682171111) + .012522878); }
 `
 
@@ -139,7 +143,7 @@ vec2 cDx, cDy;
 /* the picture repeats every L metres (its largest clouds are an eighth of that); two of them, turned against each other, never do */
 vec4 cN(vec2 p, float L) {
 #ifdef C_PHONE
-  return texture(cClouds, p / L);
+  return texture(cClouds, p / L, C_BIAS);
 #else
   vec4 a = texture(cClouds, p / L), b = texture(cClouds, mat2(.8, .6, -.6, .8) * p / (L * 1.618) + .37);
   return clamp((a + b - 1.) * .74 + .5, 0., 1.);
@@ -150,7 +154,7 @@ Tex cTex(int layer, vec2 p) {
   float size = cSize[layer];
 #ifdef C_PHONE
   // read in every picture: one copy
-  vec4 one = texture(cColour, vec3(p / size, layer));
+  vec4 one = texture(cColour, vec3(p / size, layer), C_BIAS);
   return Tex(one.rgb * 2., one.a, vec2(0.), .9, 1.);
 #else
   float k = textureGrad(cClouds, p * .021, cDx * .021, cDy * .021).b * 9., i = floor(k), f = k - i;

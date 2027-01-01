@@ -4,7 +4,7 @@ import type { CityData, FrameState, Quality, TimeOfDay, View } from '../contract
 import { guard } from '../game/guard.ts'
 import { blocksWork } from '../load/blocks.ts'
 import { Builder, STRICT } from './builder.ts'
-import { Calm } from './calm.ts'
+import { Calm, packed } from './calm.ts'
 import { Effects } from './fx/effects.ts'
 import { Join } from './join.ts'
 import { Pace } from './pace.ts'
@@ -41,8 +41,8 @@ const LEVELS: Record<Quality | 'safe', { shadow: number; samples: number; slices
   safe: { shadow: 0, samples: 0, slices: 0, steps: 3, wide: 844 },
 }
 /**
- * The most dots of a picture on a phone, two for each point of the page. Each takes 72 bytes of the chip's memory, 16 of them for the sum of the last pictures (calm.ts), and there are
- * 185 MB for everything: so many dots, added up over half a second, show more than half as many again without that.
+ * The most dots with which a phone draws the city, two for each point of the page. Each takes 56 bytes of the chip's memory, and each dot of the screen 8 more for the sum of the last pictures
+ * (calm.ts); there are 185 MB for everything. Added up over half a second they fill all the dots of the screen.
  */
 const DOTS = 1.15e6
 /** so many dots must one metre have before the shadow of these can be seen: kerbs only from near by, people not in the widest picture, where one is two dots tall */
@@ -171,7 +171,7 @@ export class GameView implements View {
   private make(): void {
     const { width: w, height: h, level } = this
     for (const t of [this.light, this.joined]) { t?.depthTexture?.dispose(); t?.dispose() }
-    for (const c of [this.shade, this.calm, this.day, this.thermal]) c?.dispose()
+    for (const c of [this.shade, this.day, this.thermal]) c?.dispose()
     // near and far lie close around the city, so 16 bits still tell 2 cm apart from two kilometres away
     const depth = new THREE.DepthTexture(w, h, this.phone ? THREE.UnsignedShortType : THREE.UnsignedIntType)
     depth.minFilter = depth.magFilter = THREE.NearestFilter
@@ -179,7 +179,9 @@ export class GameView implements View {
     this.joined = target(w, h)
     this.shade = level.slices ? new ContactShade(w, h, level.slices, level.steps, this.renderer.extensions.has('EXT_color_buffer_float')) : null
     // not on a machine that is too slow or has no second sample for a dot: there what moves would tremble
-    this.calm = level.samples && this.ease < 2 ? new Calm(w, h) : null
+    const calm = level.samples && this.ease < 2, { screen } = this
+    if (calm && this.calm?.all === screen) this.calm.size(w, h); else { this.calm?.dispose(); this.calm = calm ? new Calm(screen, w, h) : null }
+    shared.sfFine.value = this.calm ? w / screen.width : 1
     // the new ones go on where the old ones were
     this.day = new DayCamera(w, h, !this.phone, this.day)
     this.thermal = new ThermalCamera(w, h, this.thermal)
@@ -202,8 +204,9 @@ export class GameView implements View {
     const k = this.fixed ? Math.min(dpr, this.fixed) : this.still ? Math.min(dpr, 2560 / width) : this.pace.size, w = Math.round(width * k), h = Math.round(height * k)
     // a slow or a broken chip is spared that
     const full = this.ease > 1 || !this.level.samples ? k : Math.max(k, Math.min(dpr, 3)), sw = Math.round(width * full), sh = Math.round(height * full)
-    if (sw !== this.screen.width || sh !== this.screen.height) { this.screen = { width: sw, height: sh }; this.renderer?.setSize(sw, sh, false) }
-    if (w === this.width && h === this.height && this.light) return
+    const same = sw === this.screen.width && sh === this.screen.height
+    if (!same) { this.screen = { width: sw, height: sh }; this.renderer?.setSize(sw, sh, false) }
+    if (same && w === this.width && h === this.height && this.light) return
     this.width = w; this.height = h
     if (this.renderer) this.make()
   }
@@ -231,7 +234,7 @@ export class GameView implements View {
   /** the steps of the contact shade are built like everything else: until they are there the picture does without */
   private shades(): void {
     if (this.shade) for (const p of [this.shade.toZ, this.shade.shade, this.shade.blur, this.join.passes[0]!]) this.builder.pass(p)
-    if (this.calm) this.builder.pass(this.calm.pass)
+    if (this.calm) this.builder.pass(this.calm.pass, 'day', 'ten')
   }
 
   /** the planes in front and behind lie close around what can be seen, so that depth stays exact at 2 km */
@@ -332,12 +335,12 @@ export class GameView implements View {
       picture = this.joined
     }
     // in the light of a hit everything changes from one picture to the next
-    if (calm) picture = calm.draw(r, picture, this.light, picture === this.joined, thermal, thermal ? 0 : 2 ** (this.day.stops ?? 0), fresh, this.effects.since)
+    if (calm) picture = calm.draw(r, picture, this.light, picture === this.joined, thermal, 2 ** this.sky.hour.start[0], fresh, this.effects.since); else packed.uCode.value = 0
     // stronger over warm ground, and only where the lens is long
     const shimmer = Math.min(1.5, 0.62 / state.camera.fov) * (thermal ? 0.7 : 1) * (0.5 + this.sky.hour.warm * 1.4) * (Math.min(this.width, this.height) / 1080)
     // the cloud of a hit must not make the rest of the picture brighter or darker
     const hold = this.effects.since < 7, settle = fresh || (this.still && !hold)
-    this.day.clean = this.thermal.clean = this.without.includes('grain'); this.day.calm = !!calm && !this.without.includes('crisp')
+    this.day.clean = this.thermal.clean = this.without.includes('grain')
     this.day.towards(this.camera)
     if (thermal) this.thermal.draw(r, picture, null, state.camera.mode === 'bhot', dt, this.frame, settle, this.effects.blind, state.time, shimmer, hold)
     else this.day.draw(r, picture, null, this.sky.white, this.sky.hour, dt, state.time + this.frame * 0.013, settle, shimmer, hold, measured)
