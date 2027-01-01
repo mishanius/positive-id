@@ -3,7 +3,7 @@
  * The page itself is always asked for first: nobody plays an old version while there is a line.
  * tools/pack/pack.mjs writes the name of the build and its files into this line.
  */
-const BUILD = '1fbb4e37', FILES = ["./","packs/first-f7575de6.bin","packs/more-25c64d93.bin","manifest.webmanifest","assets/index-DbAc3eGU.js","assets/index-to0i9P3A.css","fonts/B612-Bold.woff2","fonts/B612-Regular.woff2","fonts/B612Mono-Bold.woff2","fonts/B612Mono-Regular.woff2","icons/apple-touch-icon.png","icons/icon-192.png","icons/icon-32.png","icons/icon-512.png","icons/icon-maskable-512.png","icons/icon.svg","still/up-light.webp?b523c6ad","still/side-light.webp?b523c6ad"]
+const BUILD = 'd13c4b0f', FILES = ["./","packs/first-d86daa5c.bin","packs/more-25c64d93.bin","manifest.webmanifest","assets/index-BDopqsj_.js","assets/index-to0i9P3A.css","fonts/B612-Bold.woff2","fonts/B612-Regular.woff2","fonts/B612Mono-Bold.woff2","fonts/B612Mono-Regular.woff2","icons/apple-touch-icon.png","icons/icon-192.png","icons/icon-32.png","icons/icon-512.png","icons/icon-maskable-512.png","icons/icon.svg","still/up-light.webp?a2f4c1b9","still/side-light.webp?a2f4c1b9"]
 const KEPT = `game-${BUILD}`, PATIENCE = 2500
 const HOME = new URL('./', location).href, known = new Set(FILES.map((f) => new URL(f, HOME).href))
 /** a name that changes with its content: what is kept under it is never old. The sounds and the still pictures carry that word behind a question mark */
