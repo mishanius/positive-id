@@ -19,8 +19,8 @@ WORLD = HERE.parent.parent / 'public' / 'world'
 KINDS = {'tower', 'slab', 'villa', 'public', 'commercial', 'industrial', 'kiosk'}
 LAYERS = {'asphalt', 'parking', 'pavement', 'plaza', 'path', 'grass', 'soil', 'sand', 'court', 'playground', 'water'}
 PROPS = {'street_lamp', 'traffic_light', 'bench', 'bus_stop', 'recycling_bin', 'litter_bin', 'kiosk_awning', 'shade_sail', 'playground_set',
-         'beach_umbrella', 'sign_post', 'bollard', 'planter', 'scaffold', 'railing', 'railing_bars', 'shade_roof', 'volleyball_net', 'painted_block', 'hexagon_shade'}
-LANDMARKS = {'culture_hall', 'amphitheatre', 'lake_bridge', 'tower_crown', 'tower_dome', 'lifeguard', 'steel_sails', 'boat_sail', 'boat_motor'}
+         'beach_umbrella', 'sign_post', 'bollard', 'planter', 'scaffold', 'railing', 'railing_bars', 'lattice_mast', 'lattice_mast_box', 'shade_roof', 'volleyball_net', 'painted_block', 'hexagon_shade'}
+LANDMARKS = {'culture_hall', 'amphitheatre', 'lake_bridge', 'tower_crown', 'tower_dome', 'lifeguard', 'steel_sails', 'boat_sail', 'boat_motor', 'mast_wires_a', 'mast_wires_b', 'mast_wires_c'}
 AREAS = {'park', 'plaza', 'beach', 'playground', 'court', 'schoolyard', 'parking', 'market'}
 bad: list[str] = []
 
@@ -257,9 +257,13 @@ def main(folder: pathlib.Path = WORLD) -> int:
     traffic = shapely.STRtree(lines)
     cross = set(traffic.query(S, predicate='intersects')[0])
     want(all(kind[i] == 1 for i in cross), f'only crossings lead over a lane ({sum(kind[i] != 1 for i in cross)} others do)')
-    zebra = shapely.STRtree(shapely.points(M[M[:, 0] == 3][:, 1:3] * (1, -1)))
-    bare = [i for i in np.where(kind == 1)[0] if not len(zebra.query(S[i], predicate='dwithin', distance=1.0))]
-    want(not bare, f'every crossing is painted ({len(bare)} are not)')
+    # people cross at the end of every street, but only some of these places have bars
+    bars, over = M[M[:, 0] == 3][:, 1:3] * (1, -1), np.where(kind == 1)[0]
+    bars = shapely.points(bars[np.abs(bars).max(1) < half + 70])      # farther out not everybody's way is in the map
+    alone = shapely.STRtree(S[over]).query_nearest(bars, return_distance=True, all_matches=False)[1]
+    want((alone > 1).mean() < 0.08, f'bars are painted where people cross ({(alone > 1).mean():.0%} lie on slip lanes whose island no way reaches)')
+    painted = shapely.STRtree(bars).query(S[over], predicate='dwithin', distance=1.0)[0]
+    print(f'  {len(set(painted))} of {len(over)} pieces of way over a street have bars')
     want((shapely.length(shapely.intersection(S, part['water'])) < 0.1).all(), 'nobody walks on water')
     D = city['entrances']
     doors = xy([v for d in D for v in d[:2]])
@@ -310,7 +314,7 @@ def main(folder: pathlib.Path = WORLD) -> int:
     want(all(len(q) == 3 or q[3] == 1 for q in Q) and all(len(q) == 3 for q in Q[:1400]), 'a fourth number only for buses, and they come last')
     mine = [i for i, q in enumerate(Q) if inside(q[0], q[1])]
     print(f'bays: {len(Q)}, in the square {len(mine)}')
-    want(1500 <= len(mine) <= 2000, '1,500 to 2,000 bays in the square')
+    want(1800 <= len(mine) <= 2400, '1,800 to 2,400 bays in the square')
     want(2500 <= len(Q) - len(mine) <= 4000, f'2,500 to 4,000 bays around it ({len(Q) - len(mine)})')
 
     def car(q):

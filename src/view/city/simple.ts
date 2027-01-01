@@ -8,14 +8,16 @@ import { habitsOf, isClosed, K, type Column, type Design, type Wall } from './de
 import { Frame, MAT, type MeshWriter, type RGB } from './mesh.ts'
 import { boxAround, clean, mainAxis, triangulate } from './poly.ts'
 import { hash, part } from './rand.ts'
-import { roof, roofPlan, sound, yard, crates } from './roof.ts'
+import { crates, lidOf, roof, roofPlan, sound, yard } from './roof.ts'
+import { drawTower, pool } from './towers.ts'
 
 const TILE: RGB = [0.72, 0.67, 0.58]
 
 export function simple(w: MeshWriter, d: Design): void {
   const s = d.style, floors = d.b.floors
   w.grime = s.grime
-  for (const wall of d.walls) {
+  if (d.tower) { drawTower(w, d, 0, floors, false); pool(w, d.tower, d.deck) }
+  if (!d.tower?.glass) for (const wall of d.walls) {
     const f = new Frame(w, wall.ox, wall.oz, wall.tx, wall.tz), L = wall.length
     w.dirt = 0; w.ao = 1; w.warm = 0; w.e2 = 0; w.e3 = 0
     if (!d.tiled) { paint(w, d, floors, false); f.front(0, d.deck, L, d.b.h - 0.05, 0, 0.35, 0.75) }
@@ -132,7 +134,8 @@ function extras(f: Frame, d: Design, c: Column, k: number): void {
 export function wide(w: MeshWriter, d: Design): void {
   const s = d.style, floors = d.b.floors, tiled = d.tiled
   w.grime = s.grime
-  for (const wall of d.walls) {
+  if (d.tower) { drawTower(w, d, 0, floors, false); pool(w, d.tower, d.deck) }
+  if (!d.tower?.glass) for (const wall of d.walls) {
     const f = new Frame(w, wall.ox, wall.oz, wall.tx, wall.tz), L = wall.length
     w.dirt = 0; w.ao = 1; w.warm = 0; w.e2 = 0; w.e3 = 0
     if (wall.hidden) { paint(w, d, floors, false); f.front(0, -0.3, L, tiled ? d.deck : d.b.h, 0, 0.3, 0.3); continue }
@@ -164,7 +167,7 @@ export function wide(w: MeshWriter, d: Design): void {
     const f = new Frame(w, h.ox, h.oz, h.tx, h.tz, d.deck)
     w.paint(MAT.plaster, h.paint, 1, d.seed); w.dirt = 0.4; f.block(h.u0, h.u1, h.from, h.high, h.d0, h.d1)
     if (h.windows) { w.paint(MAT.glass, [0.5, 0.5, 0.5], 4, d.seed & 0xffff); w.dirt = 0; f.front(h.u0 + 0.6, h.from + 0.9, h.u1 - 0.6, h.high - 0.6, h.d1 + 0.02); f.back(h.u0 + 0.6, h.from + 0.9, h.u1 - 0.6, h.high - 0.6, h.d0 - 0.02) }
-    w.paint(MAT.deck, s.top, s.deck, h.lift ? 3 : 1); w.dirt = 0.1; f.top(h.u0 + 0.12, h.u1 - 0.12, h.d0 + 0.12, h.d1 - 0.12, h.high + 0.03)
+    w.paint(MAT.deck, lidOf(d, h), s.deck, h.lift ? 3 : 1); w.dirt = 0.1; f.top(h.u0 + 0.12, h.u1 - 0.12, h.d0 + 0.12, h.d1 - 0.12, h.high + 0.03)
   }
   w.dirt = 0
   crates(w, d)
@@ -180,13 +183,15 @@ export function caster(w: MeshWriter, d: Design, near: boolean): void {
   w.paint(0, [1, 1, 1])
   const wall = (q: number[], y0: number, y1: number): void => { for (let i = 0; i < n; i += 2) { const j = (i + 2) % n, l = Math.hypot(q[j]! - q[i]!, q[j + 1]! - q[i + 1]!); if (l > 0.05) new Frame(w, q[i]!, q[i + 1]!, (q[j]! - q[i]!) / l, (q[j + 1]! - q[i + 1]!) / l).front(0, y0, l, y1, 0) } }
   const lid = (q: number[], y: number): void => { const first = w.count, t = triangulate(q); for (let i = 0; i < n; i += 2) w.add(q[i]!, y, q[i + 1]!, 0, 1, 0, 0, 0); for (let i = 0; i < t.length; i += 3) w.tri(first + t[i]!, first + t[i + 1]!, first + t[i + 2]!) }
-  wall(back, foot, d.deck); yard(w, d, 'shadow')
+  if (d.tower) drawTower(w, d, 0, d.b.floors, true)
+  if (!d.tower?.glass) wall(back, foot, d.deck)
+  yard(w, d, 'shadow')
   if (tiled) { roof(w, d, false); return }
   wall(rim, d.deck - 0.1, d.b.h - 0.02); lid(p, d.deck - 0.07)
   if (open && near) lid(p, foot)
   for (const h of roofPlan(d).heads) { const f = new Frame(w, h.ox, h.oz, h.tx, h.tz, d.deck), e = 0.05; f.block(h.u0 + e, h.u1 - e, h.from, h.high - e, h.d0 + e, h.d1 - e) }
   crates(w, d)
-  if (!near) return
+  if (!near || d.tower?.glass) return
   for (const q of d.walls) {
     if (q.hidden) continue
     const f = new Frame(w, q.ox, q.oz, q.tx, q.tz), D = s.balcony - 0.04, body = s.rail === 'solid' ? 1 : s.rail === 'half' ? 0.5 : 0.06

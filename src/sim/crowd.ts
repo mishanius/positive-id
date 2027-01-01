@@ -96,6 +96,17 @@ export class Crowd {
   private ox = new Float64Array(64); private oz = new Float64Array(64); private ovx = new Float64Array(64); private ovz = new Float64Array(64); private or = new Float64Array(64)
   private found = 0
 
+  /** Where somebody will be in so many seconds when he goes on along his way. Who stands stays. */
+  later(p: Person, seconds: number, out: [x: number, z: number]): void {
+    const { walks } = this
+    let { x, z } = p, left = p.doing === 'walk' ? seconds * p.comfort : 0
+    for (let i = p.leg; i < p.path.length && left > 0; i++) {
+      const dx = walks.x[p.path[i]] - x, dz = walks.z[p.path[i]] - z, d = flat(dx, dz), k = Math.min(1, left / (d || 1))
+      x += dx * k; z += dz * k; left -= d
+    }
+    out[0] = x; out[1] = z
+  }
+
   constructor(world: World, walks: Walks, sizes: Sizes, rng: Rng, capacity: number) {
     this.world = world; this.walks = walks; this.sizes = sizes; this.rng = rng
     this.half = world.wide + 40

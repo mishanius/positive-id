@@ -52,6 +52,18 @@ export class Ground {
     for (const m of this.paint.lying) m.visible = false
   }
 
+  /** how the real ground differs from the painted one, spot by spot: `which` 0 near, 1 around it. An old file has none */
+  private tint(s: Sections, which: 0 | 1): Job {
+    return (r) => {
+      const at = s.head.numbers.tint
+      if (!at) return
+      const [x, z, cell, n] = at as [number, number, number, number], from = s.get<Uint8Array>('tint'), data = new Uint8Array(n * n * 4).fill(255), t = new THREE.DataTexture(data, n, n), u = which ? this.skins.maps.cTintFar : this.skins.maps.cTint
+      for (let i = 0; i < n * n; i++) for (let k = 0; k < 3; k++) data[i * 4 + k] = from[i * 3 + k]!
+      t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true; forgetTexture(t); r.initTexture(t); (u.value as THREE.Texture).dispose(); u.value = t
+      ;(this.skins.maps.cTintAt.value as THREE.Vector4[])[which]!.set(x, z, 1 / (cell * n), 0)
+    }
+  }
+
   /** the centre from near by */
   centre(s: Sections): Job[] {
     const { maps } = this.skins, set = (u: THREE.IUniform, t: THREE.Texture, r: THREE.WebGLRenderer): void => { forgetTexture(t); r.initTexture(t); (u.value as THREE.Texture).dispose(); u.value = t }
@@ -72,6 +84,7 @@ export class Ground {
         t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.needsUpdate = true
         set(maps.cZone, t, r)
       },
+      this.tint(s, 0),
       () => this.add('land', s.pieces('land', this.pages.material, false)),
       () => this.add('lying', marks(s, this.skins)),
       () => { const k = kerbs(lines); this.add('stones', new Pieces(k.geometry, k.ranges, this.pages.material, true)); this.fine = true },
@@ -86,6 +99,7 @@ export class Ground {
         t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true
         forgetTexture(t); r.initTexture(t); (u.value as THREE.Texture).dispose(); u.value = t
       },
+      this.tint(s, 1),
       () => this.add('lying', marks(s, this.skins)),
       () => { this.add('land', s.pieces('land', this.pages.material, false)); this.all = true },
     ]

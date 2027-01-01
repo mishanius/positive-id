@@ -6,7 +6,7 @@ export type RGB = readonly [number, number, number]
 /** Surfaces of buildings; the shader (wall.glsl.ts) switches on these numbers. */
 export const MAT = {
   plaster: 0, stone: 1, concrete: 2, metal: 3, glass: 4, shutter: 5, door: 6, louver: 7, deck: 8, tiles: 9, ac: 10, sign: 11,
-  awning: 12, floor: 13, plant: 14, cloth: 15, sheet: 16, pool: 17, facade: 18, rail: 20, wood: 21, void: 22, coping: 23, farDeck: 24, panel: 25, outer: 26,
+  awning: 12, floor: 13, plant: 14, cloth: 15, sheet: 16, pool: 17, facade: 18, rail: 20, wood: 21, void: 22, coping: 23, farDeck: 24, panel: 25, outer: 26, curtain: 27,
 } as const
 
 /**

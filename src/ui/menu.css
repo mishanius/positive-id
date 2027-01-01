@@ -147,5 +147,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   .page, .letter .mark { animation: none; }
+  .fire.away::after { animation: none; inset: calc(-5 * var(--p)); }
   .mark, .main, .ring, .sure { transition: opacity 160ms; transform: none; }
 }

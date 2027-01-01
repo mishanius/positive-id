@@ -25,9 +25,9 @@ class Bay:
 
 
 def by_importance(bays: list[Bay], most: int, near=None) -> list[tuple[int, Bay]]:
-    """The places that hold a car first: whole rows and whole stretches of street, with `near` those closest to the square before the others. One place
-    in eight comes only at the end, so that every row keeps a few free ones for cars that look for a place. With each the class it is in, 0 to 9: inside
-    a class the map keeps neighbours together."""
+    """The places that hold a car first. In the square: in every street as many as in reality, then whole rows in the car parks; around it (`near`) whole rows and
+    stretches of street, those closest to the square first. At the end come free places, for cars that look for one. With each the class it is in, 0 to 9:
+    inside a class the map keeps neighbours together."""
     rows: dict[tuple, list] = {}
     for b in bays:
         size = 42.0 if b.street else 30.0
@@ -36,7 +36,7 @@ def by_importance(bays: list[Bay], most: int, near=None) -> list[tuple[int, Bay]
     def rank(row: tuple) -> float:
         x, y, way = row
         return (max(0.0, math.hypot(x, y) - near) / 700.0 if near else 0.0) + (0.9 if way == 9 else 0.75) * seed_of(x + way, y - way, 12)
-    best = [b for row in sorted(rows, key=rank) for b in rows[row]][:most]
+    best = [b for row in sorted(rows, key=rank) for b in rows[row]]
 
     def free(b: Bay) -> bool:
         """Along a street always two together: a car needs the place in front to get in."""
@@ -44,9 +44,13 @@ def by_importance(bays: list[Bay], most: int, near=None) -> list[tuple[int, Bay]
             return seed_of(b.x, b.y, 13) < 0.12
         f = 1 if (b.dx, b.dy) > (0, 0) else -1
         k = math.floor((b.x * b.dx + b.y * b.dy) * f / (2 * ALONG)) if b.long == ALONG else 0
-        return seed_of(b.x // 40 * 3 + k * 7, b.y // 40 * 5 - k * 3, 13) > (0.84 if b.share is None else min(0.9, b.share * 1.1)) if b.long == ALONG else seed_of(b.x, b.y, 13) > min(0.9, b.share * 1.1)
-    first = [b for b in best if not free(b)]
-    return [(9 * i // len(first), b) for i, b in enumerate(first)] + [(9, b) for b in best if free(b)]
+        return (seed_of(b.x // 40 * 3 + k * 7, b.y // 40 * 5 - k * 3, 13) if b.long == ALONG else seed_of(b.x, b.y, 13)) > min(0.9, b.share * 1.1)
+    first, rest = [b for b in best if not free(b)], [b for b in best if free(b)]
+    if not near:
+        first.sort(key=lambda b: not b.street)
+    first = first[:int(0.8 * most)]
+    rest = rest[:most - len(first)]
+    return [(9 * i // len(first), b) for i, b in enumerate(first)] + [(9, b) for b in rest]
 
 
 def for_buses(places: list[tuple], ground, way, walls) -> list[Bay]:
@@ -64,7 +68,7 @@ def for_buses(places: list[tuple], ground, way, walls) -> list[Bay]:
 
 def on_streets(net, street, drives_line, walls, crossings, islands) -> list[Bay]:
     stops = [p.shape for p in points() if p['highway'] == 'bus_stop' and CLOSE.contains(p.shape)]
-    forbidden = union([c.line.buffer(9) for c in crossings] + [s.buffer(13) for s in stops] + [islands.buffer(0.3)])
+    forbidden = union([c.line.buffer(9 if c.paint else 4) for c in crossings] + [s.buffer(13) for s in stops] + [islands.buffer(0.3)])
     for s in (street, forbidden, drives_line, walls):
         shapely.prepare(s)
     out: list[Bay] = []
@@ -75,12 +79,13 @@ def on_streets(net, street, drives_line, walls, crossings, islands) -> list[Bay]
             continue
         half = r.rank >= 5 and r.oneway     # one half of a wide street: cars stand on its right side, on the left is the green strip
         for side in (1, -1):                # 1: on the right
-            guess = 'along' if r.rank < 5 or r.rank == 5 and (side == 1 if half else seed_of(*a.pts[0], side + 5) > 0.35) else 'none'      # where nobody has looked
+            # where nobody has looked it is like elsewhere: no car on more than half of all sides, on the others a third of the kerb
+            guess = 'along' if r.rank <= 5 and (side == 1 or not half) and seed_of(*a.pts[0], side + 5) > 0.55 else 'none'
             row = 0
             limit = 3 + int(seed_of(*a.pts[-1], side + 9) * 2)
             s = 6.0
             while s < a.line.length - 6.0:
-                kind, share = survey.parked(a.line.interpolate(s + ALONG / 2), tangent(a.line, s + ALONG / 2), side) or (guess, None)
+                kind, share = survey.parked(a.line.interpolate(s + ALONG / 2), tangent(a.line, s + ALONG / 2), side) or (guess, 0.33)
                 if row >= limit * (1 if kind == 'along' else 2) or kind == 'none':
                     row, s = 0, s + 2.0      # room for a tree
                     continue

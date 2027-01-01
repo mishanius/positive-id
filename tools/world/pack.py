@@ -344,9 +344,8 @@ def borders(c: Columns, kinds: np.ndarray) -> None:
     c.add('sheet.move', [d for q in chains for d in q[3]])
 
 
-def sheet(c: Columns, ground: Triangles, half: float, cell: float) -> None:
-    """The map of the layers with one number for each cell, as the simulation drew it itself: a cell belongs to the triangle that holds
-    its middle."""
+def raster(ground: Triangles, half: float, cell: float) -> np.ndarray:
+    """The map of the layers, one number of LAYERS for each cell, row by row from north to south: a cell belongs to the triangle that holds its middle."""
     n = math.ceil(half * 2 / cell)
     kinds = np.full((n, n), 15, np.uint8)
     for k, name in enumerate(LAYERS):
@@ -370,6 +369,13 @@ def sheet(c: Columns, ground: Triangles, half: float, cell: float) -> None:
         kinds[np.bitwise_xor.accumulate(flip, axis=1)[:, :n] == 1] = k
     for i, j in np.argwhere(kinds == 15):       # the middle of the cell lies exactly on a corner
         kinds[i, j] = kinds[i, j - 1]
+    return kinds
+
+
+def sheet(c: Columns, ground: Triangles, half: float, cell: float) -> None:
+    """The map of the layers as the simulation drew it itself, and the height of the sand."""
+    kinds = raster(ground, half, cell)
+    n = len(kinds)
     borders(c, kinds)
     # the height of the sand, one number for 4 x 4 cells
     sand, m = LAYERS.index('sand'), math.ceil(n / 4)

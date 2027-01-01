@@ -53,6 +53,10 @@ export class Armed {
   private time = 0
   /** per man: seconds since he could last be seen from somewhere, and since when he is careful */
   private hidden = new Map<number, number>()
+  /** and since when somebody unarmed has been beside him */
+  private among = new Map<number, number>()
+  /** who is on his way out of a crowd, and stays where it is empty for a while */
+  private apart = new Set<number>()
   private shows: Uint8Array
 
   constructor(crowd: Crowd, life: Life, traffic: Traffic, walks: Walks, world: World, rng: Rng) {
@@ -269,6 +273,7 @@ export class Armed {
   private arrive(p: Person): void {
     const { rng } = this, now = this.time
     p.want = 0
+    if (this.apart.delete(p.id)) { this.lookRound(p, 'look'); p.until = now + rng.range(14, 24); return }
     if (p.goal === SHADE) { p.doing = 'hide'; p.until = now + rng.range(8, 18) }
     else if (p.goal === MEET) { p.doing = 'meet'; p.face = Math.atan2(this.walks.x[p.goalIndex] - p.x, this.walks.z[p.goalIndex] - p.z); p.until = now + rng.range(12, 28) }
     else if (p.goal === COVER) { p.doing = 'cover'; p.until = now + rng.range(12, 24) }
@@ -288,10 +293,26 @@ export class Armed {
     if (Math.floor(this.time * 10) % 10 !== p.id % 10) return
     const seen = p.visible && this.views(p.x, p.z, p.y + 1.2, 2) > 0, old = this.hidden.get(p.id) ?? 0
     this.hidden.set(p.id, seen ? 0 : old + 1)
+    if (seen) this.leaveCrowd(p)
     if (seen || old < 18 || p.goal === CAR) return
     if (p.doing === 'inside') { p.until = 0; return }
     const spot = this.walks.nearest(p.x, p.z, 90, (n) => this.walks.inside(n) && this.openness(n) >= 6)
     if (spot >= 0 && !(p.doing === 'walk' && p.goal === PATROL && p.goalIndex === spot)) this.go(p, spot, PATROL)
+  }
+
+  /** Nor does anybody stay among people for long: after 12 seconds he goes to where it is emptier, and who has waited gets a clean shot. */
+  private leaveCrowd(p: Person): void {
+    const { walks } = this, others = (x: number, z: number, r: number): number => this.crowd.list.reduce((n, q) => n + (!q.armed && q.alive && q.visible && q.car < 0 && Math.abs(q.x - x) < r && Math.abs(q.z - z) < r ? 1 : 0), 0)
+    const among = others(p.x, p.z, 7) ? (this.among.get(p.id) ?? 0) + 1 : 0
+    this.among.set(p.id, among)
+    // whoever walks beside him is let past: he stops and looks round
+    if (among % 9 === 6 && p.doing === 'walk' && p.zebra < 0 && !p.road && this.crowd.list.every((q) => q.armed || !q.alive || !q.visible || q.car >= 0 || q.doing === 'walk' || flat(q.x - p.x, q.z - p.z) > 8)) { this.lookRound(p, 'look'); p.until = this.time + this.rng.range(5, 8); return }
+    // on his way out he does not think again
+    if (among < 12 || p.goal === CAR || this.apart.has(p.id)) return
+    let best = -1, few = Infinity
+    const near = this.close(p.x, p.z, 80).filter((n) => flat(walks.x[n] - p.x, walks.z[n] - p.z) > 15 && this.openness(n) >= 5)
+    for (let i = 0; i < 14 && near.length; i++) { const n = this.rng.pick(near), k = others(walks.x[n], walks.z[n], 22) * 12 + flat(walks.x[n] - p.x, walks.z[n] - p.z); if (k < few) { few = k; best = n } }
+    if (best >= 0 && this.go(p, best, PATROL)) { this.among.set(p.id, 0); this.apart.add(p.id) }
   }
 
   /** Can the drone see this point now? */

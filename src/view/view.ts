@@ -66,6 +66,11 @@ export class GameView implements View {
   readonly effects = new Effects(this.join)
   private shade: ContactShade | null = null; private day!: DayCamera; private thermal!: ThermalCamera
   private width = 1280; private height = 720
+  /**
+   * The cameras draw their picture in the dots of the screen itself, however many the city was drawn with. Left to the page, which magnifies by a plain
+   * blend, everything fine would be sharp where dots meet and blurred between them: a regular grid over the whole picture
+   */
+  private screen = { width: 1280, height: 720 }
   /** the canvas on the page, and how many dots of the screen one point has */
   private page = { width: 1280, height: 720, dpr: 1 }
   private readonly pace = new Pace()
@@ -105,7 +110,7 @@ export class GameView implements View {
     canvas.addEventListener('webglcontextrestored', () => { this.gone = false; this.sky.forget(); this.warmth?.forget(); this.last = '' })
     this.renderer.info.autoReset = false
     void this.sky.load(MENU)
-    this.renderer.setSize(this.width, this.height, false)
+    this.renderer.setSize(this.screen.width, this.screen.height, false)
     this.make()
     this.shadow = new SunShadow(this.level.shadow, this.phone)
     // computers have room for the large pictures
@@ -177,12 +182,13 @@ export class GameView implements View {
   private fitPicture(): void {
     const { width, height, dpr } = this.page
     this.pace.limit(Math.min(Math.max(dpr, 1), this.phone ? Math.min(2.25, Math.sqrt(DOTS / (width * height))) : 1.5, this.level.wide / Math.max(width, height)), this.phone ? 0.825 : 0.62)
-    const k = this.still ? Math.min(dpr, 2560 / width) : this.fixed ? Math.min(dpr, this.fixed) : this.pace.size, w = Math.round(width * k), h = Math.round(height * k)
+    const k = this.fixed ? Math.min(dpr, this.fixed) : this.still ? Math.min(dpr, 2560 / width) : this.pace.size, w = Math.round(width * k), h = Math.round(height * k)
+    // a slow or a broken chip is spared that
+    const full = this.ease || !this.level.samples || guard.safe ? k : Math.max(k, Math.min(dpr, 3)), sw = Math.round(width * full), sh = Math.round(height * full)
+    if (sw !== this.screen.width || sh !== this.screen.height) { this.screen = { width: sw, height: sh }; this.renderer?.setSize(sw, sh, false) }
     if (w === this.width && h === this.height && this.light) return
     this.width = w; this.height = h
-    if (!this.renderer) return
-    this.renderer.setSize(w, h, false)
-    this.make()
+    if (this.renderer) this.make()
   }
 
   setQuality(q: Quality): void {
@@ -250,7 +256,7 @@ export class GameView implements View {
     if (this.gone) return
     if (!this.effects.volumes.ready && !this.builder.hurry) this.effects.volumes.prepare()
     if (!this.still && !this.fixed && this.pace.step()) this.fitPicture()
-    if (this.pace.tired) { this.pace.tired = false; if (this.ease < 2) { this.ease++; this.shadow.setSize(this.level.shadow); this.make() } }
+    if (this.pace.tired) { this.pace.tired = false; if (this.ease < 2) { this.ease++; this.shadow.setSize(this.level.shadow); this.fitPicture(); this.make() } }
     // the other camera comes as soon as its shaders are there: usually they have been ready for long
     const r = this.renderer, thermal = state.camera.mode !== 'day' && this.builder.ready(true)
     this.builder.change(thermal)

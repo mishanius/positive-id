@@ -20,15 +20,14 @@ const cue = (rank: Cue['rank'], lines: SoundName[], after = 0, patience = 1.2): 
  * The controller speaks about the mission, the pilot beside you about the camera and the flight. Both stay calm and are never in the way.
  */
 export class Radio {
-  private seen = { phase: '', mission: 0, mode: '', lock: 'off', blocked: false, flying: false, left: 0, armed: 0, killed: 0, time: 0, heading: 0 }
+  private seen = { steer: false, steered: false, phase: '', mission: 0, mode: '', lock: 'off', blocked: false, flying: false, left: 0, armed: 0, killed: 0, time: 0, heading: 0 }
   /** what the last missile did, collected for a moment before anybody speaks about it */
-  private blast: { armed: number; unarmed: number; car: boolean; wait: number } | null = null
+  private blast: { armed: number; unarmed: number; car: boolean; /** the laser was moved away on purpose */ moved: boolean; wait: number } | null = null
   private announced = false
   /** how often it has been said that the laser follows by itself; and when somebody last stood too close */
   private taught = 0; private warnedAt = -99
   /** seconds since the map was spoken about, and since the camera looked into a marked area; and how fresh the newest report was */
   private spoken = 99; private astray = 0; private fresh = 1
-  private warned = false
   private held = 0
   private hands = false
   private turnedAt = -99
@@ -59,7 +58,9 @@ export class Radio {
       if (w.phase === 'playing' && s.mode !== w.mode) play.push('film')
       this.lock(s, say, play)
       this.flight(s, events, dt, say, play)
-      if (s.danger?.unarmed && this.clock - this.warnedAt > 20) { this.warnedAt = this.clock; say.push(cue(2, ['civilians'], 0.4, 1.5)) }
+      if (s.steer && !w.steer) { this.warnedAt = this.clock; say.push(cue(3, ['steer'], 0, 0.6)) }
+      else if (s.danger?.unarmed && !s.missiles.inFlight && this.clock - this.warnedAt > 20) { this.warnedAt = this.clock; say.push(cue(2, ['civilians'], 0.4, 1.5)) }
+      if (fresh('LASER MOVED')) say.push(cue(3, ['moved'], 0.1, 2.6))
       if (fresh('WEAPON CONFIRMED')) say.push(cue(2, ['weapon', 'eyes'], 0.1))
       this.areas(s, dt, say)
       if (fresh('WAVE')) say.push(cue(1, ['wave'], 0.2, 4))
@@ -68,7 +69,7 @@ export class Radio {
         this.turn(s, dt, say)
       }
     }
-    Object.assign(w, { phase: s.phase, mission: s.mission.number, mode: s.mode, lock: s.lock.state, blocked: s.laser.blocked, flying: s.missiles.inFlight, left: s.missiles.left, armed: s.armed.left, killed: s.unarmedKilled, time: s.mission.timeLeft, heading: s.drone.heading })
+    Object.assign(w, { steer: !!s.steer, steered: !!s.steered, phase: s.phase, mission: s.mission.number, mode: s.mode, lock: s.lock.state, blocked: s.laser.blocked, flying: s.missiles.inFlight, left: s.missiles.left, armed: s.armed.left, killed: s.unarmedKilled, time: s.mission.timeLeft, heading: s.drone.heading })
     return { say, play }
   }
 
@@ -99,11 +100,9 @@ export class Radio {
   private lock(s: HudState, say: Cue[], play: SoundName[]): void {
     const now = s.lock.state, was = this.seen.lock
     if (now === 'locked' && was !== 'locked') {
-      if (was === 'blocked') { if (this.warned) say.push(cue(1, ['again'], 0.1)) }
-      else { play.push('lock'); say.push(cue(1, ['locked1', 'locked2'], 0.12, 0.6)); this.held = 0 }
-      this.warned = false
+      if (was !== 'blocked') { play.push('lock'); say.push(cue(1, ['locked1', 'locked2'], 0.12, 0.6)); this.held = 0 }
     }
-    if (now === 'blocked' && was !== 'blocked') { this.warned = true; say.push(cue(2, s.laser.on ? ['beam', 'blocked1'] : ['blocked1', 'blocked2'], 0, 0.6)) }
+    if (now === 'blocked' && was !== 'blocked') say.push(cue(2, s.laser.on ? ['beam', 'blocked1'] : ['blocked1', 'blocked2'], 0, 0.6))
     if (now === 'lost' && was !== 'lost') say.push(cue(2, ['lost1', 'lost2'], 0, 0.8))
   }
 
@@ -118,7 +117,7 @@ export class Radio {
 
     for (const e of events) {
       // a parked car may burn beside a man: the target was a car only when the missile came down on one
-      if (e.type === 'impact') { play.push('impact'); this.blast ??= { armed: 0, unarmed: 0, car: e.surface === 'vehicle', wait: 0.9 } }
+      if (e.type === 'impact') { play.push('impact'); this.blast ??= { armed: 0, unarmed: 0, car: e.surface === 'vehicle', moved: w.steered || !!s.steered, wait: 0.9 } }
       if (e.type === 'death' && this.blast) { if (e.armed) this.blast.armed++; else this.blast.unarmed++ }
     }
     const b = this.blast
@@ -126,8 +125,8 @@ export class Radio {
     this.blast = null
     if (s.unarmedKilled > s.unarmedLimit) return // the mission ends, and that is said then
     if (b.unarmed) say.push(cue(3, [(['unarmed1', 'unarmed2', 'unarmed3'] as const)[Math.min(3, s.unarmedKilled) - 1]], 0.5))
-    else if (!b.armed) say.push(cue(3, ['missed1', 'missed2']))
-    else say.push(cue(3, b.car ? ['vehicle'] : b.armed === 2 ? ['both'] : ['good', 'down']))
+    else if (!b.armed) { if (!b.moved) say.push(cue(3, ['missed1', 'missed2'])) }
+    else say.push(cue(3, b.car ? ['vehicle'] : ['good', 'down']))
     const more = b.unarmed ? 2.6 : 0.3
     if (b.armed && (s.armed.left === 1 || s.armed.left === 2)) say.push(cue(1, [s.armed.left === 1 ? 'left1' : 'left2'], more, 4))
     if (m.left === 1 && s.armed.left > 0) say.push(cue(1, ['last'], more + 0.4, 5))
@@ -135,7 +134,7 @@ export class Radio {
 
   /** In the middle of the flight: with a lock there is nothing to do but wait, which has to be said only twice; by hand it is always worth a word. */
   private stay(s: HudState, say: Cue[]): void {
-    if (s.laser.blocked || s.lock.state === 'blocked') return
+    if (s.laser.blocked || s.lock.state === 'blocked' || s.steered || s.danger?.unarmed) return
     if (s.lock.state !== 'locked') say.push(cue(1, ['hold'], 0, 0.8))
     else if (this.taught < 2) { this.taught++; say.push(cue(1, ['wait'], 0, 0.8)) }
   }

@@ -5,6 +5,7 @@
 import type { Building } from '../../contracts.ts'
 import { boxAround, clean, mainAxis, signedArea } from './poly.ts'
 import type { Look } from './looks.ts'
+import { ribsOf, towerOf, type Tower } from './towers.ts'
 import { hash, Rand } from './rand.ts'
 import type { RGB } from './mesh.ts'
 
@@ -75,6 +76,8 @@ export interface Design {
   /** height of the lowest floor, of one floor, and of the roof surface */
   base: number; rise: number; deck: number
   area: number
+  /** floors with outlines of their own, a wall of glass, ribs (towers.ts); with slabs or glass it stands for the walls */
+  tower: Tower | null
   /** where stairs come out on the roof: x, z, direction of the wall they lie at */
   stairs: { x: number; z: number; tx: number; tz: number }[]
 }
@@ -165,9 +168,11 @@ const SIDE = ['.S', 'W.', 'S.W', '.W', '..', '.SW']
 const LETTER: Record<string, Kind> = { B: K.balcony, W: K.window, S: K.small, L: K.laundry, '.': K.blank }
 
 export function makeDesign(b: Building, index: number, site: Site): Design {
-  const plan = site.plan(index), r = new Rand(plan), p = clean(b.p), n = p.length
+  const plan = site.plan(index), r = new Rand(plan), outline = clean(b.p)
   const own = hash(index, Math.floor(b.seed * 1e6)), look = site.look(index), style = makeStyle(b, r, new Rand(own), look)
   const rise = Math.min(5.5, Math.max(2.7, (b.h - 1) / Math.max(1, b.floors))), base = 0.15, deck = base + rise * b.floors
+  let tower = towerOf(look.front, outline, base, rise, b.floors)
+  const p = tower ? tower.top : outline, n = p.length
   const area = signedArea(p)
 
   let longest = 0
@@ -202,7 +207,10 @@ export function makeDesign(b: Building, index: number, site: Site): Design {
     else if (b.kind === 'commercial') kinds = Array.from({ length: count }, (_, k) => (length < 6 ? K.blank : hash(plan, i * 31 + k) % 5 === 0 ? K.blank : K.glass))
     else if (b.kind === 'industrial') kinds = Array.from({ length: count }, (_, k) => (k % 3 === 1 ? K.small : K.blank))
     else kinds = Array(count).fill(K.blank)
-    if (look.arches === 'all') kinds = kinds.map((k) => (k === K.glass || k === K.window ? K.arch : k))
+    if (look.front === 'arches') kinds = kinds.map((k) => (k === K.glass || k === K.window ? K.arch : k))
+    // glass between ribs of stone; balconies on two sides only
+    if (look.front === 'ribs' && !hidden && length > 3) kinds = kinds.map(() => K.glass)
+    if (look.front === 'sides' && !hidden && length > 5) kinds = kinds.map((_, c) => (Math.abs(nx) > 0.7 && c > 0 && c < count - 1 ? K.balcony : c % 2 ? K.window : K.small))
 
     // a balcony needs air in front of it
     kinds = kinds.map((k, c) => {
@@ -218,7 +226,7 @@ export function makeDesign(b: Building, index: number, site: Site): Design {
       return { kind, u0: c * w, u1: (c + 1) * w, seed, hole: holeOf(kind, w, rise, window, low, b), accent: kind === accentOn }
     }
     const up = kinds.map((k, c) => make(k, c, false))
-    const low = kinds.map((k, c) => make(groundKind(k, c, b, style, hidden || length < 1.7, doorAt, length, longest, r, look.arches !== undefined), c, true))
+    const low = kinds.map((k, c) => make(groundKind(k, c, b, style, hidden || length < 1.7, doorAt, length, longest, r, look.front === 'arcade' || look.front === 'arches'), c, true))
     walls.push({ ox, oz, tx, tz, length, up, low, outer, wrap: [false, false], hidden })
     kinds.forEach((k, c) => { if (k === K.stair || (b.floors > 9 && doorAt.includes(c))) stairs.push({ x: ox + tx * (c + 0.5) * w, z: oz + tz * (c + 0.5) * w, tx, tz }) })
   }
@@ -231,8 +239,9 @@ export function makeDesign(b: Building, index: number, site: Site): Design {
   })
   const axis = mainAxis(p), long = 2 * Math.max(boxAround(p, axis).a, boxAround(p, axis).b), mine = new Rand(hash(own, 91))
   const tiled = b.roof === 'tiled'
+  if (look.front === 'ribs') tower = { glass: null, slabs: [], ribs: ribsOf(walls, style.wall), top: p, pool: null }
   return {
-    b, p, walls, style, seed: own, base, rise, deck, area, stairs, tiled,
+    b, p, walls, style, seed: own, base, rise, deck, area, stairs, tiled, tower,
     // a large hall with a roof of tiles has no garden wall
     garden: site.garden ? site.garden(index) : (b.kind === 'villa' || tiled) && area < 600 ? makeGarden(p, axis, site, mine) : null,
     sections: sectionsOf(b, long, flats ? stairs.length : 0),

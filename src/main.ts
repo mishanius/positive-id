@@ -25,7 +25,7 @@ let game: Game | null = null, hands: Hands | null = null
 let button: -1 | 0 | 1 = 0
 
 const page = document.querySelector<HTMLElement>('#hud')!
-const actions: HudActions & { goto(x: number, z: number): void; twice(): void } = {
+const actions: HudActions & { goto(x: number, z: number): void; twice(): void; steer(): void } = {
   start: (mission) => { sound.unlock(); if (game) game.start(mission); else waiting.wish = mission },
   resume: () => { sound.unlock(); game?.resume(); hands?.capture(); awake() },
   restart: () => game?.restart(),
@@ -50,6 +50,7 @@ const actions: HudActions & { goto(x: number, z: number): void; twice(): void } 
   pause: () => game?.pause(),
   goto: (x, z) => game?.goto(x, z),
   twice: () => game?.twice(),
+  steer: () => game?.steer(),
 }
 // the title that stood here while the program came
 page.replaceChildren()

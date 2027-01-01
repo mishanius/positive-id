@@ -344,6 +344,9 @@ export class Drone {
     this.glideTo(p.x + p.dx, p.y + p.dy, p.z + p.dz)
   }
 
+  /** Lets go of the target and goes to this place instead. */
+  send(x: number, y: number, z: number): void { this.mark = null; this.state = 'off'; this.blockedFor = 0; this.glideTo(x, y, z, 0.4) }
+
   /** Lets go of the target: the cross stays where it is. */
   drop(): void { this.mark = null; this.state = 'off'; this.blockedFor = 0; this.hold() }
 

@@ -11,7 +11,7 @@ interface Head { ox: number; oz: number; tx: number; tz: number; u0: number; u1:
 interface Pergola { x: number; z: number; tx: number; tz: number; a: number; b: number; wood: boolean }
 interface Pipe { x0: number; z0: number; x1: number; z1: number; r: number; dark: boolean }
 /** a long box that lies on the roof of a hall: a duct of sheet metal, or a skylight; middle, axis, half sizes, height */
-interface Crate { x: number; z: number; tx: number; tz: number; a: number; b: number; high: number; light: boolean }
+interface Crate { x: number; z: number; tx: number; tz: number; a: number; b: number; high: number; light: boolean; /** masonry: a chimney */ wall?: boolean }
 export interface RoofPlan { heads: Head[]; items: RoofItem[]; pipes: Pipe[]; pergolas: Pergola[]; crates: Crate[]; axis: number }
 
 const plans = new WeakMap<Design, RoofPlan>()
@@ -148,6 +148,7 @@ function flatPlan(d: Design): RoofPlan {
     for (const s of grid(-axis, 2.1, 1.7, 0.8)) { if (items.length >= want) break; if (r.chance(0.85) && free(s.x, s.z, 0.72)) put('ac_unit_big', s.x, s.z, -axis + (r.chance(0.5) ? Math.PI : 0), 0.72) }
   }
   if (tall) spread('water_tank', 2 + r.int(3), 1.0, straight)
+  else if (b.kind === 'villa') { spread('ac_unit_big', 1 + r.int(3), 0.72, straight, () => r.range(0.8, 1.1)); if (r.chance(0.5)) spread('water_tank', 1, 0.8, straight) }
   else if (flats && d.style.mixed && r.chance(0.45)) spread('water_tank', 1 + r.int(3), 0.8, straight)
   spread('vent_pipe', Math.min(9, 2 + Math.round(d.area / 90)), 0.25, () => 0, () => r.range(0.8, 1.2))
   spread('satellite_dish', flats ? Math.min(7, 1 + Math.round(b.floors * r.range(0.2, 0.8))) : r.int(2), 0.4, () => 0.62 + r.range(-0.12, 0.12))
@@ -232,10 +233,10 @@ export function roof(w: MeshWriter, d: Design, close: boolean): void {
   if (close) for (const q of plan.pipes) pipe(w, q, y)
 }
 
-/** ducts and skylights, the same in every form */
+/** ducts, skylights and chimneys, the same in every form */
 export function crates(w: MeshWriter, d: Design): void {
   for (const q of roofPlan(d).crates) {
-    w.paint(MAT.metal, q.light ? [0.8, 0.85, 0.87] : [0.7, 0.71, 0.71]); w.dirt = q.light ? 0.1 : 0.35; w.warm = q.light ? 0 : 0.2
+    if (q.wall) w.paint(MAT.plaster, d.style.wall, 1, d.seed); else w.paint(MAT.metal, q.light ? [0.8, 0.85, 0.87] : [0.7, 0.71, 0.71]); w.dirt = q.light ? 0.1 : 0.35; w.warm = q.light ? 0 : 0.2
     new Frame(w, q.x, q.z, q.tx, q.tz, d.deck).block(-q.a, q.a, 0, q.high, -q.b, q.b)
   }
   w.dirt = 0; w.warm = 0
@@ -273,11 +274,14 @@ function clutter(w: MeshWriter, d: Design, plan: RoofPlan): void {
   w.dirt = 0
 }
 
+/** the lid of a stair head is often whitened when the roof below is not */
+export const lidOf = (d: Design, h: Head): RGB => (part(hash(d.seed, Math.round(h.ox * 7) + Math.round(h.oz * 13)), 0) < 0.55 ? [0.76, 0.75, 0.71] : d.style.top)
+
 function head(w: MeshWriter, d: Design, h: Head, close: boolean): void {
   const f = new Frame(w, h.ox, h.oz, h.tx, h.tz, d.deck), s = d.style, v0 = h.from, v1 = h.high
   w.paint(MAT.plaster, h.paint, 1, d.seed); w.dirt = 0.4
   f.front(h.u0, v0, h.u1, v1, h.d1, 0.5, 0.5); f.back(h.u0, v0, h.u1, v1, h.d0); f.left(h.u0, h.d0, h.d1, v0, v1); f.right(h.u1, h.d0, h.d1, v0, v1)
-  w.paint(MAT.deck, s.top, s.deck === 2 ? 1 : s.deck, hash(d.seed, 3) & 0xffff); w.dirt = 0.3; f.top(h.u0 + 0.1, h.u1 - 0.1, h.d0 + 0.1, h.d1 - 0.1, v1 + 0.02)
+  w.paint(MAT.deck, lidOf(d, h), s.deck === 2 ? 1 : s.deck, hash(d.seed, 3) & 0xffff); w.dirt = 0.3; f.top(h.u0 + 0.1, h.u1 - 0.1, h.d0 + 0.1, h.d1 - 0.1, v1 + 0.02)
   w.paint(MAT.coping, s.trim, 0, d.seed); w.dirt = 0.3
   // an edge all round, a little higher than the roof of the box
   const e = 0.12, o = 0.05, r = v1 + 0.14
@@ -355,36 +359,56 @@ export function rectangles(p: number[], angle: number): Rect[] | null {
 /** hip: slopes on all sides, gable: two slopes between upright ends, flat: a terrace */
 interface Part extends Rect { kind: 'hip' | 'gable' | 'flat' }
 
-function tiledRects(d: Design): { rects: Part[]; axis: number } {
-  const axis = mainAxis(d.p), r = new Rand(hash(d.seed, 303)), found = rectangles(d.p, axis) ?? [boxAround(d.p, axis)], pitched = r.chance(0.3) ? 'gable' : 'hip'
-  const rects: Part[] = found.map((q, i) => ({ ...q, kind: i > 0 && r.chance(0.5) ? 'flat' : pitched }))
-  const q = rects[0]!, long = Math.max(q.a, q.b)
-  if (rects.length === 1 && long > 5 && r.chance(0.55)) {
-    // one end of the house is a terrace
-    const share = r.range(0.24, 0.42), end = r.chance(0.5) ? 1 : -1, along = q.a >= q.b, ang = along ? axis : axis + Math.PI / 2, c = Math.cos(ang), s = Math.sin(ang), cut = long * share
-    const main = { x: q.x - c * end * cut, z: q.z - s * end * cut }, side = { x: q.x + c * end * (long - cut), z: q.z + s * end * (long - cut) }
-    rects.length = 0
-    rects.push(along ? { ...main, a: q.a - cut, b: q.b, kind: pitched } : { ...main, a: q.a, b: q.b - cut, kind: pitched }, along ? { ...side, a: cut, b: q.b, kind: 'flat' } : { ...side, a: q.a, b: cut, kind: 'flat' })
+/**
+ * The parts of a tiled roof. A large square house is really two or more villas wall to wall: each has its own hips, with a valley between them, and most
+ * have given one end to a terrace.
+ */
+export function tiledParts(p: number[], seed: number): { rects: Part[]; axis: number } {
+  const axis = mainAxis(p), r = new Rand(hash(seed, 303)), pitched = r.chance(0.3) ? 'gable' : 'hip', rects: Part[] = []
+  for (const [i, q] of (rectangles(p, axis) ?? [boxAround(p, axis)]).entries()) {
+    if (i > 0 && r.chance(0.5)) { rects.push({ ...q, kind: 'flat' }); continue }
+    // u along the longer side
+    const along = q.a >= q.b, t = along ? axis : axis + Math.PI / 2, c = Math.cos(t), s = Math.sin(t), long = Math.max(q.a, q.b), deep = Math.min(q.a, q.b), n = deep > 5.4 ? Math.max(long > 7.5 ? 2 : 1, Math.round(long / (deep * 1.25))) : Math.max(1, Math.round(long / 9))
+    const part = (u: number, v: number, a: number, b: number, kind: Part['kind']): Part => ({ x: q.x + c * u - s * v, z: q.z + s * u + c * v, a: along ? a : b, b: along ? b : a, kind })
+    let end = r.chance(0.5) ? 1 : -1
+    for (let k = 0; k < n; k++, end = r.chance(0.7) ? -end : end) {
+      const half = long / n, mid = -long + half * (2 * k + 1)
+      if (n === 1 && long > 5 && r.chance(0.55)) { const cut = long * r.range(0.24, 0.42); rects.push(part(-end * cut, 0, long - cut, deep, pitched), part(end * (long - cut), 0, cut, deep, 'flat')) }
+      else if (n > 1 && deep > 4.6 && r.chance(0.75)) { const cut = deep * r.range(0.2, 0.36); rects.push(part(mid, -end * cut, half, deep - cut, r.chance(0.8) ? 'hip' : 'gable'), part(mid, end * (deep - cut), half, cut, 'flat')) }
+      else rects.push(part(mid, 0, half, deep, pitched))
+    }
   }
   return { rects, axis }
 }
 
+/** the point of a pitched part that looks south, a little under half way up; its height over the eaves */
+export function southSlope(q: Rect, axis: number, aside: number): { x: number; z: number; y: number; heading: number } {
+  const turn = nearSouth(axis), sx = Math.sin(turn), sz = Math.cos(turn), along = Math.abs(sx * Math.cos(axis) + sz * Math.sin(axis)) > 0.7, e = Math.min(q.a, q.b) + 0.45, reach = (along ? q.a : q.b) + 0.45 - e * 0.55, o = aside * (along ? q.b : q.a) * 0.4
+  return { x: q.x + sx * reach + sz * o, z: q.z + sz * reach - sx * o, y: e * 0.55 * SLOPE, heading: turn }
+}
+
 function tiledPlan(d: Design): RoofPlan {
-  const { rects, axis } = tiledRects(d), r = new Rand(hash(d.seed, 77)), q = rects[0]!, items: RoofItem[] = [], pergolas: Pergola[] = []
-  const flat = rects.find((o) => o.kind === 'flat'), wide = Math.min(q.a, q.b), south = nearSouth(axis), e = wide * 0.42
-  if (flat && flat.a * flat.b > 3) {
-    items.push({ name: 'solar_heater', x: flat.x + r.range(-0.4, 0.4), z: flat.z + r.range(-0.4, 0.4), y: d.deck, heading: south })
-    if (r.chance(0.5) && Math.min(flat.a, flat.b) > 2.2) pergolas.push({ x: flat.x, z: flat.z, tx: Math.cos(axis), tz: Math.sin(axis), a: flat.a - 0.35, b: flat.b - 0.35, wood: r.chance(0.5) })
-  } else if (q.a * q.b > 12) items.push({ name: 'solar_heater', x: q.x + Math.sin(south) * e + r.range(-0.8, 0.8) * Math.cos(south), z: q.z + Math.cos(south) * e, y: d.deck + (wide + 0.45 - e) * SLOPE - 0.35, heading: south })
-  if (r.chance(0.5)) items.push({ name: 'satellite_dish', x: q.x - Math.cos(axis) * q.a * 0.5, z: q.z - Math.sin(axis) * q.a * 0.5, y: d.deck + wide * SLOPE * 0.9, heading: 0.6 })
-  return { heads: [], items, pipes: [], pergolas, crates: [], axis }
+  const { rects, axis } = tiledParts(d.p, d.seed), r = new Rand(hash(d.seed, 77)), items: RoofItem[] = [], pergolas: Pergola[] = [], crates: Crate[] = [], south = nearSouth(axis)
+  for (const q of rects) {
+    const wide = Math.min(q.a, q.b)
+    if (q.kind === 'flat') {
+      if (q.a * q.b > 3 && r.chance(0.5)) items.push({ name: 'solar_heater', x: q.x + r.range(-0.4, 0.4), z: q.z + r.range(-0.4, 0.4), y: d.deck, heading: south })
+      else if (wide > 1.6 && r.chance(0.5)) pergolas.push({ x: q.x, z: q.z, tx: Math.cos(axis), tz: Math.sin(axis), a: q.a - 0.35, b: q.b - 0.35, wood: r.chance(0.5) })
+      continue
+    }
+    if (q.a * q.b > 9 && r.chance(0.72)) { const o = southSlope(q, axis, r.range(-1, 1)); items.push({ name: 'solar_heater', x: o.x, z: o.z, y: d.deck + o.y - 0.3, heading: o.heading }) }
+    // a chimney near the ridge, plastered like the house
+    if (wide > 2.5 && r.chance(0.6)) { const u = r.range(-0.5, 0.5), v = r.range(0.15, 0.4) * (r.chance(0.5) ? 1 : -1), c = Math.cos(axis), s = Math.sin(axis); crates.push({ x: q.x + c * q.a * u - s * q.b * v, z: q.z + s * q.a * u + c * q.b * v, tx: c, tz: s, a: 0.3, b: 0.24, high: (wide + 0.45) * SLOPE + r.range(0.3, 0.8), light: false, wall: true }) }
+    if (r.chance(0.35)) items.push({ name: 'satellite_dish', x: q.x - Math.cos(axis) * q.a * 0.3, z: q.z - Math.sin(axis) * q.a * 0.3, y: d.deck + wide * SLOPE * 0.9, heading: 0.6 })
+  }
+  return { heads: [], items, pipes: [], pergolas, crates, axis }
 }
 
 export const SLOPE = 0.52
 /** from pale orange to dark brown, as they come out of thirty years of sun; in the shader each roof gets its own patches */
 
 function tiledRoof(w: MeshWriter, d: Design, close: boolean): void {
-  const { rects, axis } = tiledRects(d), eave = 0.45, y0 = d.deck, s = d.style, plan = roofPlan(d)
+  const { rects, axis } = tiledParts(d.p, d.seed), eave = 0.45, y0 = d.deck, s = d.style, plan = roofPlan(d)
   const red = d.style.top
   for (const q of rects) {
     // u along the longer side
@@ -426,7 +450,7 @@ function tiledRoof(w: MeshWriter, d: Design, close: boolean): void {
     }
   }
   w.dirt = 0
-  beams(w, d, plan, close)
+  beams(w, d, plan, close); crates(w, d)
 }
 
 function beams(w: MeshWriter, d: Design, plan: RoofPlan, close: boolean): void {

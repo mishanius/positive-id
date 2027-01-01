@@ -51,6 +51,12 @@ const STATES: Record<string, () => Partial<HudState>> = {
   sure: () => ({ ...near, confirmed: true }),
   locked: () => ({ ...near, danger: ring(0), lock: { state: 'locked', ...target() }, confirmed: true, messages: say('LOCKED', 'good') }),
   close: () => ({ ...near, danger: ring(2), lock: { state: 'locked', ...target() }, confirmed: true }),
+  /** somebody walks in during the flight; and after the laser was moved */
+  steer: () => ({ ...flight(5.4), danger: ring(1), steer: true }),
+  steered: () => ({ ...flight(3.8), lock: { state: 'off', x: 0.5, y: 0.5, w: 0, h: 0, blockedFor: 0 }, danger: ring(0), steered: true, messages: say('LASER MOVED. NOBODY GETS HURT.', 'good') }),
+  nobody: () => ({ zoom: 26, fov: 2.2, footprint: [30, 120, 90, 110, 100, 170, 36, 182], nobody: true }),
+  market: () => ({ mission: { ...base().mission, number: 3, name: 'Market day' }, zoom: 24, fov: 2.4 }),
+  dust: () => ({ mission: { ...base().mission, number: 5, name: 'Dust' }, zoom: 10, fov: 6.4 }),
   byhand: () => ({ ...near, laser: { on: true, blocked: false }, missiles: { left: 3, total: 8, inFlight: true, tgo: 6.4 } }),
   blocked: () => ({ ...near, lock: { state: 'blocked', ...target(), blockedFor: 0.9 }, messages: say('VIEW BLOCKED', 'warn') }),
   lost: () => ({ ...near, lock: { state: 'lost', ...target() }, messages: say('LOCK LOST', 'warn') }),
@@ -73,7 +79,7 @@ const calls: string[] = []
 const log = (name: string) => (...a: unknown[]): void => { calls.push(`${name}(${a.map((v) => (typeof v === 'number' ? +v.toFixed(3) : v)).join(', ')})`) }
 const hud = new Hud(root, {
   start: (n) => { log('start')(n); show('brief'); state.mission.number = n }, resume: () => { log('resume')(); show('search') }, restart: () => { log('restart')(); show('search') }, menu: () => { log('menu')(); show('menu') },
-  quality: log('quality'), sound: log('sound'), lock: log('lock'), twice: log('twice'), goto: log('goto'), fire: log('fire'), mode: (m) => { log('mode')(m); state.mode = m }, circle: log('circle'), pan: log('pan'),
+  quality: log('quality'), sound: log('sound'), lock: log('lock'), twice: log('twice'), goto: log('goto'), steer: log('steer'), fire: log('fire'), mode: (m) => { log('mode')(m); state.mode = m }, circle: log('circle'), pan: log('pan'),
   zoom: (f, x, y) => { log('zoom')(f, x, y); state.zoom *= f; state.fov /= f }, pause: () => { log('pause')(); show('paused') },
 })
 const image = document.getElementById('still') as HTMLImageElement

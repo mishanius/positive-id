@@ -131,6 +131,7 @@ export class Effects {
     for (const c of this.clouds) if (c.alive && c.filled && c.age > 0.012) this.drawn.push(c)
     const u = this.join.uniforms
     u.uCloudy.value = this.drawn.length ? 1 : 0
-    if (this.drawn.length) u.tCloud.value = this.volumes.draw(renderer, this.drawn, depth, camera, this.wind, thermal)
+    if (!this.drawn.length) return
+    u.tCloud.value = this.volumes.draw(renderer, this.drawn, depth, camera, this.wind, thermal); u.uWindow.value.copy(this.volumes.window); u.uPart.value.copy(this.volumes.part)
   }
 }

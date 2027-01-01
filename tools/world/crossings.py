@@ -1,4 +1,5 @@
-"""Zebra crossings: first those that one sees from above, then the mapped ones, then one on every other arm of every junction, where the kerbs run straight."""
+"""Where people cross the streets: on the zebras that somebody has seen in the street, on those of the open map, and at the ends of all other streets, where the kerbs
+run straight. In reality only one in eight of these last ones has bars, so they are painted only at roundabouts and traffic lights."""
 import json
 import math
 
@@ -13,10 +14,10 @@ BEHIND = 1.3        # people wait this far from the kerb
 
 
 class Crossing:
-    """`parts`: from kerb to kerb, one for each carriageway; `ends`: where people wait on the two pavements."""
+    """`parts`: from kerb to kerb, one for each carriageway; `ends`: where people wait on the two pavements; `paint`: 'white' bars, bars on 'red' ground, or '' for none."""
 
-    def __init__(self, parts, ends, road, at, along):
-        self.parts, self.ends, self.road, self.at, self.along = parts, ends, road, at, along
+    def __init__(self, parts, ends, road, at, along, paint=''):
+        self.parts, self.ends, self.road, self.at, self.along, self.paint = parts, ends, road, at, along, paint
         self.line = LineString([parts[0][0], parts[-1][1]])
         self.middle = Point((ends[0][0] + ends[1][0]) / 2, (ends[0][1] + ends[1][1]) / 2)
 
@@ -53,24 +54,26 @@ def find(net, asphalt, islands, walls, frame=CLOSE, least=2) -> list[Crossing]:
     streets = [r for r in net.roads if r.rank >= least]
     lines_of = shapely.STRtree([r.line for r in streets])
     wanted = []
-    seen = [Point(x, -z) for x, z in json.loads((HERE / 'zebras.json').read_text())['zebras']]
-    for p in seen:
+    seen = {k: [Point(x, -z) for x, z in v] for k, v in json.loads((HERE / 'zebras.json').read_text()).items() if k != 'about'}
+    nowhere, red = shapely.multipoints(seen['none']), shapely.multipoints(seen['red'])
+    for p in seen['white'] + seen['red']:
         for i in lines_of.query_nearest(p, max_distance=2.0)[:1] if inner.contains(p) else ():
             if not streets[i].ring:
-                wanted.append((-1, -streets[i].rank, streets[i], streets[i].line.project(p), streets[i].line))
+                wanted.append((-1, -streets[i].rank, streets[i], streets[i].line.project(p), streets[i].line, True))
     for p in points():
         if p['highway'] != 'crossing' or p['crossing'] == 'unmarked' or not inner.contains(p.shape):
             continue
         for i in list(lines_of.query(p.shape.buffer(0.6), predicate='intersects'))[:1]:
             r = streets[i]
             if not r.ring:
-                wanted.append((0, -r.rank, r, r.line.project(p.shape), r.line))
+                wanted.append((0, -r.rank, r, r.line.project(p.shape), r.line, True))
     count = {}
     for a in net.arms:
         if a.forward and a.road.rank >= 2:
             count[a.a] = count.get(a.a, 0) + 1
             count[a.b] = count.get(a.b, 0) + 1
     ring_at = {n: a.road.width / 2 for a in net.arms if a.road.ring for n in (a.a, a.b)}
+    lights = shapely.multipoints([p.shape for p in points() if p['highway'] == 'traffic_signals'])
     for a in net.arms:
         r = a.road
         if not a.forward or r.rank < least or r.ring or a.line.length < 14 or not inner.intersects(a.line):
@@ -94,21 +97,21 @@ def find(net, asphalt, islands, walls, frame=CLOSE, least=2) -> list[Crossing]:
                     found = s + LENGTH / 2 + 0.3
                     break
             if found:
-                wanted.append((1, -r.rank, r, found, line))
+                wanted.append((1, -r.rank, r, found, line, node in ring_at or Point(line.coords[0]).distance(lights) < 35))
         # slip lanes that no straight line has reached
         if r.rank in (4, 6) and a.line.length < 90:
-            wanted.append((1.5, -r.rank, r, a.line.length / 2, a.line))
+            wanted.append((1.5, -r.rank, r, a.line.length / 2, a.line, a.line.distance(lights) < 35))
         # long blocks get one in the middle
         if a.line.length > 190 and r.rank >= 3:
-            wanted.append((2, -r.rank, r, a.line.length / 2, a.line))
+            wanted.append((2, -r.rank, r, a.line.length / 2, a.line, False))
     wanted.sort(key=lambda w: w[:2])
 
     out: list[Crossing] = []
 
-    def lay(level, r, at, line, apart=18.0) -> Crossing | None:
+    def lay(level, r, at, line, apart=18.0, bars=False) -> Crossing | None:
         """A crossing at this place, if kerbs, houses and the other crossings allow it."""
         q, d = line.interpolate(at), tangent(line, at)
-        longest = 1.5 * r.width + 1.5
+        longest = 15.5 if level < 0 else 1.5 * r.width + 1.5        # what people have seen may be wide and close to another one
         found = cast(asphalt, islands, q, (d[1], -d[0]), longest, r.rank in (4, 6))
         if not found or len(found[0]) > 5:       # up to two carriageways and a slip lane on either side
             return None
@@ -124,12 +127,12 @@ def find(net, asphalt, islands, walls, frame=CLOSE, least=2) -> list[Crossing]:
         for c in out:
             bent = abs(c.along[0] * d[1] - c.along[1] * d[0])
             slip = (r.rank in (4, 6)) + (c.road.rank in (4, 6))       # one crossing for a slip lane, and it may end near the big one
-            if c.line.distance(whole) < (1.0 if slip == 1 else 25.0 if slip == 2 and bent < 0.8 else 3.0 if bent > 0.5 else apart) or (level == 2 and c.middle.distance(whole) < 60):
+            if c.line.distance(whole) < (1.0 if slip == 1 else 25.0 if slip == 2 and bent < 0.8 else 3.0 if bent > 0.5 else 9.0 if level < 0 else apart) or (level == 2 and c.middle.distance(whole) < 60):
                 return None
-        return Crossing(parts, ends, r, q, d)
+        return Crossing(parts, ends, r, q, d, '' if not bars or level > 0 and whole.distance(nowhere) < 6 else 'red' if whole.distance(red) < 2 else 'white')
 
-    for level, _, r, at, line in wanted:
-        c = lay(level, r, at, line)
+    for level, _, r, at, line, bars in wanted:
+        c = lay(level, r, at, line, bars=bars)
         if c:
             out.append(c)
     return tie(net, asphalt, islands, out, lay, frame) if least <= 2 else out

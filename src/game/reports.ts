@@ -1,10 +1,12 @@
 import type { Person } from '../sim/crowd.ts'
 import { flat, Rng, TAU } from '../sim/math.ts'
 import type { Simulation } from '../sim/simulation.ts'
+import { inWords } from '../sim/traffic.ts'
 
 export interface Area { x: number; z: number; r: number; fresh: number }
 /** Men who count as one: close together, or in one car. `due`: when the next report about them comes. */
-interface Group { men: Person[]; area: Area | null; at: number; due: number }
+/** `looked`: seconds somebody has searched for them in vain; `closer`: how often the report has become more exact for that. */
+interface Group { men: Person[]; area: Area | null; at: number; due: number; looked: number; closer: number }
 
 /** metres: closer than this they are one group, further than that they are two */
 const TOGETHER = 40, APART = 55
@@ -13,6 +15,10 @@ const RIDE = 130, RHYTHM = 12
 /** the man is off the middle by this share of the radius */
 const LEAST = 0.25, MOST = 0.65
 const FRESH = 6
+/** who has searched an area for so many seconds gets a closer report, and then one more; about a car the radio says which it is */
+const PATIENT = 40, CLOSER = [60, 40], CAR = 30
+/** so long the camera looks at an area without an armed man in sight before it is said; and the widest view in which one can see people, in degrees */
+const EMPTY = 8, CLOSE = 5
 
 /**
  * What the player is told about the armed men: areas on the small map in which they are thought to be. An area is never
@@ -25,9 +31,15 @@ export class Reports {
   private radius: number
   private rng: Rng
   private time = 0
+  /** seconds the camera has looked at an area in which nobody armed can be seen */
+  private empty = 0
+  /** by day a car has a colour */
+  private day: boolean
+  /** something new for the radio: whoever reads it takes it away */
+  news = ''
 
-  constructor(sim: Simulation, radius: number, seed: number) {
-    this.sim = sim; this.radius = radius; this.rng = new Rng(seed ^ 0x5eed)
+  constructor(sim: Simulation, radius: number, seed: number, day = true) {
+    this.sim = sim; this.radius = radius; this.day = day; this.rng = new Rng(seed ^ 0x5eed)
     this.sort(0)
     for (const g of this.groups) this.report(g)
     this.list()
@@ -36,12 +48,16 @@ export class Reports {
   /** The area in which this man is thought to be. */
   about(p: Person): Area | null { return this.groups.find((g) => g.men.includes(p))?.area ?? null }
 
+  /** The camera looks at an area, and the man in it is behind a house or a tree. */
+  get nobody(): boolean { return this.empty > EMPTY }
+
   step(dt: number): void {
     const before = Math.floor(this.time * 5)
     this.time += dt
     for (const g of this.groups) if (g.area) g.area.fresh = Math.max(0, 1 - (this.time - g.at) / FRESH)
     if (Math.floor(this.time * 5) === before) return
     this.sort(3)
+    this.search(0.2)
     for (const g of this.groups) {
       const { area: a } = g, soon = () => { if (g.due === Infinity) g.due = this.time + this.rng.range(3, 6) }
       if (!a || g.men.some((p) => flat(p.x - a.x, p.z - a.z) > a.r * 0.9)) soon()
@@ -50,6 +66,21 @@ export class Reports {
       if (this.time >= g.due && !this.followed(g)) this.report(g)
     }
     this.list()
+  }
+
+  /** Whoever searches for long is helped. */
+  private search(seconds: number): void {
+    const { drone, missile, town: { world } } = this.sim, [x, , z] = drone.target, p = drone.position
+    if (drone.short > CLOSE || drone.mark || missile.active) { this.empty = 0; return }
+    const here = this.groups.filter((g) => g.area && flat(g.area.x - x, g.area.z - z) < g.area.r)
+    const seen = here.some((g) => g.men.some((q) => q.visible && !world.between(p[0], p[1], p[2], q.x, q.y + 1.2, q.z, true)))
+    this.empty = here.length && !seen ? this.empty + seconds : 0
+    for (const g of here) {
+      g.looked += seconds
+      const car = g.men[0].car >= 0 ? this.sim.traffic.cars[g.men[0].car] : null
+      if (car && g.looked > CAR) { g.looked = 0; this.news = `${g.men.length === 1 ? 'ONE MAN' : g.men.length === 2 ? 'TWO MEN' : `${g.men.length} MEN`} IN A ${inWords(car, this.day)}` }
+      if (!car && g.looked > PATIENT && g.closer < CLOSER.length) { g.looked = 0; g.closer++; this.report(g) }
+    }
   }
 
   private driving(p: Person): boolean { return p.car >= 0 && this.sim.traffic.cars[p.car].speed > 1 }
@@ -66,7 +97,7 @@ export class Reports {
 
   /** Who is dead leaves his group, who comes close joins one, and those who go away get a report of their own. `later`: the least wait for it. */
   private sort(later: number): void {
-    const { rng, time } = this, group = (men: Person[]): Group => ({ men, area: null, at: time, due: later ? time + rng.range(later, later * 2) : time })
+    const { rng, time } = this, group = (men: Person[]): Group => ({ men, looked: 0, closer: 0, area: null, at: time, due: later ? time + rng.range(later, later * 2) : time })
     for (const g of this.groups) g.men = g.men.filter((p) => p.alive)
     this.groups = this.groups.filter((g) => g.men.length)
     for (const p of this.sim.armed.men) if (p.alive && !this.groups.some((g) => g.men.includes(p))) this.groups.push(group([p]))
@@ -90,7 +121,7 @@ export class Reports {
 
   /** A new circle: everybody of the group is inside, and nobody at its middle. */
   private report(g: Group): void {
-    const { rng } = this, first = g.men[0], ride = this.driving(first), r = ride ? RIDE : this.radius, edge = this.sim.town.world.half
+    const { rng } = this, first = g.men[0], ride = this.driving(first), r = ride ? RIDE : g.closer ? CLOSER[g.closer - 1] : this.radius, edge = this.sim.town.world.half
     let x = 0, z = 0
     for (const p of g.men) { x += p.x / g.men.length; z += p.z / g.men.length }
     const area = { x, z, r, fresh: 1 }

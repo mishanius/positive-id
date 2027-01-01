@@ -18,7 +18,9 @@ ${define('G', LAYER)}
 ${define('D', DECAL)}
 ${HASH}
 ${TEXTURES}
-uniform highp sampler2D cNear, cLine; uniform sampler2D cZone, cBelt;
+uniform highp sampler2D cNear, cLine; uniform sampler2D cZone, cBelt, cTint, cTintFar;
+/* x, z of a corner, 1 / side: of the near map of tints and of the one around it */
+uniform vec4 cTintAt[2];
 /* x, z of the map's corner; 1 / its side; pixels along a side */
 uniform vec4 cMap;
 /* x of the waterline for 65 values of z, 22 m apart, the first at -704 */
@@ -55,6 +57,13 @@ vec4 cAround(vec2 p) {
   vec2 t = (p - cMap.xy) * cMap.z, u = p / ${2 * BELT}. + .5; vec4 v = vec4(0.);
   if (min(t.x, t.y) > 0. && max(t.x, t.y) < 1.) v = texture(cZone, t); else if (min(u.x, u.y) > 0. && max(u.x, u.y) < 1.) v = texture(cBelt, u);
   cDunes = smoothstep(.72, .94, v.r); v.r = min(v.r * 1.5, 1.); return v;
+}
+
+/* how the real ground differs from the painted one here: measured in cells of 8 m, farther out of 16 m; 1 where nobody knows */
+vec3 cTone(vec2 p) {
+  vec2 a = (p - cTintAt[0].xy) * cTintAt[0].z, b = (p - cTintAt[1].xy) * cTintAt[1].z; vec3 v = vec3(1.);
+  if (min(b.x, b.y) > 0. && max(b.x, b.y) < 1.) v = texture(cTintFar, b).rgb * 2.55;
+  float in_ = smoothstep(0., .02, min(min(a.x, a.y), 1. - max(a.x, a.y))); return in_ > 0. ? mix(v, texture(cTint, a).rgb * 2.55, in_) : v;
 }
 
 /* small things that lie about, at most one in a cell and only in this share of the cells (0..1); r: numbers of the one that was hit */
@@ -273,7 +282,7 @@ float cPrints(vec2 p, float many, out vec2 tilt) {
  */
 void cSoil(inout Surface s, vec2 p) {
   vec4 wide = cN(p, 193.), a = cN(p, 71.), b = cN(p, 23.), c = cN(p, 9.7), e = cN(p, 3.1), z = cAround(p), r;
-  float fine = 1. - smoothstep(.06, .25, sfPixel), dunes = smoothstep(.2, .8, cDunes + .7 * (c.g - .5) + .5 * (b.r - .5)), open = max(dunes, 1. - smoothstep(.02, .25, z.a));
+  float fine = 1. - smoothstep(.03, .14, sfPixel), dunes = smoothstep(.2, .8, cDunes + .7 * (c.g - .5) + .5 * (b.r - .5)), open = max(dunes, 1. - smoothstep(.02, .25, z.a));
   // sand under a thin crust; where feet and wheels go it is lighter, where water stood it is darker
   float t = smoothstep(.22, .78, wide.r * .40 + a.r * .36 + b.g * .24), spots = (.50 + .56 * b.r + .44 * c.g) * (.92 + .16 * e.r);
   vec3 col = mix(mix(vec3(.285, .205, .134), vec3(.625, .468, .328), t), mix(vec3(.365, .315, .240), vec3(.510, .456, .366), t), dunes) * mix(1., spots, 1. - .38 * dunes);
@@ -333,10 +342,11 @@ void cSand(inout Surface s, vec2 p) {
   s.albedo = col; s.roughness = mix(.97, .28, wet); s.sunWarm = mix(12., 2., max(wet, damp * .6)); s.heat = -1.5 * wet; s.mirror = .05 + .2 * wet;
 }
 
-/* courts and playgrounds: the number of the piece is their colour, in 5, 6 and 5 bits */
+/* where a colour has been measured, the number of the piece is that colour, in 5, 6 and 5 bits */
+vec3 cMeasured() { return cPaint(vec3(uvec3(cSeed >> 11u, cSeed >> 5u, cSeed) & uvec3(31u, 63u, 31u)) / vec3(31., 63., 31.)); }
 void cPlay(inout Surface s, vec2 p, bool court) {
   vec4 a = cN(p, 31.), c = cN(p, 5.3), e = cN(p, 1.9);
-  vec3 col = cPaint(vec3(uvec3(cSeed >> 11u, cSeed >> 5u, cSeed) & uvec3(31u, 63u, 31u)) / vec3(31., 63., 31.));
+  vec3 col = cMeasured();
   if (court) {
     // paint goes where they play, down to the asphalt below
     float high = max(col.r, max(col.g, col.b)), painted = smoothstep(.12, .35, (high - min(col.r, min(col.g, col.b))) / high);
@@ -413,6 +423,7 @@ void cDecal(inout Surface s, int kind, int layer, vec2 q, vec2 size, vec2 p, flo
     Near l = cNearest(1, p); float wheel = l.d < 2.5 ? cBump1(abs(l.across) - .8, .3) : 0.;
     float worn = smoothstep(.38, .74, n.g * .45 + m.a * .32 + n.r * .2 + .24 * wheel + .34 * (r.x - .5) + (kind == D_PAINT && size.y < .07 ? .06 : 0.));
     float ragged = 1. - smoothstep(-.01, .03, m.r * .05 - min(size.x - abs(q.x), size.y - abs(q.y)) + .012);
+    if (layer == G_COURT) worn *= .5;
     in_ *= mix(1., ragged, 1. - smoothstep(.01, .03, px));
     vec3 white = mix(vec3(.62, .61, .58), vec3(.47, .45, .40), r.y * .7) * (.84 + .24 * n.r) * (1. - .30 * wheel);
     s.albedo = mix(s.albedo, white, in_ * (1. - .82 * worn)); s.roughness = mix(s.roughness, .68, in_ * (1. - worn)); s.sunWarm -= 4. * in_ * (1. - worn);
@@ -453,6 +464,16 @@ void cDecal(inout Surface s, int kind, int layer, vec2 q, vec2 size, vec2 p, flo
     vec3 earth = dark ? s.albedo * vec3(.60, .57, .54) : (layer == G_SAND ? vec3(.60, .535, .43) : vec3(.565, .445, .310)) * (.80 + .40 * n.r);
     if (px < .06 && !dark) { Tex x = cTex(L_SOIL, p); earth *= mix(vec3(1.), x.c, .7); }
     s.albedo = mix(s.albedo, earth * (1. + .07 * rut), mask * .95); s.sunWarm = mix(s.sunWarm, 11., mask * .7);
+  } else if (kind == D_FILL) {
+    // a field of a court, or a strip of the walk by the sea. The last bits of its length say what: 0 paint, 1 small stones, 2 slabs, 3 cast concrete
+    int how = int(size.x * 1000. + .5) & 3; vec4 a = cN(p, 31.), b = cN(p, 9.1); vec3 c = cMeasured();
+    if (how == 0) c = mix(c, vec3(.225, .21, .185), smoothstep(.50, .74, a.g * .45 + b.r * .35 + m.r * .20) * .55);
+    else {
+      vec2 z = how == 1 ? vec2(.2, .1) : how == 2 ? vec2(.8, .4) : vec2(2.4, 1.2); vec3 st = cStone(q, how == 1 ? 1 : 0, z); float h = sfHash(st.xy + 3.1), fine = 1. - smoothstep(.012, .045, px), whole = 1. - smoothstep(z.y * .35, z.y * 1.1, px);
+      c *= 1. + (h - .5) * (how == 1 ? .42 : .16) * whole; c *= 1. - .45 * fine * (1. - smoothstep(-px * .5, .004 + px * .6, st.z - .0015));
+      if (px < .06) { Tex x = cTex(L_CONCRETE_ROUGH, q + st.xy * 1.7); c *= mix(vec3(1.), x.c, .5); }
+    }
+    s.albedo = mix(s.albedo, c * (.60 + .42 * a.r + .38 * b.g), mask); s.sunWarm = mix(s.sunWarm, 12., mask);
   } else if (kind == D_STUDS) {
     float in_ = cInside(q, size, px); vec2 f = fract(q / .067) - .5; float stud = 1. - smoothstep(.22, .34, length(f)), k = 1. - smoothstep(.015, .04, px);
     vec3 c = (r.x < .5 ? vec3(.40, .33, .17) : vec3(.40, .385, .34)) * (.88 + .24 * n.r) * (1. + .22 * (stud - .35) * k) * (1. - .3 * max(cLinesG(q.x, .4, px), cLinesG(q.y, .4, px)));
@@ -478,7 +499,11 @@ const SURFACE = /* glsl */ `
   else if (layer == G_COURT || layer == G_PLAYGROUND) cPlay(s, p, layer == G_COURT);
   else { s.albedo = vec3(.06, .05, .038); s.sunWarm = 4.; }
   if (layer != G_KERB && layer != G_UNDER) {
+    // the tint belongs to the ground, not to the paint on it; but what feet and wheels have worn is ground
+    vec3 tone = layer == G_COURT || layer == G_PLAYGROUND ? vec3(1.) : cTone(p); bool worn = kind == D_TRACK || kind == D_TRAIL;
+    if (!worn) s.albedo *= tone;
     if (kind > 0 && kind < 16) cDecal(s, kind, layer, vUv, half_, p, mask);
+    if (worn) s.albedo *= tone;
     // dirt and shade at the foot of walls
     if (sfPixel < .3 && max(abs(p.x), abs(p.y)) < 700.) {
       Near w = cNearest(2, p);

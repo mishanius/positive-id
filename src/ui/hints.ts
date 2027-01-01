@@ -10,6 +10,16 @@ const PHONE_LATER: Line[] = [['area', 'AMBER AREAS ON THE MAP: LOOK THERE', 'Tap
 const COMPUTER: Line[] = [['look', 'MOUSE', 'look around'], ['zoom', 'WHEEL', 'zoom in, people are small from up here'], ['lock', 'CLICK', 'lock the person in the middle'], ['fire', 'SPACE', 'fire'], ['film', '1 2 3', 'day, white hot, black hot']]
 const COMPUTER_LATER: Line[] = [['area', 'AMBER AREAS ON THE MAP: LOOK THERE', 'TAB takes you to the next one.']]
 const FLY: Record<'touch' | 'keys', Line> = { touch: ['fly', 'FLY', 'Look from the other side.'], keys: ['fly', 'Q E', 'fly: look from the other side'] }
+/** What only one mission needs, once: where it stands in the list (after the line with this name, '' at the top), and the line */
+const SPECIAL: Record<number, { after: string; line: Line }> = {
+  3: { after: 'zoom', line: ['radio', 'HOLD THE CROSS ON HIM: THE RADIO TELLS YOU IF IT IS A WEAPON', ''] },
+  5: { after: '', line: ['warm', 'DUST: WARM PEOPLE SHINE IN WHITE HOT', ''] },
+}
+const NOBODY: Record<'touch' | 'keys', Line> = { touch: ['nobody', 'NOBODY? FLY ROUND, OR WAIT', ''], keys: ['nobody', 'NOBODY? FLY ROUND, OR WAIT', 'Q and E fly round.'] }
+/** lines that are whole sentences, not the name of a key */
+const SENTENCE = ['area', 'radio', 'warm', 'nobody']
+/** seconds the last line stays at least, and seconds until it may come back */
+const STAY = 4, AGAIN = 30
 /** CSS pixels: a person is large enough to be looked at */
 const TALL = 20
 
@@ -22,6 +32,8 @@ export class Hints {
   private way = 0
   private since = 0
   private mode = ''
+  /** when the line about nobody came, and when it went */
+  private came = -99; private went = -99
   /** how many were armed at the start, to notice the first hit; 0 once the search has been explained */
   private armed = 0
 
@@ -32,29 +44,46 @@ export class Hints {
   }
 
   /** A new mission: what has never been done comes back. */
-  begin(touch: boolean, armed: number): void {
+  begin(touch: boolean, armed: number, mission: number): void {
     this.way = 0; this.mode = ''; this.touch = touch; this.armed = armed
     this.lines = []
     this.root.replaceChildren()
-    this.add(touch ? PHONE : COMPUTER)
+    this.came = this.went = -99
+    const lines = touch ? [...PHONE] : [...COMPUTER], special = SPECIAL[mission]
+    if (special) lines.splice(lines.findIndex(([what]) => what === special.after) + 1, 0, special.line)
+    this.add(lines)
   }
 
   private add(lines: Line[], first = false): void {
     this.since = performance.now()
     const fresh = lines.filter(([what]) => !this.store.learned(what) && !this.lines.some((l) => l.what === what)).map(([what, word, more]) => ({
-      what, e: el(what === 'area' ? 'p.area' : 'p', el('b', ...(this.touch || what === 'area' ? [word] : word.split(' ').map((k) => el('kbd', k)))), el('span', more)),
+      what, e: el(what === 'area' || what === 'nobody' ? 'p.area' : 'p', el('b', ...(this.touch || SENTENCE.includes(what) ? [word] : word.split(' ').map((k) => el('kbd', k)))), ...(more ? [el('span', more)] : [])),
     }))
     if (first) { this.lines.unshift(...fresh); this.root.prepend(...fresh.map((l) => l.e)) } else { this.lines.push(...fresh); this.root.append(...fresh.map((l) => l.e)) }
   }
 
+  /** the line in the dust is being shown: its button should be easy to find */
+  get warm(): boolean { return this.lines[0]?.what === 'warm' }
+
   /** The view was blocked for the first time: now there is a reason to fly to the other side. */
   fly(): void { this.add([FLY[this.touch ? 'touch' : 'keys']], true) }
 
-  done(what: string): void {
+  /** The camera has looked into an area for a while and nobody armed is to be seen: a word for it, now and then. */
+  private search(nobody: boolean): void {
+    const now = performance.now() / 1000, there = this.lines.some((l) => l.what === 'nobody')
+    if (nobody && !there && now - this.went > AGAIN) { this.came = now; this.add([NOBODY[this.touch ? 'touch' : 'keys']], true) }
+    if (there && !nobody && now - this.came > STAY) { this.went = now; this.done('nobody', false) }
+  }
+
+  /** The player flies round: the word about nobody has done its work. */
+  followed(): void { if (this.lines.some((l) => l.what === 'nobody')) { this.went = performance.now() / 1000; this.done('nobody', false) } }
+
+  /** The line goes; `learned`: for good. */
+  done(what: string, learned = true): void {
     const i = this.lines.findIndex((l) => l.what === what)
     if (i < 0) return
     const [{ e }] = this.lines.splice(i, 1)
-    this.store.learn(what)
+    if (learned) this.store.learn(what)
     e.classList.add('done')
     setTimeout(() => e.remove(), 700)
   }
@@ -64,6 +93,7 @@ export class Hints {
     this.live = s.phase === 'playing'
     if (!this.live) return
     if (this.armed && s.armed.left < this.armed) { this.armed = 0; this.add(this.touch ? PHONE_LATER : COMPUTER_LATER) }
+    this.search(!!s.nobody)
     if (!this.lines.length) return
     this.mode ||= s.mode
     const read = performance.now() - this.since
@@ -73,9 +103,12 @@ export class Hints {
     if (this.way > 500) this.done('look')
     if (tall >= TALL) this.done('zoom')
     if (s.mode !== this.mode) this.done('film')
+    if (s.mode !== 'day' || read > 20000) this.done('warm')
+    if (s.confirmed || read > 30000 || (s.missiles.inFlight && read > 5000)) this.done('radio')
     if (s.lock.state === 'locked') this.done('lock')
     if (s.missiles.inFlight) this.done('fire')
     // on a phone the word FIRE only makes sense when there is something to fire at
-    if (this.touch) flag(this.root, 'wait', this.lines[0]?.what === 'fire' && s.lock.state !== 'locked')
+    // on its way the missile has all the attention
+    flag(this.root, 'wait', s.missiles.inFlight || (this.touch && this.lines[0]?.what === 'fire' && s.lock.state !== 'locked'))
   }
 }

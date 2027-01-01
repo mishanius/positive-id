@@ -299,12 +299,12 @@ def heater(s, l, n=1):
 
 
 def ac_unit(s, l):
-    s.box((-.42, .1, -.16), (.42, .72, .16), 'paint', WHITE, skip='y', faces=dict(Z='fan', z='louvre'))
+    s.box((-.42, .1, -.16), (.42, .72, .16), 'paint', OWN, skip='y', faces=dict(Z='fan', z='louvre'))
     if l == 0: s.box((.42, .3, -.1), (.47, .5, .08), 'plastic', (.8, .8, .78)); s.tube([(.45, .35, 0), (.55, .3, -.05), (.56, .05, -.2), (.56, .03, -.7)], .025, 5, 'plastic', (.9, .9, .86)); [s.box((x, 0, -.2), (x + .05, .1, .2), 'zinc') for x in (-.35, .3)]
 
 
 def ac_unit_big(s, l):
-    s.box((-.6, .14, -.5), (.6, 1.25, .5), 'paint', (.86, .86, .83), skip='y', faces=dict(X='louvre', x='louvre', z='louvre', **({'Y': 'fan'} if l else {})))
+    s.box((-.6, .14, -.5), (.6, 1.25, .5), 'paint', OWN, skip='y', faces=dict(X='louvre', x='louvre', z='louvre', **({'Y': 'fan'} if l else {})))
     if l: return
     s.turned([(.44, 1.25), (.47, 1.36), (.45, 1.38), (.42, 1.3)], 16, 'plastic', (.3, .3, .3), shade=1); a = np.linspace(0, 2 * math.pi, 17)[:-1]; s.add(np.column_stack([np.sin(a) * .44, np.full(16, 1.335), np.cos(a) * .44]), [(0, 1, 0)] * 16, np.column_stack([np.sin(a), np.cos(a)]) * .5 + .5, 'fan', (1, 1, 1), [[0, i, i + 1] for i in range(1, 15)], 1)
     for x in (-.5, .5): s.box((x - .06, 0, -.52), (x + .06, .14, .52), 'zinc', (.8, .8, .8))
@@ -356,10 +356,25 @@ def laundry(s, l):
             x = q + s.r.uniform(.05, .3)
 
 
+def railing(s, l):
+    """two metres of it: hoops of bent tube along the kerb, blue and white in turns"""
+    r = .16; bend = np.linspace(math.pi, 0, 7) if l == 0 else (math.pi * .75, math.pi * .25)
+    for x, tint in ((-.5, (.04, .14, .36)), (.5, WHITE)):
+        top = [(x + math.copysign(.46 - r, math.cos(a)) + r * math.cos(a), .95 - r + r * math.sin(a), 0) for a in bend]; line = [(x - .46, 0, 0), *top, (x + .46, 0, 0)]
+        s.tube(line, .027, 6 if l == 0 else 3, 'paint', tint, cap=False); s.tube([(x - .46, .5, 0), (x + .46, .5, 0)], .022, 5 if l == 0 else 3, 'paint', tint, cap=False)
+
+
+def railing_bars(s, l):
+    """two metres of straight bars between two rails"""
+    grey = (.3, .31, .3); n, w = (15, .009) if l == 0 else (6, .022); s.box((-1.03, 0, -.03), (-.97, 1.04, .03), 'paint', grey, skip='y')
+    for y in (.14, .97): s.box((-1, y - .02, -.02), (1, y + .02, .02), 'paint', grey, skip='xX' if l == 0 else 'xXy', shade=1)
+    for x in (np.arange(n) + .5) * 2 / n - 1: s.box((x - w, .14, -w), (x + w, .97, w), 'paint', grey, skip='yY' if l == 0 else 'yYxX')
+
+
 #          function, on a roof, height of the middle, radius
 THINGS = {
     'street_lamp': (street_lamp, 0), 'traffic_light': (traffic_light, 0), 'bench': (bench, 0), 'bus_stop': (bus_stop, 0), 'recycling_bin': (recycling_bin, 0), 'litter_bin': (litter_bin, 0), 'kiosk_awning': (awning, 0),
-    'shade_sail': (shade_sail, 0), 'playground_set': (playground, 0), 'beach_umbrella': (beach_umbrella, 0), 'sign_post': (sign_post, 0), 'bollard': (bollard, 0), 'planter': (planter, 0), 'scaffold': (scaffold, 0),
+    'shade_sail': (shade_sail, 0), 'playground_set': (playground, 0), 'beach_umbrella': (beach_umbrella, 0), 'sign_post': (sign_post, 0), 'bollard': (bollard, 0), 'planter': (planter, 0), 'scaffold': (scaffold, 0), 'railing': (railing, 0), 'railing_bars': (railing_bars, 0),
     'solar_heater': (heater, 1), 'solar_heater_double': (lambda s, l: heater(s, l, 2), 1), 'ac_unit': (ac_unit, 1), 'ac_unit_big': (ac_unit_big, 1), 'water_tank': (water_tank, 1), 'satellite_dish': (dish, 1), 'antenna': (antenna, 1),
     'vent_pipe': (vent_pipe, 1), 'roof_hatch': (roof_hatch, 1), 'laundry_line': (laundry, 1),
 }

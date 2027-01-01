@@ -22,7 +22,6 @@ ROUNDABOUTS = [
     (121, 192, 'grass', [('olive', 4, 0.5, 0.6), ('bush', 7, 0.78, 0.6)]),
     (481, 568, 'grass', [('ficus', 1, 0.0, 1.1), ('bougainvillea', 6, 0.7, 0.45)]),
     (164, -516, 'soil', []),
-    (254, -359, 'grass', [('bougainvillea', 13, 0.6, 0.45)]),       # a long bed of flowers
     (-601, -319, 'grass', [('date_palm', 6, 0.6, 1.1), ('bush', 12, 0.84, 0.8)]),
     (-460, -188, 'sand', [('washington_palm', 5, 0.45, 0.45)]),
 ]
@@ -31,7 +30,7 @@ ROUNDABOUTS = [
 def roundabout(isle) -> tuple | None:
     """What is known of the middle of this roundabout: its ground and its plants."""
     c = isle.centroid
-    return next(((ground, plants) for x, y, ground, plants in ROUNDABOUTS if math.hypot(c.x - x, c.y - y) < 12 and isle.area > 90), None)
+    return next(((ground, plants) for x, y, ground, plants in ROUNDABOUTS if math.hypot(c.x - x, c.y - y) < 14 and isle.area > 40), None)
 
 
 @functools.cache
@@ -127,6 +126,11 @@ def parked(p, d, side: int) -> tuple[str, float] | None:
 def railings() -> list[tuple]:
     """Railings at the kerb: the line, and the name of the model: tubes bent in loops or level ones in strong colours, or plain straight bars."""
     return [(LineString([(x, -z) for x, z in r['p']]), 'railing_bars' if 'straight' in r['how'] else 'railing') for r in facts().get('railings', [])]
+
+
+def masts() -> list[tuple]:
+    """Lattice masts of the local power line that stand alone: x, y (north), good to three to eight metres. Those that wires join are in places.py."""
+    return [(run[0][0], -run[0][1]) for run in facts().get('masts', []) if len(run) == 1]
 
 
 def palm_rows() -> list[tuple]:

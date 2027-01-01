@@ -79,9 +79,10 @@ export class Water {
         // Water has nearly the same temperature day and night: cooler than streets in the sun, warmer than all the land on a winter night. Seen from above it hardly
         // mirrors the cold sky. Swell and wind draw faint streaks on it, waves that break are cooler, and so are the shallows
         vec2 p = vWorld.xz; float off = vColor.r < .5 ? 400. : max(shoreX(p.y) - p.x, 0.);
-        float swell = sfNoise(vec2(p.x * .05 - sfTime * .12, p.y * .007 + 4.)) - .5, wind = sfNoise(vec2(p.x * .004 + p.y * .0016, p.y * .032 - p.x * .012) + sfTime * .004) - .5;
+        vec2 lane = vec2(p.x * .004 + p.y * .0016, p.y * .024 - p.x * .009) + sfTime * .004;
+        float swell = (sfNoise(vec2(p.x * .05 - sfTime * .12, p.y * .007 + 4.)) - .5) * exp(-off / 260.), wind = sfNoise(lane) * .42 + sfNoise(lane * vec2(1.7, 3.1) + 9.) * .58 - .5;
         float waves = smoothstep(.56, .8, sfNoise(vec2(off * .2 + sfTime * .45, p.y * .018))) * exp(-off / 26.);
-        s.sunWarm = 0.; s.mirror = .035; s.heat = mix(.7, 8.4, sfNight) + .9 * swell + 1.2 * wind - mix(.5, 5., sfNight) * (exp(-off / 24.) + .55 * waves); s.albedo = vec3(.05);
+        s.sunWarm = 0.; s.mirror = .035; s.heat = mix(.7, 3.2, sfNight) + mix(1., 1.9, sfNight) * (.9 * swell + 1.6 * wind) - mix(.5, 1.7, sfNight) * (exp(-off / 24.) + .55 * waves); s.albedo = vec3(.05);
         #else
         if (vColor.r < .5) {
           vec2 q = vWorld.xz; float murk = sfFbm(q * .05), seen = smoothstep(.6, .12, sfPixel);

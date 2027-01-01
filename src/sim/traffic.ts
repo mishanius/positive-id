@@ -52,10 +52,18 @@ const PULL = 1.9, BRAKE = 2.3
 /** the share of each kind on the road, and among parked cars */
 const DRIVEN: Record<VehicleKind, number> = { hatchback: 25, sedan: 25, suv: 21, van: 8, pickup: 4, taxi: 6, bus: 3, truck: 3, scooter: 5 }
 const PARKED: Record<VehicleKind, number> = { hatchback: 34, sedan: 28, suv: 24, van: 6, pickup: 4, taxi: 1, bus: 0, truck: 0, scooter: 3 }
-const COLOURS: [number, number[]][] = [
-  [45, [0xf2f2ee, 0xebebe6, 0xf6f5f0]], [20, [0xb4b7ba, 0xa3a7ab, 0xc2c4c5]], [14, [0x6a6e73, 0x555a5f, 0x7e8287]], [9, [0x16181b, 0x202327]],
-  [4, [0x8e1b1f, 0xa8272a]], [4, [0x24406b, 0x2d5c8c, 0x16294a]], [4, [0xb9a98a, 0xcdbf9f]],
+const COLOURS: [number, number[], string][] = [
+  [45, [0xf2f2ee, 0xebebe6, 0xf6f5f0], 'WHITE'], [20, [0xb4b7ba, 0xa3a7ab, 0xc2c4c5], 'SILVER'], [14, [0x6a6e73, 0x555a5f, 0x7e8287], 'GREY'], [9, [0x16181b, 0x202327], 'BLACK'],
+  [4, [0x8e1b1f, 0xa8272a], 'RED'], [4, [0x24406b, 0x2d5c8c, 0x16294a], 'BLUE'], [4, [0xb9a98a, 0xcdbf9f], 'BEIGE'],
 ]
+/** what people on the radio call it */
+const NAMES: Partial<Record<VehicleKind, string>> = { hatchback: 'SMALL CAR', sedan: 'CAR', suv: 'BIG CAR' }
+
+/** A car in words: "WHITE VAN, GOING NORTH". The colour only when one can see it. */
+export function inWords(c: Car, colour: boolean): string {
+  const paint = colour ? `${COLOURS.find(([, shades]) => shades.includes(c.colour))?.[2] ?? 'WHITE'} ` : '', kind = VEHICLES[c.kind]
+  return `${paint}${NAMES[kind] ?? kind.toUpperCase()}, ${c.speed < 1 ? 'STANDING' : `GOING ${['SOUTH', 'EAST', 'NORTH', 'WEST'][Math.round(c.heading / (Math.PI / 2)) & 3]}`}`
+}
 
 /** All vehicles: they follow lanes, each other and the rules, stop for people, and now and then one of them parks or leaves. */
 export class Traffic {
@@ -687,7 +695,8 @@ export class Traffic {
     const b = this.lanes.bays[bay], s = Math.sin(b.heading), k = Math.cos(b.heading)
     // in the middle of a large car park, with others between it and the street
     if (Math.abs(b.side) > 8) return false
-    if (!b.along) return true
+    // across to the kerb right beside the lane the curve is too tight
+    if (!b.along) return Math.abs(b.side) > 5
     let free = true
     this.near(b.x, b.z, (o) => {
       if (o.mode === 'drive' || o.bay === bay) return

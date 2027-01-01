@@ -5,6 +5,8 @@ import { eachLine, REACH, type Lines } from '../../src/view/city/lines.ts'
 import type { Range } from '../../src/view/city/pieces.ts'
 import { inside } from '../../src/view/city/poly.ts'
 import { hash, Rand } from '../../src/view/city/rand.ts'
+import { courts, promenade, type Court, type Walk } from './fields.ts'
+import { above565 } from './looks.ts'
 import type { Run } from './tracks.ts'
 
 /** the fine maps: this many points along a side; the map of the nearest lines is half as fine */
@@ -37,8 +39,8 @@ export interface Ground {
 
 const snap = (v: number): number => Math.round(v / GRID) * GRID
 
-/** `green`: what grows at a point, as far as somebody has seen it: 1 lawn, 2 dry grass; `floor`: the colour of a court or playground, in 16 bits; `runs`: where wheels and feet have worn the open land */
-export function makeGround(data: CityData, bin: ArrayBuffer, green: (x: number, z: number) => number, floor: (court: boolean, x: number, z: number) => number, runs: Run[]): Ground {
+/** `green`: what grows at a point, as far as somebody has seen it: 1 lawn, 2 dry grass; `floor`: the colour of a court or playground, in 16 bits; `runs`: where wheels and feet have worn the open land; `measured`: courts and the walk by the sea */
+export function makeGround(data: CityData, bin: ArrayBuffer, green: (x: number, z: number) => number, floor: (court: boolean, x: number, z: number) => number, runs: Run[], measured: { courts: Court[]; promenade: Walk[] }): Ground {
   const meshes: Mesh[] = [], layerMap = new Uint8Array(N * N), seeds: Uint16Array[] = []
   for (const g of data.ground) {
     if (g.layer === 'water') { seeds.push(new Uint16Array()); continue }
@@ -58,7 +60,7 @@ export function makeGround(data: CityData, bin: ArrayBuffer, green: (x: number, 
   }
   const lines = allLines(data), { nearest, wall } = nearestMaps(lines), around = belt(data, bin)
   return {
-    land: landOf(meshes), plain: plain(data, bin), marks: marksOf(data, bin, layerAt, around.at, seedAt, lines, nearest, runs), lines, nearest, zone: zoneMap(data, layerMap, wall), belt: around, shore: shore(data, bin), layerAt, seeds,
+    land: landOf(meshes), plain: plain(data, bin), marks: marksOf(data, bin, layerAt, around.at, seedAt, lines, nearest, runs, measured), lines, nearest, zone: zoneMap(data, layerMap, wall), belt: around, shore: shore(data, bin), layerAt, seeds,
   }
 }
 
@@ -344,12 +346,14 @@ function shore(data: CityData, bin: ArrayBuffer): number[] {
 // ---------------------------------------------------------------------------------------------- things on the ground
 
 /** l along the heading, b across it */
-type Put = (kind: number, x: number, z: number, heading: number, l: number, b: number, layer?: number) => void
+type Put = (kind: number, x: number, z: number, heading: number, l: number, b: number, layer?: number, colour?: number) => void
 
-function marksOf(data: CityData, bin: ArrayBuffer, layerAt: (x: number, z: number) => number, beltAt: (x: number, z: number) => number, seedAt: (x: number, z: number, layer: number) => number, all: Lines, nearest: Uint16Array, runs: Run[]): Ground['marks'] {
-  const r = new Rand(4711), list: { x: number; z: number; heading: number; l: number; b: number; what: number }[] = []
+function marksOf(data: CityData, bin: ArrayBuffer, layerAt: (x: number, z: number) => number, beltAt: (x: number, z: number) => number, seedAt: (x: number, z: number, layer: number) => number, all: Lines, nearest: Uint16Array, runs: Run[], measured: { courts: Court[]; promenade: Walk[] }): Ground['marks'] {
+  const r = new Rand(4711), list: { x: number; z: number; heading: number; l: number; b: number; what: number; colour: number | undefined }[] = []
   // the later ones lie on the earlier ones
-  const put: Put = (kind, x, z, heading, l, b, layer = layerAt(x, z)) => { if (layer >= 0 && layer <= LAYER.playground) list.push({ x, z, heading, l, b, what: kind + 16 * layer }) }
+  const put: Put = (kind, x, z, heading, l, b, layer = layerAt(x, z), colour) => { if (layer >= 0 && layer <= LAYER.playground) list.push({ x, z, heading, l, b, what: kind + 16 * layer, colour }) }
+  const draw = (layer: number): Parameters<typeof courts>[1] => ({ fill: (x, z, h, l, b, colour, how) => put(DECAL.fill, x, z, h, (Math.round(l * 125) * 4 + how) / 500, b, layer, colour), line: (x, z, h, l, below) => put(DECAL.paint, x, z, h, l, 0.1, layer, below) })
+  promenade(measured.promenade, draw(LAYER.plaza)); courts(measured.courts, draw(LAYER.court))
   const at = (p: number[], s: number): [number, number, number] => {
     for (let i = 0; i + 3 < p.length; i += 2) {
       const dx = p[i + 2]! - p[i]!, dz = p[i + 3]! - p[i + 1]!, l = Math.hypot(dx, dz)
@@ -428,8 +432,9 @@ function marksOf(data: CityData, bin: ArrayBuffer, layerAt: (x: number, z: numbe
       for (const side of [1, -1]) { const [px, pz] = shift(x, z, h, side * 0.23); if (layerAt(x + Math.cos(h) * side * 0.9, z - Math.sin(h) * side * 0.9) === LAYER.asphalt) { put(DECAL.gully, px, pz, h, 0.6, 0.28, LAYER.asphalt); break } }
     }
   }
-  // MarkKind: 0 dash, 1 line, 2 stop line, 3 zebra bar, 4 arrow, 5 parking line, 6 give-way triangles
-  for (const [kind, x, z, h, l, b] of data.marks) {
+  // MarkKind: 0 dash, 1 line, 2 stop line, 3 zebra bar, 4 arrow, 5 parking line, 6 give-way triangles, 7 a field of red-brown paint under the bars
+  for (const [kind, x, z, h, l, b] of data.marks as [number, number, number, number, number, number][]) {
+    if (kind === 7) { draw(LAYER.asphalt).fill(x, z, h, l, b, above565('#a8705a'), 0); continue }
     const layer = layerAt(x, z)
     put(kind === 4 ? DECAL.arrow : kind === 6 ? DECAL.triangles : DECAL.paint, x, z, h, l, kind === 4 ? Math.max(b, 0.7) : b, layer === LAYER.parking ? layer : LAYER.asphalt)
   }
@@ -468,7 +473,7 @@ function marksOf(data: CityData, bin: ArrayBuffer, layerAt: (x: number, z: numbe
       for (let k = 0, many = Math.ceil(l / 100); k < many; k++) { const o = (k + 0.5) / many - 0.5; put(DECAL.kerb, x + dx * o + nx * 0.08, z + dz * o + nz * 0.08, Math.atan2(dx, dz), l / many, 0.17, layer) }
     }
   }
-  for (const c of data.areas) if (c.kind === 'court') courtLines(c.p, put)
+  for (const c of data.areas) if (c.kind === 'court' && !measured.courts.some((q) => inside(c.p, q.x, q.z))) courtLines(c.p, put)
   // white lines along both edges of the running track and down its middle
   const g = data.ground.find((q) => q.layer === 'court')
   if (g) {
@@ -498,7 +503,7 @@ function marksOf(data: CityData, bin: ArrayBuffer, layerAt: (x: number, z: numbe
       const [, bx, bz] = key.split(' ').map(Number) as [number, number, number], x = (bx + 0.5) * S, z = (bz + 0.5) * S
       if (Math.max(Math.abs(x), Math.abs(z)) < CENTRE !== centre) continue
       ranges.push({ start: what.length, count: some.length, x, y: 0, z, r: S * 0.71 + 25 })
-      for (const m of tidy(some)) { where.push(m.x, m.z); turn.push(Math.round((m.heading / (2 * Math.PI)) * 65536) & 65535); size.push(Math.round(m.l * 500), Math.round(m.b * 500)); what.push(m.what); seed.push(seedAt(m.x, m.z, m.what >> 4)) }
+      for (const m of tidy(some)) { where.push(m.x, m.z); turn.push(Math.round((m.heading / (2 * Math.PI)) * 65536) & 65535); size.push(Math.round(m.l * 500), Math.round(m.b * 500)); what.push(m.what); seed.push(m.colour ?? seedAt(m.x, m.z, m.what >> 4)) }
     }
     return { where: Float32Array.from(where), turn: Uint16Array.from(turn), size: Uint16Array.from(size), what: Uint8Array.from(what), seed: Uint16Array.from(seed), ranges }
   }

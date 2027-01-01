@@ -94,8 +94,9 @@ export interface Area {
 export type GroundLayer =
   | 'asphalt' | 'parking' | 'pavement' | 'plaza' | 'path' | 'grass' | 'soil' | 'sand' | 'court' | 'playground' | 'water'
 
-/** 0 lane dash, 1 solid line, 2 stop line, 3 zebra bar, 4 arrow ahead, 5 parking line, 6 give-way triangles */
-export type MarkKind = 0 | 1 | 2 | 3 | 4 | 5 | 6
+/** 0 lane dash, 1 solid line, 2 stop line, 3 zebra bar, 4 arrow ahead, 5 parking line, 6 give-way triangles,
+ *  7 a field of red-brown paint under the bars of a zebra crossing (length along the road, width across it), listed before its bars */
+export type MarkKind = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7
 
 // ---------------------------------------------------------------------------------------------- public/people
 
@@ -270,6 +271,12 @@ export interface HudState {
    * height, 0..1 from the top left), and how many unarmed people are in it or one step away.
    */
   danger?: { x: number; y: number; w: number; h: number; unarmed: number }
+  /** a missile flies, and somebody unarmed will be in the circle: there is still time to move the laser away */
+  steer?: boolean
+  /** the laser has been moved away to save somebody, until the next shot */
+  steered?: boolean
+  /** the camera has looked into a marked area for a while, and no armed man is in sight: he is behind a house or a tree */
+  nobody?: boolean
   laser: { on: boolean; blocked: boolean }
   missiles: { left: number; total: number; inFlight: boolean; tgo: number }
   armed: { left: number; total: number }

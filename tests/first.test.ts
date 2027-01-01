@@ -13,15 +13,14 @@ const zoom = (game: Game): number => WIDE / game.sim.drone.short
 const run = (game: Game, seconds: number): void => { for (let i = Math.round(seconds * 60); i > 0; i--) game.step() }
 const begin = (where = town, mission = 1, seed = 3): Game => { const game = new Game(where, models); game.screen(390, 844); game.start(mission, seed); return game }
 
-test('the first missions begin so close that people are there from the first moment, the others wide', () => {
+test('the first missions begin so close that people are there from the first moment', () => {
   for (let seed = 1; seed <= 8; seed++) for (const mission of [1, 2, 3]) {
     const game = begin(town, mission, seed), { sim } = game
     run(game, 6); game.resume(); run(game, 0.1)
-    if (mission === 3) { assert.ok(zoom(game) < 4); continue }
     const out: [number, number, number] = [0, 0, 0]
     // somewhere on the screen, and not in the cross
     const there = sim.armed.men.filter((p) => { sim.drone.project(p.x, p.y + 1, p.z, out); return Math.abs(out[0]) < (0.5 * 390) / 844 && Math.abs(out[1]) < 0.42 })
-    assert.ok(zoom(game) > 9 && zoom(game) < 11, `${zoom(game)}`); assert.ok(there.length, `mission ${mission}, seed ${seed}: nobody in the picture`)
+    assert.ok(zoom(game) > (mission === 3 ? 7.5 : 9) && zoom(game) < 11, `${zoom(game)}`); assert.ok(there.length, `mission ${mission}, seed ${seed}: nobody in the picture`)
   }
 })
 
@@ -73,17 +72,23 @@ test('after a hit the camera rests for four seconds and glides out; whoever touc
 })
 
 test('the ring round a locked man knows who stands too close, and says nothing about himself', () => {
-  const game = begin(small), { sim } = game, { crowd, drone } = sim
+  const game = begin(small), { sim } = game, { crowd, drone } = sim, show = () => { (game as unknown as { danger: { look(): void } }).danger.look(); return game.show() }
   game.resume()
   const p = sim.armed.men[0], q = crowd.list.find((o) => !o.armed && o.visible && o.car < 0)!
   for (const o of crowd.list) if (o !== p && Math.hypot(o.x - p.x, o.z - p.z) < 30) o.visible = false
-  assert.equal(game.show().danger, undefined)
+  assert.equal(show().danger, undefined)
+  for (const o of [p, q]) Object.assign(o, { doing: 'stand', want: 0, path: [] })
   drone.mark = { kind: 'person', id: p.id }; drone.state = 'locked'
   Object.assign(q, { x: p.x + 15, z: p.z, visible: true })
-  const free = game.show().danger!
+  const free = show().danger!
   assert.equal(free.unarmed, 0); assert.ok(free.h < free.w * (390 / 844), 'seen from the side')
-  Object.assign(q, { x: p.x + 5, z: p.z }); assert.equal(game.show().danger!.unarmed, 1)
-  q.armed = true; assert.equal(game.show().danger!.unarmed, 0)
+  Object.assign(q, { x: p.x + 5, z: p.z }); assert.equal(show().danger!.unarmed, 1)
+  q.armed = true; assert.equal(show().danger!.unarmed, 0)
+  // who will be there in ten seconds counts before he comes: 9 m before the end of a short way, and the man stands at its other end
+  const { walks } = small, { a, b, length } = walks.edges.find((e) => e.length > 3 && e.length < 11)!, dx = (walks.x[a] - walks.x[b]) / length, dz = (walks.z[a] - walks.z[b]) / length
+  for (const o of crowd.list) if (o !== p && o !== q) o.visible = false
+  Object.assign(p, { x: walks.x[b], z: walks.z[b] }); Object.assign(q, { armed: false, x: walks.x[a] + dx * 9, z: walks.z[a] + dz * 9, comfort: 1.4, path: [a, b], leg: 0 })
+  assert.equal(show().danger!.unarmed, 0, 'he only stands there'); q.doing = 'walk'; assert.equal(show().danger!.unarmed, 1)
 })
 
 test('a bay for a bus holds a bus from the start, and it stays there', () => {
@@ -91,4 +96,30 @@ test('a bay for a bus holds a bus from the start, and it stays there', () => {
   city.parking.push([60, 60, 1, 1])
   const where = whole(Town.make(city)), bay = where.lanes.bays.length - 1, sim = new Simulation(where, models, { ...MENU, seed: 5, people: 20, driving: 5, parked: 10 }), bus = sim.traffic.cars.find((c) => c.bay === bay)!
   assert.equal(bus.kind, KIND.bus); assert.equal(sim.traffic.park(bus), false); assert.equal(sim.traffic.cars.filter((c) => c.mode === 'parked').length, 11)
+})
+
+test('a missile whose circle gets somebody can be steered away with one tap, and nobody dies', () => {
+  const game = begin(town, 1, 3), { sim } = game, { drone, crowd } = sim
+  game.resume(); run(game, 0.5)
+  const p = sim.armed.men[0], q = crowd.list.find((o) => !o.armed && o.visible && o.car < 0 && o.doing === 'walk')!
+  for (const o of crowd.list) if (o !== p && o !== q && !o.armed && Math.hypot(o.x - p.x, o.z - p.z) < 60) o.visible = false
+  Object.assign(p, { doing: 'look', until: 1e9, want: 0, path: [] }); drone.pose({ x: p.x, z: p.z, short: 0.3 }); game.control.tap = true; run(game, 0.5)
+  assert.equal(drone.mark?.id, p.id); game.fire(); run(game, 4); assert.equal(game.hud.steer, false)
+  // somebody comes and stays
+  Object.assign(q, { x: p.x + 3, z: p.z + 1, doing: 'phone', until: 1e9, want: 0, path: [] }); run(game, 0.9)
+  assert.equal(game.hud.steer, true); game.steer(); run(game, 0.1)
+  assert.equal(game.hud.steered, true); assert.equal(drone.mark, null); assert.equal(game.hud.steer, false)
+  run(game, 1); assert.ok(game.hud.messages.some((m) => /LASER MOVED/.test(m.text))); assert.equal(game.show().danger?.unarmed, 0, 'the circle is calm where the laser lies now')
+  run(game, 6); assert.ok(p.alive && q.alive); assert.equal(game.hud.unarmedKilled, 0); assert.equal(game.hud.missiles.left, 7); assert.ok(!game.hud.messages.some((m) => m.text === 'MISSED'))
+})
+
+test('who drags the laser away himself has done the same', () => {
+  const game = begin(town, 1, 5), { sim } = game, { drone, crowd } = sim
+  game.resume(); run(game, 0.5)
+  const p = sim.armed.men[0], q = crowd.list.find((o) => !o.armed && o.visible && o.car < 0 && o.doing === 'walk')!
+  for (const o of crowd.list) if (o !== p && o !== q && !o.armed && Math.hypot(o.x - p.x, o.z - p.z) < 60) o.visible = false
+  Object.assign(p, { doing: 'look', until: 1e9, want: 0, path: [] }); drone.pose({ x: p.x, z: p.z, short: 1 }); game.control.tap = true; run(game, 0.5); game.fire(); run(game, 5)
+  Object.assign(q, { x: p.x + 2, z: p.z, doing: 'phone', until: 1e9, want: 0, path: [] }); run(game, 0.9); assert.equal(game.hud.steer, true)
+  for (let i = 0; i < 20; i++) { Object.assign(game.control, { drag: true, fromX: 0, fromY: 0, toX: 0.03, toY: 0.02 }); game.step() }
+  assert.equal(game.hud.steered, true); run(game, 5.5); assert.ok(q.alive); assert.equal(game.hud.unarmedKilled, 0)
 })

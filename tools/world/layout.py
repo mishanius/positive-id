@@ -32,7 +32,9 @@ class Layout:
         """`net`: the streets of the square; `wide`: those of the whole city around, for the lanes."""
         self.net, self.wide, self.houses = net, wide, houses
         self.water = sea()
-        decks = union([w.shape.buffer(1.6, cap_style='flat') for w in ways('highways') if w['bridge'] == 'yes' and w['highway'] in FOOT])     # bridges are ground cut out of the water
+        # bridges and the piers of the marina are ground cut out of the water
+        self.piers = union([w.shape.buffer(1.4, cap_style='flat') for w in ways('land') if w['man_made'] == 'pier' and not w.shape.is_closed] + [a.shape for a in areas('land') if a['man_made'] == 'pier']).intersection(sea())
+        decks = union([w.shape.buffer(1.6, cap_style='flat') for w in ways('highways') if w['bridge'] == 'yes' and w['highway'] in FOOT] + [self.piers])
         self.lake = union([a.shape for a in areas('land') if a['natural'] == 'water']).buffer(0).difference(union([self.water, decks]))
         self.water = self.water.difference(decks)
         self.far_roads = [r for r in roads.load(FAR_ROADS) if r.rank >= 2 or (r.line.length > 160 and not r.aisle)]
@@ -183,12 +185,14 @@ class Layout:
         bare = lambda kind: union([m.buffer(-0.45) for m in polygons(self.islands) if (survey.roundabout(m) or ('',))[0] == kind])
         return [
             ('pavement', self.walls),
+            ('plaza', self.piers),
             ('water', self.water),
             ('asphalt', self.asphalt),
             ('lake', self.lake),
             ('parking', union([self.strips, self.lots]).difference(self.tree_beds)),
             ('pavement', union([thin, self.refuges])),
             ('path', self.ring_path().intersection(self.islands)),
+            ('grass', self.coast.planted.intersection(self.islands).buffer(-0.3)),
             ('soil', bare('soil')),
             ('sand', bare('sand')),
             ('grass', self.islands.difference(thin).buffer(-0.45)),

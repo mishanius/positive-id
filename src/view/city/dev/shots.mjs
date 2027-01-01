@@ -22,7 +22,7 @@ for (const s of shots) {
   const at = s.indexOf('='), name = s.slice(0, at), o = Object.fromEntries(s.slice(at + 1).split(',').filter(Boolean).map((k) => { const [a, v] = k.split(':'); return [a, isNaN(+v) ? v : +v] }))
   // ground from straight above: name=plan:1,x:..,z:..,half:..,px:..
   if (o.plan) { await p.evaluate(() => window.shot({ fov: 20 })); console.log(name, 'plan', await p.evaluate(([o, to]) => window.plan(o.x, o.z, o.half, o.px ?? 1000, to), [o, `/${name}`])); continue }
-  const r = await p.evaluate((o) => { return (o.bench ? window.bench(o) : window.shot(o)).catch((e) => String(e.stack)) }, o)
+  const r = await p.evaluate((o) => { return (o.bench ? window.bench(o) : o.heavy ? window.heavy(o) : window.shot(o)).catch((e) => String(e.stack)) }, o)
   console.log(name, JSON.stringify(r).slice(0, 6000))
   if (query.includes('mem')) console.log('   memory', JSON.stringify(await p.evaluate(() => ({ chip: window.__gpu?.total(), peak: Math.round((window.__gpu?.peak ?? 0) / 1e5) / 10, script: Math.round((performance.memory?.usedJSHeapSize ?? 0) / 1e6), largest: window.__gpu?.top(14) }))))
   await p.screenshot({ path: `${process.env.OUT}/${name}.png` })

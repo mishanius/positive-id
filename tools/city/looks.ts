@@ -25,6 +25,10 @@ const paint = (hex: string, k: number, most = 0.7): RGB => {
   const c = [1, 3, 5].map((i) => light(parseInt(hex.slice(i, i + 2), 16) / 255) * k), m = Math.max(...c)
   return c.map((v) => dark(m > most ? (v * most) / m : v)) as unknown as RGB
 }
+/** the survey's notes on single houses; gates and single arched windows do not count */
+const FRONTS: [RegExp, NonNullable<Look['front']>][] = [
+  [/arched windows/i, 'arches'], [/arcade|arched (storefronts|ground)/i, 'arcade'], [/dark glass from foot to top/i, 'glass'], [/floors turn/i, 'turn'], [/run in waves/i, 'waves'], [/step from floor to floor/i, 'steps'], [/leans out/i, 'lean'], [/upright ribs|dome crown|stepped crown/i, 'ribs'], [/straight, small box/i, 'sides'],
+]
 const nearest = (hex: string): number => { const c = paint(hex, 1, 1), d = SHUTTERS.map((s) => Math.hypot(s[0] - c[0], s[1] - c[1], s[2] - c[2])); return d.indexOf(Math.min(...d)) }
 const word = <T extends string>(v: string | undefined, ...known: T[]): T | undefined => known.find((k) => k === v)
 
@@ -42,8 +46,8 @@ export function looksOf(data: CityData, facts: Facts, reach: number): (Look | nu
       balconies: word(f.balconies, 'none', 'full', 'middle', 'sides'), rail: word(f.rail, 'glass', 'solid', 'bars'), closed: word(f.closed, 'none', 'some', 'most'), frames: word(f.frames, 'white', 'brown', 'dark', 'silver'), ground: word(f.ground, 'wall', 'lobby', 'shops', 'flats', 'columns'),
     }
     if (f.second) l.second = paint(f.second, 0.84)
-    // the survey's notes name them; gates and single windows do not count
-    if (/arcade|arched (storefronts|ground|windows)/i.test(f.special ?? '') && b.kind !== 'villa') l.arches = /windows/i.test(f.special!) ? 'all' : 'street'
+    const front = b.kind === 'villa' ? undefined : FRONTS.find(([words]) => words.test(f.special ?? ''))?.[1]
+    if (front) l.front = front
     if (f.stone !== undefined) l.stone = f.stone
     if (f.shutters) l.shutters = nearest(f.shutters)
     seen.set(i, l)
@@ -68,13 +72,18 @@ export function looksOf(data: CityData, facts: Facts, reach: number): (Look | nu
   })
 }
 
+/** the same in 5, 6 and 5 bits of red, green and blue: that fits into the number of a piece of ground */
+export const above565 = (hex: string): number => { const [r, g, b] = above(hex).map(dark) as [number, number, number]; return (Math.round(r * 31) << 11) | (Math.round(g * 63) << 5) | Math.round(b * 31) }
+
 /** What a sports court (or the floor of a playground) is painted with, as 5, 6 and 5 bits of red, green and blue: as it was seen (in the map, or in the survey's list), or by chance one of the usual ones. */
-export function floors(data: CityData, facts: Facts): (court: boolean, x: number, z: number) => number {
+export function floors(data: CityData, facts: Facts & { courts?: { x: number; z: number; border: string }[] }): (court: boolean, x: number, z: number) => number {
   const usual = { court: ['#8a8883', '#9d9a92', '#5f7a66', '#5b7488', '#93705f'], play: ['#b3b1a8', '#bab6ae', '#a98d78'] }
   return (court, x, z) => {
+    const round = court ? facts.courts?.find((c) => Math.hypot(c.x - x, c.z - z) < 15) : undefined
+    if (round) return above565(round.border)
     const kind = court ? 'court' : 'playground', own = (data.areas as { kind: string; p: number[]; colour?: number }[]).find((a) => a.kind === kind && a.colour !== undefined && inside(a.p, x, z)), seen = (facts.ground?.areas ?? []).filter((a) => a.kind === kind).map((a) => ({ a, d: Math.hypot(a.x - x, a.z - z) })).sort((p, q) => p.d - q.d)[0]
-    const hex = own ? `#${own.colour!.toString(16).padStart(6, '0')}` : seen && seen.d < 30 ? seen.a.colour : new Rand(hash(Math.round(x), Math.round(z))).pick(usual[court ? 'court' : 'play']), [r, g, b] = above(hex).map(dark) as [number, number, number]
-    return (Math.round(r * 31) << 11) | (Math.round(g * 63) << 5) | Math.round(b * 31)
+    const hex = own ? `#${own.colour!.toString(16).padStart(6, '0')}` : seen && seen.d < 30 ? seen.a.colour : new Rand(hash(Math.round(x), Math.round(z))).pick(usual[court ? 'court' : 'play'])
+    return above565(hex)
   }
 }
 

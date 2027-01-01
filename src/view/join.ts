@@ -15,7 +15,7 @@ uniform sampler2D tColour, tDepth; uniform vec4 uLens;
 uniform sampler2D tShade; uniform float uSame, uStrength; uniform vec3 uVeil;
 #endif
 #ifdef BLASTS
-uniform sampler2D tSmoke, tCloud; uniform float uCloudy; uniform vec3 uEye, uAhead, uRight, uUp, uBurst; uniform float uFlash, uLaser, uTime, uLight; uniform vec4 uFire[${SMOKES}]; uniform vec3 uSpot; uniform mat3 sfShadowAxes; uniform int uMarks;
+uniform sampler2D tSmoke, tCloud; uniform vec4 uWindow; uniform vec2 uPart; uniform float uCloudy; uniform vec3 uEye, uAhead, uRight, uUp, uBurst; uniform float uFlash, uLaser, uTime, uLight; uniform vec4 uFire[${SMOKES}]; uniform vec3 uSpot; uniform mat3 sfShadowAxes; uniform int uMarks;
 uniform vec4 uMark[${MARKS}]; uniform vec4 uMarkUp[${MARKS}]; uniform vec4 uSmokeBox[${SMOKES}];
 float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 float noise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y); }
@@ -72,10 +72,11 @@ void main() {
   if (uFlash > 0.) { float r = distance(P, uBurst); c.r += min(uFlash * uFlash * 3., 200.) / (1. + r * r * .015); }
   if (uLaser > 0.) { float r = distance(P, uSpot); c.r += uLaser * (52. * exp(-r * r * 60.) + 7. * exp(-r * r * 7.)); }
 #endif
-  // the clouds are drawn at half size: take the neighbours that lie at the same distance, so that edges in front of them stay clean
-  if (uCloudy > 0.) {
-    vec2 s = vec2(textureSize(tCloud, 0)), q = uvAt * s - .5, f = fract(q), b = floor(q); vec4 v = vec4(0.); float w = 0.;
-    for (int i = 0; i < 4; i++) { vec2 e = vec2(i & 1, i >> 1), n = (b + e + .5) / s; float k = (e.x > .5 ? f.x : 1. - f.x) * (e.y > .5 ? f.y : 1. - f.y) / (1. + 4. * abs(far(textureLod(tDepth, n, 0.).r) - z)) + 1e-5; v += textureLod(tCloud, n, 0.) * k; w += k; }
+  // the clouds' own picture covers only this window, and may have fewer dots: take the neighbours that lie at the same distance, so that edges in front of them stay clean
+  vec2 pane = (uvAt - uWindow.xy) / uWindow.zw;
+  if (uCloudy > 0. && max(abs(pane.x - .5), abs(pane.y - .5)) < .5) {
+    vec2 s = vec2(textureSize(tCloud, 0)), q = pane * uPart * s - .5, f = fract(q), b = floor(q); vec4 v = vec4(0.); float w = 0.;
+    for (int i = 0; i < 4; i++) { vec2 e = vec2(i & 1, i >> 1), n = (b + e + .5) / s; float k = (e.x > .5 ? f.x : 1. - f.x) * (e.y > .5 ? f.y : 1. - f.y) / (1. + 4. * abs(far(textureLod(tDepth, uWindow.xy + n / uPart * uWindow.zw, 0.).r) - z)) + 1e-5; v += textureLod(tCloud, n, 0.) * k; w += k; }
     v /= w; c.rgb = v.rgb + c.rgb * v.a;
   }
   // the flash itself: a ball of light in the air, in front of everything that lies behind it
@@ -93,7 +94,7 @@ void main() {
 
 export class Join {
   readonly uniforms = {
-    tColour: { value: null as THREE.Texture | null }, tDepth: { value: null as THREE.Texture | null }, tShade: { value: null as THREE.Texture | null }, tSmoke: { value: null as THREE.Texture | null }, tCloud: { value: null as THREE.Texture | null }, uCloudy: { value: 0 }, uLens: { value: new THREE.Vector4() },
+    tColour: { value: null as THREE.Texture | null }, tDepth: { value: null as THREE.Texture | null }, tShade: { value: null as THREE.Texture | null }, tSmoke: { value: null as THREE.Texture | null }, tCloud: { value: null as THREE.Texture | null }, uWindow: { value: new THREE.Vector4(0, 0, 1, 1) }, uPart: { value: new THREE.Vector2(1, 1) }, uCloudy: { value: 0 }, uLens: { value: new THREE.Vector4() },
     uSame: { value: 1 }, uStrength: { value: 1 }, /** light of the air between the camera and the ground */ uVeil: { value: new THREE.Vector3() }, uEye: { value: new THREE.Vector3() }, uAhead: { value: new THREE.Vector3() }, uRight: { value: new THREE.Vector3() }, uUp: { value: new THREE.Vector3() },
     /** the last blast: where, and how bright its light still is */
     uBurst: { value: new THREE.Vector3() }, uFlash: { value: 0 }, uSpot: { value: new THREE.Vector3() }, uLaser: { value: 0 }, uTime: shared.sfTime, sfShadowAxes: shared.sfShadowAxes,

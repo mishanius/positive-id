@@ -39,6 +39,8 @@ async function main(): Promise<void> {
   view.still = true
   view.resize(innerWidth, innerHeight, num(q, 'dpr', devicePixelRatio))
   view.setQuality((q.get('quality') as 'high') ?? (q.has('phone') ? 'medium' : 'high'))
+  // dots=2.07: the city with so many dots for a point of the page, on a screen that may have more
+  if (q.has('dots')) view.fix(num(q, 'dots', 2))
   const t0 = performance.now()
   // as in the game: the shaders begin before anything has arrived
   view.begin(canvas)

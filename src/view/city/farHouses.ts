@@ -78,14 +78,34 @@ vec3 cRoof(int kind, vec2 q, float id, vec3 paint, float edge, float px, out flo
 void cSection(float x, vec2 ext, inout int kind, inout vec3 paint) {
   float n = floor(ext.y * 8. + .5); if (n < 1.5) return;
   cSeed = cHash(cSeed, uint(max(floor((x / (ext.x * 128.) + .5) * n), 0.)) + 31u) & 65535u; vec4 h = cParts(cHash(cSeed, 3u));
-  if (h.x < .72) paint *= .86 + .3 * h.y;
+  if (h.x < .68) paint *= .74 + .5 * h.y;
   else { kind = h.y < .5 ? 0 : h.y < .85 ? 1 : 4; paint = kind == 0 ? vec3(.49, .47, .41) : kind == 1 ? vec3(.25, .24, .205) : vec3(.32, .20, .145); }
+}
+`
+
+/**
+ * A wall of glass: a dark band before every floor, thin upright lines, and panes that each mirror another piece of the city. paint: what it gives back,
+ * rise: one floor, every: how many floors lie between two with machines behind louvers (0: there are none).
+ */
+export const CURTAIN = /* glsl */ `
+void cCurtain(inout Surface s, vec2 q, float rise, float every, vec3 paint, vec3 side, vec3 V) {
+  const float wide = 1.55; vec2 k = floor(q / vec2(wide, rise)), c = q - k * vec2(wide, rise); vec4 r = cParts(cHash(cSeed + uint(int(k.x) + 4096), uint(int(k.y) + 64))), room = cParts(cHash(cSeed + uint(int(floor(k.x / 3.)) + 2048), uint(int(k.y) + 640)));
+  float band = cBox(c, vec4(-9., -.06, 99., rise * .27)) + cBox(c, vec4(-9., rise - .06, 99., rise + 1.)), bar = cLines(q.x, wide, .08, cPx.x), glass = 1. - max(min(band, 1.), bar * .8);
+  // who looks down sees streets and roofs in it, who looks up the sky
+  vec3 R = reflect(-V, vNormal); vec2 p = vWorld.xz + R.xz * min(vWorld.y / max(-R.y, .1), 500.); float city = cNoise(p / 610.).r * .5 + cNoise(p / 143.).r * .5, up = smoothstep(-.1, .15, R.y);
+  vec3 g = paint * mix(.40 + 1.15 * smoothstep(.32, .68, city), 1.15, up) * (.84 + .32 * r.x);
+  g = mix(g, paint * (.45 + .3 * r.y), step(.86, r.z) * .6);
+  s.albedo = mix(mix(g, paint * .36, min(band, 1.)), paint * .8 + .03, bar * .55);
+  D(s.metal = mix(.35, .88, glass); s.roughness = mix(.38, .10, glass); s.normal = normalize(vNormal + (side * (r.y - .5) + vec3(0., r.w - .5, 0.)) * .018 * glass);
+    s.emission = mix(vec3(1., .64, .32), vec3(.9, .93, 1.), step(.8, room.y)) * step(room.x, .36) * (.35 + .65 * r.x) * glass * sfNight * .011;)
+  T(s.mirror = .6 * glass; s.sunWarm = mix(7., 2., glass); s.heat += .5 * band - 1.2 * glass;)
+  if (every > .5 && k.y > .5 && mod(k.y, every) < .5) { float slat = cLines(q.y, .45, .2, cPx.y); s.albedo = vec3(.27, .285, .31) * (1. - .45 * slat) * (1. - .35 * bar); D(s.metal = .2; s.roughness = .5; s.emission = vec3(0.);) T(s.mirror = .1; s.sunWarm = 7.; s.heat = 2.;) }
 }
 `
 
 const HEAD = /* glsl */ `
 flat varying vec4 vMat; varying vec4 vExt;
-${define(MAT)}${SIDES}${HASH}${NOISE}${RULER}${ROOF}`
+${define(MAT)}${SIDES}${HASH}${NOISE}${RULER}${ROOF}${CURTAIN}`
 
 /** the names are those of walls.ts: cWall, cColumn, cGlass, cDeck, without what is finer than 20 cm */
 const SURFACE = /* glsl */ `
@@ -96,7 +116,8 @@ const SURFACE = /* glsl */ `
   vec3 paint = cPaint(vColor.rgb), V = normalize(cameraPosition - vWorld); float dirt = vColor.a, id = float(cSeed & 4095u);
   bool opened = m == M_FACADE || m == M_OUTER;
   if (!opened) { s.ao = vExt.x; T(s.heat = vExt.y * 16.;) }
-  if (opened || m <= M_CONCRETE || m == M_SHEET) {
+  if (m == M_CURTAIN) { q = vec2(vUv.x, vWorld.y - .15); cPx = max(abs(dFdx(q)) + abs(dFdy(q)), vec2(1e-4)); cCurtain(s, q, vExt.z * 8., floor(vExt.w * 64. + .5), paint, cT, V); }
+  else if (opened || m <= M_CONCRETE || m == M_SHEET) {
     // --- one column of one floor: c: metres in it, wide: its width, hole: the opening, kind, h: number of the flat
     int skin = m == M_STONE ? 1 : m == M_CONCRETE ? 2 : m == M_SHEET ? 3 : 0, kind = 0, band = 0, habits = 0;
     float wide = vColor.a * 8., level = floor(vUv.y + 1e-3); vec2 c = vec2(0.); vec4 hole = vec4(0.); uint flat_ = cSeed; id = float(cSeed & 1023u);

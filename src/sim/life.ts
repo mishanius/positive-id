@@ -281,7 +281,7 @@ export class Life {
   }
 
   /** Stands for a while: looks around, or at the phone. */
-  private pause(p: Person, seconds: number): void {
+  pause(p: Person, seconds: number): void {
     p.doing = !BULKY.has(p.prop) && this.rng.chance(0.6) ? 'phone' : 'stand'
     p.want = 0; p.face = p.heading + this.rng.range(-1, 1); p.until = this.time + seconds; p.rested = this.time
   }

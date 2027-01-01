@@ -3,7 +3,7 @@ import array, gzip, json, math, os, re, struct, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.join(HERE, '..', '..'); PUB = os.path.join(ROOT, 'public')
 SURFACES = 'asphalt asphalt_worn concrete concrete_rough pavers_grey pavers_red pavers_sand grass grass_dry soil sand sand_ripples plaster stone_cladding roof_bitumen roof_white roof_tiles gravel court metal'.split()
-STREET = 'street_lamp traffic_light bench bus_stop recycling_bin litter_bin kiosk_awning shade_sail playground_set beach_umbrella sign_post bollard planter scaffold'.split()
+STREET = 'street_lamp traffic_light bench bus_stop recycling_bin litter_bin kiosk_awning shade_sail playground_set beach_umbrella sign_post bollard planter scaffold railing railing_bars'.split()
 ROOF = 'solar_heater solar_heater_double ac_unit ac_unit_big water_tank satellite_dish antenna vent_pipe roof_hatch laundry_line'.split()
 
 

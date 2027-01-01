@@ -12,7 +12,7 @@ from shapely.geometry import LineString, Point
 
 import survey
 from geo import SQUARE, areas, heading, lines, points, polygons, seed_of, tangent, union
-from places import READY
+from places import LANDMARKS, READY
 
 SPECIES = ['date_palm', 'washington_palm', 'ficus', 'broadleaf', 'cypress', 'olive', 'bush', 'hedge', 'eucalyptus', 'sycamore', 'pine', 'bougainvillea']
 SPACE = {'date_palm': 6.0, 'washington_palm': 4.5, 'ficus': 6.0, 'broadleaf': 5.5, 'cypress': 2.6, 'olive': 4.6, 'bush': 1.5, 'hedge': 1.6,
@@ -95,7 +95,8 @@ class Things:
     def plant(self) -> None:
         """Palms in the green strips, on the roundabouts and by the sea, as street pictures show them; every other tree where the survey saw a crown."""
         l = self.l
-        real = survey.crowns()
+        # seen from above small bushes are as brown as the ground between their leaves; in beds that are watered they are green
+        real = [(*t[:4], 0) if t[3] == 'bush' and l.beds.contains(Point(t[0], t[1])) else t for t in survey.crowns()]
         self.phase = 'islands'
         for isle in polygons(l.islands):
             grows = survey.strip(isle)
@@ -173,7 +174,7 @@ class Things:
             for kind, n, share, size in known[1]:
                 for k in range(n):
                     a = 2 * math.pi * (k + 0.35 * seed_of(c.x + k, c.y, 74)) / n
-                    self.tree(c.x + r * share * math.cos(a), c.y + r * share * math.sin(a), kind, size * (0.88 + 0.24 * seed_of(k, c.x, 75)), 0.5, 0.4, 1.4 if size < 0.7 else None)
+                    self.tree(c.x + r * share * math.cos(a), c.y + r * share * math.sin(a), kind, max(0.42, size * (0.88 + 0.24 * seed_of(k, c.x, 75))), 0.5, 0.4, 1.4 if size < 0.7 else None)
             return
         if wide < 1.1:
             return
@@ -314,6 +315,15 @@ class Things:
             if l.pavement.contains(p) and not l.islands.contains(p) and lit(p):
                 self.lamp(x, y, d, 31.0)
         self.railings()
+        for name, x, z, *_ in LANDMARKS:
+            if name.startswith('lattice'):
+                self.places.put(x, -z, 1.8)
+        for x, y in survey.masts():     # on the pavement, as near to the measured place as it goes
+            for k in range(60):
+                r, a = 0.14 * k, 2.4 * k
+                u, v, d = self.beside_road(Point(x + r * math.cos(a), y + r * math.sin(a)), 0.9)
+                if math.hypot(u - x, v - y) < 9 and l.pavement.contains(Point(u, v)) and self.prop('lattice_mast', u, v, (-d[1], d[0]), 1.6, 0.3, 0.3, 1.0):
+                    break
         # by the sea: poles with two flood heads in the lawn, slim ones on the walk
         for s in np.arange(3.0, l.coast.south.length, 24.0):
             q, d = l.coast.south.offset_curve(11.0).interpolate(s), tangent(l.coast.south, s)
@@ -424,7 +434,7 @@ class Things:
                 self.places.put(x, y, 5.0)
         # ---- signs and bollards at the crossings
         for c in l.crossings:
-            if not FRAME.contains(c.middle):
+            if not c.paint or not FRAME.contains(c.middle):
                 continue
             for end, s in ((c.ends[0], -1), (c.ends[1], 1)):
                 n = np.array(c.ends[1]) - np.array(c.ends[0])

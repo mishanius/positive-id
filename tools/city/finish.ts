@@ -21,6 +21,8 @@ import { roofPlan, type RoofItem } from '../../src/view/city/roof.ts'
 import { caster, distant, things, wide } from '../../src/view/city/simple.ts'
 import { LAYERS } from '../../src/view/city/textures.ts'
 import { LOOK_BYTES, readLook, writeLook, type Look } from '../../src/view/city/looks.ts'
+import { edgesOf, type Street } from './edges.ts'
+import { nets, type Court, type Walk } from './fields.ts'
 import { makeGround, type Land, type Marks } from './ground.ts'
 import { MAP, note, OUT, SURFACES } from './inputs.ts'
 import { floors, greens, looksOf, type Facts } from './looks.ts'
@@ -32,7 +34,8 @@ const SQUARE = 800
 const from = process.argv[2] ?? MAP, data = JSON.parse(fs.readFileSync(`${from}/city.json`, 'utf8')) as CityData & { stamp?: string }, file = fs.readFileSync(`${from}/ground.bin`), bin = file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength) as ArrayBuffer
 const surfaces = JSON.parse(fs.readFileSync(SURFACES, 'utf8')) as Record<string, { size: number }>
 const stamp = data.stamp ?? '', houses = new SectionWriter(stamp), floor = new SectionWriter(stamp), ring = new SectionWriter(stamp)
-const facts = JSON.parse(fs.readFileSync(`${from}/facts.json`, 'utf8')) as Facts & { tracks?: Track[] }, worn = bare(data, bin, facts.tracks ?? []), ground = makeGround(worn.data, worn.bin, greens(facts), floors(data, facts), worn.runs)
+const facts = JSON.parse(fs.readFileSync(`${from}/facts.json`, 'utf8')) as Facts & { tracks?: Track[]; courts?: Court[]; promenade?: Walk[]; strips?: Street[]; beach?: { what: string; p?: [number, number][] }[] }
+const worn = bare(data, bin, facts.tracks ?? []), ground = makeGround(worn.data, worn.bin, greens(facts), floors(data, facts), worn.runs, { courts: facts.courts ?? [], promenade: facts.promenade ?? [] })
 
 /** a house with a model of its own is drawn by somebody else: here it is an empty piece */
 const mine = (b: CityData['buildings'][number]): boolean => (b as { own?: boolean }).own === true
@@ -67,7 +70,9 @@ const site: Site = { built: (x, z) => { const i = prints.at(x, z); return i < 0 
   houses.list('items.turn', Uint16Array.from(items, (q) => Math.round((q.heading / (2 * Math.PI)) * 65536) & 65535)); houses.list('items.scale', Uint8Array.from(items, (q) => Math.round((q.scale ?? 1) * 100)))
 }
 {
-  const low = new MeshWriter(), pieces = await plots(low, data, bin, (i) => ground.seeds[i], ground.layerAt, () => undefined)
+  // the walk by the sea ends at a low wall with a broad top; where a rail was seen, it stands on it
+  const beach = (facts.beach ?? []).filter((q) => q.p), sea = beach.filter((q) => q.what === 'wall').map((q) => ({ p: q.p!, wide: 0.9, high: 0.45, rail: beach.some((r) => r.what === 'handrail' && r.p![0]![0] === q.p![0]![0]) }))
+  const low = new MeshWriter(), pieces = await plots(low, data, bin, (i) => ground.seeds[i], ground.layerAt, edgesOf(facts.strips ?? []), sea, nets(facts.courts ?? []))
   mesh(floor, 'fences', low, pieces)
 }
 
@@ -77,6 +82,11 @@ const land = (to: SectionWriter, name: string, l: Land): void => to.mesh(name, {
 const marks = (to: SectionWriter, name: string, m: Marks): void => {
   to.list(`${name}.where`, m.where, 2, { step: GRID }); to.list(`${name}.turn`, m.turn); to.list(`${name}.size`, m.size, 2); to.list(`${name}.what`, m.what); to.list(`${name}.seed`, m.seed)
   to.list(`${name}.runs`, Uint32Array.from(m.ranges.flatMap((r) => [r.start, r.count])), 2); to.list(`${name}.balls`, Float32Array.from(m.ranges.flatMap((r) => [r.x, r.y, r.z, r.r])), 4, { raw: true })
+}
+// how the real ground differs in colour from what the shader paints, in cells; the list may be missing
+if (fs.existsSync(`${from}/tint.json`)) {
+  const tint = JSON.parse(fs.readFileSync(`${from}/tint.json`, 'utf8')) as Record<'near' | 'far', { cell: number; x0: number; z0: number; n: number; rgb: number[] }>
+  for (const [to, t] of [[floor, tint.near], [ring, tint.far]] as const) { to.numbers('tint', [t.x0, t.z0, t.cell, t.n]); to.list('tint', Uint8Array.from(t.rgb), 3) }
 }
 houses.numbers('sizes', LAYERS.map((k) => surfaces[k]?.size ?? 2))
 houses.mesh('plain', { position: { data: ground.plain.position, parts: 3, whole: false, step: GRID } }, ground.plain.index, [])

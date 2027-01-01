@@ -9,11 +9,11 @@ import type { Target } from '../pass.ts'
 const MOST = 48, STEPS = 22
 /** the air slows a piece down by this share of its speed every second: the same number as in debris.ts */
 export const SLOW = 0.28
-const G = 9.81
+const G = 9.81, P = new THREE.Vector3()
 
 const vertexShader = /* glsl */ `
 precision highp float; precision highp int;
-uniform mat4 viewMatrix, projectionMatrix; uniform vec3 cameraPosition, uWind; uniform float sfTime;
+uniform mat4 viewMatrix, projectionMatrix; uniform vec3 cameraPosition, uWind; uniform vec4 uWindow; uniform float sfTime;
 in vec3 position; in vec4 start, speed, look; out vec2 vAcross; out vec3 vAt; out vec4 vWhat;
 vec3 path(float t) { float e = (1. - exp(-${SLOW} * t)) / ${SLOW}; return start.xyz + speed.xyz * e - vec3(0., ${G}, 0.) * (t - e) / ${SLOW}; }
 void main() {
@@ -22,17 +22,19 @@ void main() {
   vec3 p = path(t) + uWind * old * min(old * .5, .6), along = path(t + .02) - path(t - .02), side = normalize(cross(along, cameraPosition - p) + 1e-5);
   p += side * position.y * speed.w * (.32 + 1.5 * pow(max(old, 0.), .65));
   vAcross = vec2(position.y, old); vAt = p; vWhat = vec4(age < 0. || age > 5. ? 0. : 1., look.y, look.z, speed.w); gl_Position = projectionMatrix * (viewMatrix * vec4(p, 1.));
+  // into the window that the clouds' picture covers
+  gl_Position.xy = (((gl_Position.xy / gl_Position.w) * .5 + .5 - uWindow.xy) / uWindow.zw * 2. - 1.) * gl_Position.w;
 }`
 const fragmentShader = /* glsl */ `
 precision highp float; precision highp int; precision highp sampler2D;
-uniform sampler2D tDepth, sfGrain; uniform vec4 uLens; uniform vec3 uLight, sfAirColor; uniform float uThermal; uniform mat4 viewMatrix;
+uniform sampler2D tDepth, sfGrain; uniform vec4 uLens, uWindow; uniform vec3 uLight, sfAirColor; uniform float uThermal; uniform mat4 viewMatrix;
 in vec2 vAcross; in vec3 vAt; in vec4 vWhat; layout(location = 0) out vec4 o;
 float grain(vec2 p) { vec2 i = floor(p), f = p - i; return textureLod(sfGrain, (mod(i, 256.) + f * f * (3. - 2. * f) + .5) / 256., 0.).r; }
 void main() {
-  float d = texelFetch(tDepth, ivec2(gl_FragCoord.xy / uLens.zw * vec2(textureSize(tDepth, 0))), 0).r, ground = uLens.x * uLens.y / (uLens.y - d * (uLens.y - uLens.x)), z = -(viewMatrix * vec4(vAt, 1.)).z;
+  float d = texelFetch(tDepth, ivec2((uWindow.xy + gl_FragCoord.xy / uLens.zw * uWindow.zw) * vec2(textureSize(tDepth, 0))), 0).r, ground = uLens.x * uLens.y / (uLens.y - d * (uLens.y - uLens.x)), z = -(viewMatrix * vec4(vAt, 1.)).z;
   // torn into tufts, and thinner from second to second
   float old = vAcross.y, tuft = grain(vAt.xy * 2.1 + vAt.z * 1.7 + vWhat.y * 40.) * .6 + grain(vAt.zy * 5.3 + vWhat.y * 90.) * .4, edge = 1. - vAcross.x * vAcross.x;
-  float cover = vWhat.x * clamp(edge * 1.5 - .9 * (1. - tuft), 0., 1.) * exp(-old * 1.5) * smoothstep(5., 3., old) * .9 * clamp((ground - z) * 1.5 + .5, 0., 1.);
+  float cover = vWhat.x * clamp(edge * 1.5 - .9 * (1. - tuft), 0., 1.) * exp(-old * 1.5) * smoothstep(5., 3., old) * (.3 + .7 * fract(vWhat.y * 5.3)) * clamp((ground - z) * 1.5 + .5, 0., 1.);
   if (cover < .004) discard;
   if (uThermal > .5) { o = vec4(cover * (60. * exp(-old * 2.4) + 2.), 0., 0., 1. - cover); return; }
   o = vec4(mix(vec3(.3, .245, .18), vec3(.075, .065, .055), vWhat.z * exp(-old * .9)) * uLight * (.55 + .75 * tuft) * cover, 1. - cover);
@@ -49,6 +51,8 @@ export class Trails {
   private readonly geometry = new THREE.InstancedBufferGeometry()
   private next = 0
   private until = -1
+  /** where the pieces fly */
+  readonly box = new THREE.Box3()
 
   constructor() {
     const g = this.geometry, corners: number[] = [], index: number[] = []
@@ -58,15 +62,18 @@ export class Trails {
     this.material = new THREE.RawShaderMaterial({
       name: 'trail', glslVersion: THREE.GLSL3, vertexShader, fragmentShader, side: THREE.DoubleSide, depthTest: false, depthWrite: false, toneMapped: false, transparent: true,
       blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.SrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.SrcAlphaFactor,
-      uniforms: { tDepth: { value: null }, sfGrain: shared.sfGrain, sfTime: shared.sfTime, sfAirColor: shared.sfAirColor, uLens: { value: new THREE.Vector4() }, uLight: { value: new THREE.Vector3() }, uWind: { value: new THREE.Vector3() }, uThermal: { value: 0 } },
+      uniforms: { tDepth: { value: null }, sfGrain: shared.sfGrain, sfTime: shared.sfTime, sfAirColor: shared.sfAirColor, uLens: { value: new THREE.Vector4() }, uWindow: { value: new THREE.Vector4(0, 0, 1, 1) }, uLight: { value: new THREE.Vector3() }, uWind: { value: new THREE.Vector3() }, uThermal: { value: 0 } },
     })
     const mesh = new THREE.Mesh(g, this.material); mesh.frustumCulled = false; this.scene.add(mesh)
   }
 
   /** a piece of this size leaves `at` with this speed and will land at the height `floor` */
   add(at: THREE.Vector3, vx: number, vy: number, vz: number, size: number, floor: number, seed: number): void {
-    let t = 0
-    for (let y = at.y, v = vy; t < 6 && (y > floor || v > 0); t += 0.02) { v = (v - G * 0.02) * Math.exp(-0.02 * SLOW); y += v * 0.02 }
+    let t = 0, top = at.y
+    for (let y = at.y, v = vy; t < 6 && (y > floor || v > 0); t += 0.02) { v = (v - G * 0.02) * Math.exp(-0.02 * SLOW); y += v * 0.02; top = Math.max(top, y) }
+    if (!this.busy) this.box.makeEmpty()
+    const e = (1 - Math.exp(-SLOW * t)) / SLOW
+    this.box.expandByPoint(at).expandByPoint(P.set(at.x + vx * e, top + 1, at.z + vz * e))
     const i = this.next; this.next = (i + 1) % MOST
     this.start.setXYZW(i, at.x, at.y, at.z, shared.sfTime.value); this.speed.setXYZW(i, vx, vy, vz, size); this.look.setXYZW(i, t, seed, 0.35 + 0.65 * ((seed * 7.7) % 1), 0)
     this.geometry.instanceCount = MOST; this.until = shared.sfTime.value + 5
@@ -78,9 +85,9 @@ export class Trails {
   get busy(): boolean { return shared.sfTime.value < this.until }
 
   /** over the clouds, into their picture */
-  draw(renderer: THREE.WebGLRenderer, into: Target, depth: THREE.Texture, camera: THREE.PerspectiveCamera, wind: THREE.Vector3, light: THREE.Vector3, thermal: boolean): void {
+  draw(renderer: THREE.WebGLRenderer, into: Target, window: THREE.Vector4, depth: THREE.Texture, camera: THREE.PerspectiveCamera, wind: THREE.Vector3, light: THREE.Vector3, thermal: boolean): void {
     const u = this.material.uniforms
-    u.tDepth!.value = depth; (u.uLens!.value as THREE.Vector4).set(camera.near, camera.far, into.width, into.height); (u.uWind!.value as THREE.Vector3).copy(wind); (u.uLight!.value as THREE.Vector3).copy(light); u.uThermal!.value = thermal ? 1 : 0
+    u.tDepth!.value = depth; (u.uLens!.value as THREE.Vector4).set(camera.near, camera.far, into.viewport.z, into.viewport.w); (u.uWindow!.value as THREE.Vector4).copy(window); (u.uWind!.value as THREE.Vector3).copy(wind); (u.uLight!.value as THREE.Vector3).copy(light); u.uThermal!.value = thermal ? 1 : 0
     renderer.setRenderTarget(into); renderer.render(this.scene, camera)
   }
 }

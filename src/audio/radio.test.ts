@@ -59,12 +59,12 @@ test('the fourth ends the mission: nothing is said about it but that it is over'
 
 test('missed, two at once, a car, and a man beside a car that burns too', () => {
   const word = (armed: number, surface: 'ground' | 'vehicle' = 'ground'): string => play(20, { 0.5: go, 2: fire, 12: (s, h) => { land(s, h, armed, 0, surface); h({ type: 'wreck', vehicle: 1 }) } }, Object.assign(state(), { armed: { left: 9, total: 9 } })).words.at(-1)!
-  assert.equal(word(0), 'missed1'); assert.equal(word(2), 'both'); assert.equal(word(1), 'good'); assert.equal(word(2, 'vehicle'), 'vehicle')
+  assert.equal(word(0), 'missed1'); assert.equal(word(2), 'good'); assert.equal(word(1), 'good'); assert.equal(word(2, 'vehicle'), 'vehicle')
 })
 
 test('the view is blocked and comes back, or the lock is lost', () => {
   const r = play(12, { 0.5: go, 3: (s) => { s.lock.state = 'locked' }, 5: (s) => { s.lock.state = 'blocked' }, 6: (s) => { s.lock.state = 'locked' }, 8: (s) => { s.lock.state = 'blocked' }, 9: (s) => { s.lock.state = 'lost' } })
-  assert.deepEqual(r.words.filter((w) => !/start|time|hands/.test(w)), ['locked1', 'blocked1', 'again', 'blocked1', 'lost1'])
+  assert.deepEqual(r.words.filter((w) => !/start|time|hands/.test(w)), ['locked1', 'blocked1', 'blocked1', 'lost1'])
   assert.equal(r.words.filter((w) => w === 'hands').length, 1)
 })
 
@@ -79,6 +79,15 @@ test('with a lock the pilot says twice that the laser follows by itself, by hand
   const shot = (s: HudState): void => { s.lock.state = 'locked'; fire(s) }, end = (s: HudState, h: (e: GameEvent) => void): void => { land(s, h, 0, 0); s.lock.state = 'off' }
   const r = play(100, { 0.5: go, 2: shot, 12: end, 20: shot, 30: end, 40: shot, 50: end, 60: fire, 70: end, 80: fire, 90: end })
   assert.deepEqual(r.words.filter((w) => w === 'wait' || w === 'hold'), ['wait', 'wait', 'hold', 'hold'])
+})
+
+test('somebody walks in during the flight: steer away, then the good news, and nobody calls it missed', () => {
+  const r = play(30, {
+    0.5: go, 2: (s) => { s.lock.state = 'locked'; fire(s) }, 6: (s) => { s.steer = true; s.danger = { x: 0.5, y: 0.5, w: 0.2, h: 0.1, unarmed: 1 } },
+    7: (s) => { s.steer = false; s.steered = true; s.danger!.unarmed = 0; s.lock.state = 'off'; s.messages.push({ text: 'LASER MOVED. NOBODY GETS HURT.', tone: 'good', age: 0 }) },
+    12: (s, h) => { land(s, h, 0, 0); s.steered = false; delete s.danger },
+  })
+  assert.deepEqual(r.words.filter((w) => !/start|locked/.test(w)), ['away1', 'wait', 'steer', 'five', 'moved'])
 })
 
 test('somebody too close to a locked man is said, but not again and again', () => {

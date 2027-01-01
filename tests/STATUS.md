@@ -14,6 +14,14 @@ to x12 unless somebody touches it; a tap on the map or on the arrow ends at x8.6
 at least 34 of the first 40 seconds in mission 1. In missions 1 and 2 the drone almost stands still while a missile flies: 199 of 199 fair shots hit. A robot that plays with real
 touches needs 13 to 15 s for the first man, 20 to 27 s from one hit to the next, and kills nobody unarmed (01:35).
 
+**Only the armed (03:21, `src/game/danger.ts`, `tests/first.test.ts`):** the ring asks who will be inside at the hit, ten seconds ahead, cars that come past included. While a missile flies and
+somebody will be in it, FIRE becomes STEER AWAY (or Space, or dragging): the laser goes to the nearest ground without people, away from the street. Careful shots that kill somebody
+unarmed: Market day 20% before, 2% now; Blackout 13 and 0; Dust 15 and 0; Endless watch 15 and 0. In missions 3 and 4 passers-by stop before they walk into it.
+**Searching (`src/game/reports.ts`):** 8 s over an area without an armed man in sight: NOBODY; after 40 s the area becomes smaller (60 m, then 40); about a car the radio says after 30 s which
+one it is and where it goes. All missions begin close (x8 to x10). 10 minutes in missions 1 to 4, 12 in Dust, 8 in the endless watch.
+**Two taps:** every tap within 0.7 s after a lock belongs to the one that took it; `tests/play.mjs pairs` tries it with real touches.
+**What the phone really does:** `src/game/diary.ts` keeps pictures a second, the slowest tenth and the size of the picture for the last twelve missions; `last.html` shows three.
+
 **The city around the square is alive (`tests/around.test.ts`):** the cross goes out to `reach`, the last 80 m get heavier and nobody ends outside; the drone follows. 55 more
 cars drive in the outer streets, 60 more people walk there up to 900 m from the middle, 2,200 more cars are parked. The map brings their walkways. Everybody keeps to his part of the city; armed men and their cars never leave the square. What is more than
 900 m from the cross moves in every fourth step. Together 0.12 ms more a picture here, about 0.4 ms on a phone. Without `reach` in the map everything is as before.
@@ -24,7 +32,7 @@ locked shots miss on this map. The others cannot be saved by stopping, because t
 **Hints on the small map (`src/game/reports.ts`, `tests/reports.test.ts`):** `HudState.hints` is filled in every mission: one area for each man or group (40 m), radius
 80 m in missions 1 and 2, 100 m in 3 to 5, 120 m in Endless, 130 m for a driving car. In 389 reports of the test the man was outside his area 0.4% of the time, never longer
 than six seconds, and never nearer to its middle than 24% of the radius. `goto(x, z)` from the map: 0.6 s, lets go of a lock, and shows three quarters of the area across the screen; not
-while a missile needs the locked target. Ten minutes in missions 1 and 2, eight in the others. Armed men are in the open 99%, 100% and 95% of the time in missions 1, 2 and 3.
+while a missile needs the locked target. Armed men are in the open 99%, 100% and 95% of the time in missions 1, 2 and 3.
 My spoken reports (ARMED MAN 180 M UP RIGHT) are gone: the areas say it better.
 
 **Guard against being closed by the phone (`tests/play.mjs fall`):** the record `pid.run` names every step; an unfinished start is followed by a light one (quality `safe`), after two

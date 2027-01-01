@@ -51,6 +51,15 @@ float air1(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
 vec2 shimmer(vec2 uv, vec2 size) { vec2 p = uv * vec2(size.x / size.y, 1.) * 13.; float t = uClock * 2.3; return uv + uShimmer * vec2(air1(p + vec2(t, -t * .7)) + .5 * air1(p * 2.3 - t * 1.7), air1(p + vec2(9. - t * .8, t)) + .5 * air1(p * 2.3 + 40. + t * 1.4)) / size; }
 `
 
+/* Noise of a sensor, in specks two dots wide. The page magnifies our picture to the dots of the screen: noise as fine as our own dots comes out of that as a regular grid, sharp where dots meet and blurred between them */
+const GRAIN = /* glsl */ `
+vec3 grain(vec2 dot_, float t) {
+  vec3 n = vec3(0.);
+  for (int i = 0; i < 9; i++) { vec2 e = vec2(i % 3, i / 3) - 1.; vec3 p = fract(vec3(dot_ + e, t) * vec3(.1031, .1030, .0973)); p += dot(p, p.yxz + 33.33); n += fract((p.xxy + p.yxx) * p.zyx) * (2. - abs(e.x)) * (2. - abs(e.y)); }
+  return n / 16. - .5;
+}
+`
+
 // ------------------------------------------------------------------------------------------------------------ day
 
 const brightShader = /* glsl */ `
@@ -71,9 +80,8 @@ void main() {
   o = vec4(c / 12., 1.);
 }`
 
-const dayShader = SHIMMER + /* glsl */ `
-uniform sampler2D tIn, tGlow, tLocal; uniform vec3 uWhite, uVeil; uniform float uBite, uExposure, uSoft, uSharp, uTime, uNoise, uGlow, uColour, uBlack, uLocal; uniform vec4 uGlare; uniform vec2 uSide;
-float hash(vec3 p) { p = fract(p * vec3(.1031, .1030, .0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
+const dayShader = SHIMMER + GRAIN + /* glsl */ `
+uniform sampler2D tIn, tGlow, tLocal; uniform vec3 uWhite, uVeil; uniform float uBite, uExposure, uSharp, uTime, uNoise, uGlow, uColour, uBlack, uLocal; uniform vec4 uGlare; uniform vec2 uSide;
 /* straight for most of the range, like video; only the last part of the highlights bends over, and very bright things lose their colour */
 vec3 curve(vec3 c) {
   float peak = max(c.r, max(c.g, c.b)), knee = .72;
@@ -91,26 +99,24 @@ float around(vec2 uv) {
 }
 void main() {
   vec2 size = vec2(textureSize(tIn, 0)), px = 1. / size, at = shimmer(uvAt, size), v = uvAt - .5; float corner = dot(v, v) * 2.; corner *= corner; // 1 in the corners: no lens is as sharp there as in the middle
-  vec3 a = texture(tIn, at).rgb, b = vec3(0.), d = vec3(0.);
-  for (int i = 0; i < 4; i++) { vec2 q = vec2(i & 1, i >> 1) * 2. - 1.; b += texture(tIn, at + q * px * (.85 + corner)).rgb; d += texture(tIn, at + vec2((i & 1) == 0 ? q.y : 0., (i & 1) == 0 ? 0. : q.y) * px * 2.1).rgb; }
-  b *= .25; d *= .25;
-  a = max(a - uVeil, 0.); b = max(b - uVeil, 0.); d = max(d - uVeil, 0.);
+  // Between our dots and those of the screen lies no whole number. Four reads a third of a dot away from the place keep fine things equally sharp everywhere, one read would not
+  vec3 a = vec3(0.), b = vec3(0.);
+  for (int i = 0; i < 4; i++) { vec2 q = (vec2(i & 1, i >> 1) * 2. - 1.) * px; a += texture(tIn, at + q * (.36 + .7 * corner)).rgb; b += texture(tIn, at + q * (1.5 + .7 * corner)).rgb; }
+  a = max(a * .25 - uVeil, 0.); b = max(b * .25 - uVeil, 0.);
   // the electronics lift what differs from its surroundings, so that walls in sun and shade stand apart even through two kilometres of air
-  float own = log2(max(dot((b + d) * .5, vec3(.2126, .7152, .0722)), 1e-7)), lift = exp2(clamp(own - log2(max(exp2(around(uvAt)) - dot(uVeil, vec3(.2126, .7152, .0722)), 1e-7)), -2.2, 1.6) * uLocal);
+  float own = log2(max(dot(b, vec3(.2126, .7152, .0722)), 1e-7)), lift = exp2(clamp(own - log2(max(exp2(around(uvAt)) - dot(uVeil, vec3(.2126, .7152, .0722)), 1e-7)), -2.2, 1.6) * uLocal);
   vec3 k = uExposure * uWhite * lift, glow = texture(tGlow, uvAt).rgb * uGlow;
   // light of the sun that strays about in the lens: a warm breath over the side of the picture that looks towards it
   glow += uGlare.rgb * uGlare.a * max(.5 + dot(v, uSide), 0.);
-  vec3 soft = mix(a, b, mix(uSoft, 1., corner)), c = curve((soft + glow) * k), wide = curve(((b + d) * .5 + glow) * k);
+  vec3 c = curve((a + glow) * k), wide = curve((b + glow) * k);
   float edge = dot(c - wide, vec3(.299, .587, .114));
   // a video signal carries colour more coarsely than brightness
   c += ((wide - dot(wide, vec3(.299, .587, .114))) - (c - dot(c, vec3(.299, .587, .114)))) * .65;
   c += clamp(edge * uSharp, -.12, .12);
   c *= 1. - .16 * dot(v, v);
   // grain of the sensor: more in the dark parts when the gain is up, with a little colour
-  vec2 g = floor(gl_FragCoord.xy); float t = fract(uTime * 7.13) * 91.7, l = dot(c, vec3(.3, .6, .1));
-  float n = hash(vec3(g, t)) + hash(vec3(g + 17.3, t)) + .5 * (hash(vec3(g + vec2(1., 0.), t)) + hash(vec3(g + vec2(0., 1.), t))) - 1.5;
-  vec3 tint = vec3(hash(vec3(g, t + 3.)), hash(vec3(g, t + 5.)), hash(vec3(g, t + 9.))) - .5;
-  c += (n + tint * .55) * uNoise * mix(1.25, .6, smoothstep(0., .8, l));
+  vec3 n = grain(floor(gl_FragCoord.xy), fract(uTime * 7.13) * 91.7);
+  c += (n.z * 1.9 + n * .9) * uNoise * mix(1.25, .6, smoothstep(0., .8, dot(c, vec3(.3, .6, .1))));
   o = vec4(c, 1.);
 }`
 
@@ -121,7 +127,7 @@ export class DayCamera {
   private readonly down = new Pass('down', downShader, { tIn: { value: null } })
   private readonly up = new Pass('up', upShader, { tIn: { value: null } }, { blending: THREE.AdditiveBlending, transparent: true })
   private readonly out = new Pass('day', dayShader, {
-    tIn: { value: null }, tGlow: { value: null }, uWhite: { value: new THREE.Vector3(1, 1, 1) }, uBite: { value: 0.36 }, uExposure: { value: 1 }, uSoft: { value: 0.62 }, uSharp: { value: 1.1 }, uVeil: { value: new THREE.Vector3() }, uTime: { value: 0 },
+    tIn: { value: null }, tGlow: { value: null }, uWhite: { value: new THREE.Vector3(1, 1, 1) }, uBite: { value: 0.36 }, uExposure: { value: 1 }, uSharp: { value: 0.55 }, uVeil: { value: new THREE.Vector3() }, uTime: { value: 0 },
     uNoise: { value: 0.012 }, uGlow: { value: 0.05 }, uColour: { value: 1.12 }, uBlack: { value: 0.012 }, uShimmer: { value: 0 }, uClock: { value: 0 }, tLocal: { value: null }, uLocal: { value: 0.2 }, /** colour and strength of stray sunlight, and where in the picture the sun is */ uGlare: { value: new THREE.Vector4() }, uSide: { value: new THREE.Vector2() },
   })
   /** no grain and no stray light, for a picture that has to be small as a file */
@@ -192,7 +198,7 @@ export class DayCamera {
 const SHORT = 512
 const BINS = 64
 
-const detectorShader = /* glsl */ `
+const detectorShader = GRAIN + /* glsl */ `
 uniform sampler2D tIn; uniform float uFrame, uGrain;
 float hash(vec3 p) { p = fract(p * vec3(.1031, .1030, .0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
 void main() {
@@ -200,7 +206,7 @@ void main() {
   vec2 cell = vec2(dFdx(uvAt.x), dFdy(uvAt.y)); float t = 0., w = 0.;
   for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) { float k = exp(-float(x * x + y * y) * .3); t += k * min(texture(tIn, uvAt + vec2(x, y) * .6 * cell).r, 900.); w += k; }
   vec2 g = floor(gl_FragCoord.xy);
-  float n = hash(vec3(g, uFrame)) + hash(vec3(g + 31.7, uFrame)) + hash(vec3(g + 11.1, uFrame)) - 1.5;
+  float n = grain(g, uFrame).x * 3.2;
   float columns = (hash(vec3(g.x, 1.7, 4.)) - .5) * .32 + (hash(vec3(floor(g.x / 2.), 7.7, 9.)) - .5) * .26 + (hash(vec3(g.x, 3.1, floor(uFrame / 9.))) - .5) * .16;
   o = vec4(t / w + uGrain * (n * 1.1 + columns), 0., 0., 1.);
 }`
@@ -209,12 +215,8 @@ uniform sampler2D tIn; uniform vec2 uStep; uniform float uTop;
 void main() { vec2 px = uStep / vec2(textureSize(tIn, 0)); float t = 0., w = 0.; for (int i = -5; i <= 5; i++) { float k = exp(-float(i * i) * .09); t += k * min(texture(tIn, uvAt + px * float(i) * 1.0).r, uTop); w += k; } o = vec4(t / w, 0., 0., 1.); }`
 const thermalShader = SHIMMER + /* glsl */ `
 uniform sampler2D tIn, tWide, tHalo, tCurve; uniform float uLow, uHigh, uDetail, uInvert, uFlash;
-float soft(vec2 uv) { // smooth between the elements of the detector, a little sharper than a plain blend
-  vec2 s = vec2(textureSize(tIn, 0)), p = uv * s - .5, f = fract(p); p = floor(p) + .5;
-  vec2 a = f * f, b = a * f, w0 = (-b + 3. * a - 3. * f + 1.) / 6., w1 = (3. * b - 6. * a + 4.) / 6., w2 = (-3. * b + 3. * a + 3. * f + 1.) / 6., w3 = b / 6.;
-  vec2 g0 = w0 + w1, g1 = w2 + w3, h0 = (w1 / g0 - 1. + p) / s, h1 = (w3 / g1 + 1. + p) / s;
-  float spline = g0.y * (g0.x * texture(tIn, h0).r + g1.x * texture(tIn, vec2(h1.x, h0.y)).r) + g1.y * (g0.x * texture(tIn, vec2(h0.x, h1.y)).r + g1.x * texture(tIn, h1).r);
-  return mix(texture(tIn, uv).r, spline, .35);
+float soft(vec2 uv) { // the same four reads as in the day camera: the elements of the detector must not come out as a grid
+  float t = 0.; for (int i = 0; i < 4; i++) t += texture(tIn, uv + (vec2(i & 1, i >> 1) * 2. - 1.) * .36 / vec2(textureSize(tIn, 0))).r; return t * .25;
 }
 void main() {
   vec2 at = shimmer(uvAt, vec2(textureSize(tIn, 0)) * 2.); float t = soft(at), wide = texture(tWide, at).r, halo = texture(tHalo, at).r, range = uHigh - uLow;

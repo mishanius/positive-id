@@ -137,20 +137,23 @@ export class Sight {
   note(text: string): void { this.own = { text, tone: 'info', age: 0 } }
 
   /** Words and colours, a few times a second. */
-  words(s: HudState, close: boolean): void {
+  words(s: HudState, close: boolean, away: boolean): void {
     flag(this.root, 'is-flying', s.missiles.inFlight)
     flag(this.root, 'is-lit', s.laser.on)
     flag(this.root, 'is-dark', s.laser.blocked)
     flag(this.root, 'is-sure', !!s.confirmed)
     const held = s.lock.state === 'locked' || s.lock.state === 'blocked'
     flag(this.root, 'is-close', close)
-    if (s.laser.on) put(this.laser, s.laser.blocked ? 'LASER BLOCKED' : held ? 'THE LASER FOLLOWS HIM. WAIT.' : 'KEEP THE CROSS ON HIM.')
+    // nobody is told to wait while somebody walks in, and a laser that was moved away has nobody under it
+    const line = !s.laser.on || s.steered || close ? '' : s.laser.blocked ? 'LASER BLOCKED' : held ? 'THE LASER FOLLOWS HIM. WAIT.' : 'KEEP THE CROSS ON HIM.'
+    if (line) put(this.laser, line)
+    flag(this.root, 'has-line', !!line)
     if (this.own && (this.own.age += 0.05) > 2) this.own = null
     const m = this.own ?? s.messages.reduce<HudState['messages'][number] | null>((a, b) => (!a || b.age < a.age ? b : a), null)
     // the confirmation has its own place at the cross
     const news = !!m && m.age < 1.8 + m.text.length * 0.05 && m.text.toUpperCase() !== 'WEAPON CONFIRMED'
     // somebody in the danger area matters more than a word that has been there for a second
-    const text = close && !(news && m.age < 1) ? 'SOMEBODY IS CLOSE' : news ? m.text : '', tone = text === 'SOMEBODY IS CLOSE' ? 'warn' : m?.tone ?? 'info'
+    const care = close && !(news && m.age < 1), text = care ? (away ? 'UNARMED PERSON WALKS IN' : 'SOMEBODY IS CLOSE') : news ? m.text : '', tone = care ? 'warn' : m?.tone ?? 'info'
     if (text) { put(this.message, text); if (this.message.dataset.tone !== tone) this.message.dataset.tone = tone }
     flag(this.message, 'show', !!text)
   }

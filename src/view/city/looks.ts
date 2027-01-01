@@ -14,20 +14,20 @@ export interface Look {
   /** number of the shutters' colour in SHUTTERS (design.ts) */
   shutters?: number
   ground?: 'wall' | 'lobby' | 'shops' | 'flats' | 'columns'
-  /** round arches along the street, or on every floor */
-  arches?: 'street' | 'all'
+  /** something special: round arches along the street or on every floor; the towers of towers.ts; ribs of stone; balconies only to the east and west */
+  front?: 'arcade' | 'arches' | 'glass' | 'turn' | 'waves' | 'steps' | 'lean' | 'ribs' | 'sides'
 }
 export const LOOK_BYTES = 20
 /** 0 is always: nobody knows */
 const WORDS = {
-  balconies: ['', 'none', 'full', 'middle', 'sides'], rail: ['', 'glass', 'solid', 'bars'], closed: ['', 'none', 'some', 'most'], frames: ['', 'white', 'brown', 'dark', 'silver'], ground: ['', 'wall', 'lobby', 'shops', 'flats', 'columns'], arches: ['', 'street', 'all'],
+  balconies: ['', 'none', 'full', 'middle', 'sides'], rail: ['', 'glass', 'solid', 'bars'], closed: ['', 'none', 'some', 'most'], frames: ['', 'white', 'brown', 'dark', 'silver'], ground: ['', 'wall', 'lobby', 'shops', 'flats', 'columns'], front: ['', 'arcade', 'arches', 'glass', 'turn', 'waves', 'steps', 'lean', 'ribs', 'sides'],
 } as const
 
 export function writeLook(l: Look, out: Uint8Array, at: number): void {
   const rgb = (c: RGB | undefined, k: number): void => { if (c) { out[at + k] = 1; for (let i = 0; i < 3; i++) out[at + k + 1 + i] = Math.round(Math.min(1, Math.max(0, c[i]!)) * 255) } }
   rgb(l.wall, 0); rgb(l.second, 4); rgb(l.roof, 8)
   out[at + 12] = l.stone === undefined ? 0 : l.stone + 1; out[at + 13] = l.shutters === undefined ? 0 : l.shutters + 1
-  ;(['balconies', 'rail', 'closed', 'frames', 'ground', 'arches'] as const).forEach((k, i) => { out[at + 14 + i] = Math.max(0, (WORDS[k] as readonly string[]).indexOf(l[k] ?? '')) })
+  ;(['balconies', 'rail', 'closed', 'frames', 'ground', 'front'] as const).forEach((k, i) => { out[at + 14 + i] = Math.max(0, (WORDS[k] as readonly string[]).indexOf(l[k] ?? '')) })
 }
 
 export function readLook(b: Uint8Array, at: number): Look {
@@ -35,6 +35,6 @@ export function readLook(b: Uint8Array, at: number): Look {
   l.wall = rgb(0); l.second = rgb(4); l.roof = rgb(8)
   if (b[at + 12]) l.stone = b[at + 12]! - 1
   if (b[at + 13]) l.shutters = b[at + 13]! - 1
-  ;(['balconies', 'rail', 'closed', 'frames', 'ground', 'arches'] as const).forEach((k, i) => { const w = WORDS[k][b[at + 14 + i]!]; if (w) (l as Record<string, string>)[k] = w })
+  ;(['balconies', 'rail', 'closed', 'frames', 'ground', 'front'] as const).forEach((k, i) => { const w = WORDS[k][b[at + 14 + i]!]; if (w) (l as Record<string, string>)[k] = w })
   return l
 }

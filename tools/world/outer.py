@@ -22,7 +22,7 @@ MOST_CARS = 3000
 class Belt(Layout):
     def __init__(self, layout: Layout, houses: list):
         self.net = net = layout.wide
-        self.water, self.lake = layout.water, layout.lake
+        self.water, self.lake, self.piers = layout.water, layout.lake, layout.piers
         mine = [h for h in houses if not h.near and math.hypot(h.centre.x, h.centre.y) < RING + 60]
         self.houses = mine
         # houses on the line belong to the square, but nothing may grow or park in them out here either
@@ -80,6 +80,7 @@ class Belt(Layout):
         easy = lambda s, t=0.4: s.simplify(t)
         green = union([m for m in polygons(self.islands) if self.is_green(m)])
         return [
+            ('plaza', self.piers),
             ('water', self.water),
             ('asphalt', easy(self.asphalt, 0.25)),
             ('lake', easy(self.lake, 1.0)),

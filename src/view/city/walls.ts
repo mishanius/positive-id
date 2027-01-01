@@ -4,14 +4,14 @@
  */
 import type * as THREE from 'three'
 import { surfaceMaterial } from '../surface.ts'
-import { define, ROOF, RULER, SIDES } from './farHouses.ts'
+import { CURTAIN, define, ROOF, RULER, SIDES } from './farHouses.ts'
 import { MAT, UNPACK } from './mesh.ts'
 import { HASH } from './rand.ts'
 import { TEXTURES } from './textures.ts'
 
 const HEAD = /* glsl */ `
 flat varying vec4 vMat; varying vec4 vExt;
-${define(MAT)}${SIDES}${HASH}${TEXTURES}${RULER}${ROOF}
+${define(MAT)}${SIDES}${HASH}${TEXTURES}${RULER}${ROOF}${CURTAIN}
 float luminance3(vec3 c) { return dot(c, vec3(.2126, .7152, .0722)); }
 /* roller shutter: 1 = the slat, less = the slit between two */
 float cSlats(float y, float step) {
@@ -223,7 +223,8 @@ const SURFACE = /* glsl */ `
   vec3 paint = cPaint(vColor.rgb); float dirt = vColor.a;
   bool strip = m == M_FACADE; int code = int(vMat.y + .5);
   if (!strip) { s.ao = vExt.x; T(s.heat = vExt.y * 16.;) }
-  if (strip || m == M_PLASTER || m == M_STONE || m == M_CONCRETE || m == M_SHEET) {
+  if (m == M_CURTAIN) { q = vec2(vUv.x, vWorld.y - .15); cPx = max(abs(dFdx(q)) + abs(dFdy(q)), vec2(1e-4)); cCurtain(s, q, vExt.z * 8., floor(vExt.w * 64. + .5), paint, cT, normalize(cameraPosition - vWorld)); }
+  else if (strip || m == M_PLASTER || m == M_STONE || m == M_CONCRETE || m == M_SHEET) {
     int skin = strip ? code >> 6 : m == M_STONE ? 1 : m == M_CONCRETE ? 2 : m == M_SHEET ? 3 : 0, kind = code & 15, habits = int(vUv.x + 128.001);
     // a strip of simple.ts: the opening and all habits come with the corners
     float wide = vColor.a * 8., level = floor(vUv.y + 1e-4); vec2 at = vec2((vUv.x + 128. - float(habits)) * 2. * wide, (vUv.y - level) * 3.05); vec4 hole = vExt * vec4(wide, 3.05, wide, 3.05);

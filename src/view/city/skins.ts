@@ -16,7 +16,7 @@ export interface Skins {
   /** what several materials read: the photographed surfaces, the picture of noise */
   common: Record<string, THREE.IUniform>
   /** what only the painter of the ground reads: maps of what is near every point */
-  maps: Record<'cNear' | 'cLine' | 'cZone' | 'cBelt' | 'cMap' | 'cShore', THREE.IUniform>
+  maps: Record<'cNear' | 'cLine' | 'cZone' | 'cBelt' | 'cMap' | 'cShore' | 'cTint' | 'cTintFar' | 'cTintAt', THREE.IUniform>
   /** houses from far away, and what throws every shadow; houses from near by */
   far: ReturnType<typeof farMaterial>
   near: ReturnType<typeof wallMaterial>
@@ -35,7 +35,7 @@ export function skins(phone: boolean): Skins {
   const all = (v: number[], srgb: boolean): THREE.DataArrayTexture => { const t = new THREE.DataArrayTexture(Uint8Array.from({ length: LAYERS.length * 4 }, (_, i) => v[i & 3]!), 1, 1, LAYERS.length); if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.needsUpdate = true; return t }
   const line = new THREE.DataTexture(new Float32Array(4), 1, 1, THREE.RGBAFormat, THREE.FloatType); line.needsUpdate = true
   const common = { cColour: { value: all([188, 188, 188, 128], true) }, ...(phone ? {} : { cBump: { value: all([128, 128, 220, 255], false) } }), cClouds: { value: grey([128, 128, 128, 128]) }, cSize: { value: LAYERS.map(() => 2) } }
-  const maps = { cNear: { value: grey([0, 0, 0, 0]) }, cLine: { value: line }, cZone: { value: grey([0, 0, 0, 0]) }, cBelt: { value: grey([0, 0, 0, 0]) }, cMap: { value: new THREE.Vector4(0, 0, 0, 0) }, cShore: { value: new Float32Array(65) } }
+  const maps = { cNear: { value: grey([0, 0, 0, 0]) }, cLine: { value: line }, cZone: { value: grey([0, 0, 0, 0]) }, cBelt: { value: grey([0, 0, 0, 0]) }, cMap: { value: new THREE.Vector4(0, 0, 0, 0) }, cShore: { value: new Float32Array(65) }, cTint: { value: grey([100, 100, 100, 255]) }, cTintFar: { value: grey([100, 100, 100, 255]) }, cTintAt: { value: [new THREE.Vector4(), new THREE.Vector4()] } }
   const bake = bakeMaterial({ ...common, ...maps }, phone)
   announce?.(bake)
   return (made = { phone, common, maps, far: farMaterial(common), near: wallMaterial(common, phone), pages: new Pages(phone), bake })

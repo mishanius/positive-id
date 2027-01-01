@@ -7,8 +7,8 @@ import { Field, PLACE, type Model } from './field.ts'
 import { loadMeshes, loadPicture, once, settled, type Meshes, type Options } from './files.ts'
 
 export interface RoofItem { name: string; x: number; y: number; z: number; heading: number; scale?: number }
-/** `near`: pixels a metre from which a landmark has its near form; the far one is drawn from any distance */
-type Info = Record<string, { size: [number, number, number]; middle: number; radius: number; roof: boolean; near?: number }>
+/** `near`: pixels a metre from which a landmark has its near form, `least`: from which the far one is drawn */
+type Info = Record<string, { size: [number, number, number]; middle: number; radius: number; roof: boolean; near?: number; least?: number }>
 
 /** the houses draw simple roof things themselves below this many pixels a metre (ROOF_ITEMS_FROM in city.ts) */
 const ROOF_FROM = 9
@@ -17,17 +17,19 @@ const BUDGET = { phone: [30_000, 32_000], computer: [60_000, 70_000] } as const
 
 /** by material, in the order of MATTER in tools/models/things.py: roughness, metal, °C gained in full sun, share of the cold sky mirrored */
 const LOOK: [number, number, number, number][] = [
-  [0.42, 0, 9, 0.08], [0.12, 0, 26, 0.1], [0.45, 0.75, 9, 0.3], [0.6, 0, 6, 0.05], [0.6, 0, 6, 0.05], [0.8, 0, 9, 0.04], [0.5, 0, 10, 0.05], [0.9, 0, 11, 0.04],
+  [0.42, 0, 9, 0.08], [0.12, 0, 26, 0.1], [0.45, 0.75, 24, 0.14], [0.6, 0, 6, 0.05], [0.6, 0, 6, 0.05], [0.8, 0, 9, 0.04], [0.5, 0, 10, 0.05], [0.9, 0, 11, 0.04],
   [0.9, 0, 8, 0.03], [0.85, 0, 13, 0.03], [0.2, 0, 6, 0.1], [0.65, 0, 3, 0.04], [0.06, 0, 5, 0.3], [0.35, 0, 8, 0.1], [0.8, 0, 6, 0.04], [0.85, 0.2, 10, 0.05],
 ]
 /** °C above the air whatever the sun does: the fan of an air conditioner, its fins, leaves */
 const WARM = [0.3, 2, 0, 15, 11, 0, 0.3, 0, 0, 0.5, 0, -2.6, -0.5, 0.5, 0, 0]
 /** what the painted parts of a thing have on top of that: the tank of a heater keeps the hot water */
-const PAINT_WARM: Record<string, number> = { solar_heater: 18, solar_heater_double: 18, ac_unit: 7, ac_unit_big: 5 }
+const PAINT_WARM: Record<string, number> = { solar_heater: 18, solar_heater_double: 18, ac_unit: 7, ac_unit_big: 5, lattice_mast_box: 9 }
 /** the changing colours of a thing (linear), picked by chance for each one */
 const OWN: Record<string, [number, number, number][]> = {
   kiosk_awning: [[0.42, 0.05, 0.04], [0.04, 0.12, 0.3], [0.05, 0.22, 0.1], [0.5, 0.32, 0.12], [0.3, 0.29, 0.27]],
   beach_umbrella: [[0.55, 0.05, 0.04], [0.03, 0.16, 0.45], [0.75, 0.45, 0.03], [0.04, 0.32, 0.2], [0.85, 0.83, 0.78]],
+  ac_unit: [[0.95, 0.95, 0.92], [0.84, 0.82, 0.75], [0.74, 0.74, 0.73], [0.9, 0.85, 0.73]], ac_unit_big: [[0.9, 0.9, 0.87], [0.76, 0.75, 0.7], [0.62, 0.63, 0.63], [0.84, 0.79, 0.67], [0.47, 0.48, 0.48]],
+  boat_motor: [[0.02, 0.05, 0.17], [0.03, 0.03, 0.04], [0.9, 0.88, 0.8], [0.05, 0.14, 0.34], [0.5, 0.44, 0.32], [0.95, 0.94, 0.9]], boat_sail: [[0.02, 0.05, 0.17], [0.9, 0.88, 0.8], [0.04, 0.12, 0.32], [0.3, 0.05, 0.05]],
   shade_sail: [[0.62, 0.5, 0.3], [0.06, 0.16, 0.36], [0.6, 0.36, 0.05]], laundry_line: [[0.4, 0.1, 0.12], [0.08, 0.2, 0.42], [0.6, 0.5, 0.25], [0.12, 0.3, 0.2]],
 }
 const SECOND: Record<string, [number, number, number][]> = {
@@ -38,16 +40,16 @@ const SECOND: Record<string, [number, number, number][]> = {
 const TINTS: [number, number, number][] = [[0.8, 0.8, 0.8]], stretch = (list?: [number, number, number][]): [number, number] => (list ? [TINTS.push(...list) - list.length, list.length] : [0, 1])
 const COLOURS = new Map([...new Set([...Object.keys(OWN), ...Object.keys(SECOND)])].map((n) => [n, [...stretch(OWN[n]), ...stretch(SECOND[n])] as const]))
 /** things at most; places in the files are parts of so many metres: a landmark is a thing that stands there four times as large */
-const THINGS = 40, METRES = 16, LARGE = 64
+const THINGS = 52, METRES = 16, LARGE = 64
 
 /** vThing: chance, 1 for a traffic light and -1 for a street lamp, °C of its own; vMatter: a line of LOOK; vCell: which of the sixteen */
 const HEAD = 'varying vec3 vOwn; flat varying vec3 vThing; flat varying vec4 vMatter; flat varying int vCell;'
 const vertexHead = /* glsl */ `
-${PLACE} attribute float aPart; uniform float sfTime; uniform vec4 uLook[16], uColour[${THINGS}]; uniform float uWarm[16]; uniform vec3 uTint[${TINTS.length}], uHabit[${THINGS}];
+${PLACE} attribute float aPart; uniform float sfTime; uniform vec4 uLook[16], uColour[${THINGS}]; uniform float uWarm[16]; uniform vec3 uTint[${TINTS.length}]; uniform vec4 uHabit[${THINGS}];
 ${HEAD}`
 const vertex = /* glsl */ `
-int thing = int(aLook.z + .5), cell = int(aPart + .5); vec3 habit = uHabit[thing]; ivec4 at = ivec4(uColour[thing] + .5);
-P *= ${METRES}.; vOwn = P; P *= aLook.x;
+int thing = int(aLook.z + .5), cell = int(aPart + .5); vec4 habit = uHabit[thing]; ivec4 at = ivec4(uColour[thing] + .5);
+P *= ${METRES}.; vOwn = P; P.y *= 1. + habit.w * floor(fract(aLook.y * 7.) * 3.); P *= aLook.x;
 vCell = cell; vMatter = uLook[cell]; vThing = vec3(aLook.y, habit.z, uWarm[cell] + (cell == 0 ? habit.x : 0.));
 // magenta and cyan stand for the thing's own changing colours
 if (color.r > .9 && color.g < .1 && color.b > .9) vColor.rgb = uTint[at.x + int(aLook.y * 97.) % at.y]; else if (color.r < .1 && color.g > .9 && color.b > .9) vColor.rgb = uTint[at.z + int(aLook.y * 61.) % at.w];
@@ -99,8 +101,8 @@ export class Props {
   private readonly grown: number[] = []
   private readonly atlas: THREE.IUniform<THREE.Texture | null> = { value: null }
   private readonly colour = Array.from({ length: THINGS }, () => new THREE.Vector4(0, 1, 0, 1))
-  /** for each thing: °C of its painted parts, how far its cloth moves, 1 for a traffic light and -1 for a street lamp */
-  private readonly habit = Array.from({ length: THINGS }, () => new THREE.Vector3())
+  /** for each thing: °C of its painted parts, how far its cloth moves, 1 for a traffic light and -1 for a street lamp, how much each of two larger sizes is higher */
+  private readonly habit = Array.from({ length: THINGS }, () => new THREE.Vector4())
   private readonly wear: ReturnType<typeof surfaceMaterial>
 
   private static ready: Props | null = null
@@ -140,8 +142,8 @@ export class Props {
   }
 
   private model(name: string, i: Info[string], shapes: Meshes<Info>['shapes'], grown: number): void {
-    const id = this.models.length, tall = Math.max(...i.size), from = i.near ? [i.near, 0] : i.roof ? [28, ROOF_FROM] : [THREE.MathUtils.clamp(60 / tall, 9, 42), name === 'bollard' || name === 'sign_post' ? 5 : Math.max(0.9, 3 / tall)]
-    this.colour[id]!.set(...(COLOURS.get(name) ?? [0, 1, 0, 1])); this.habit[id]!.set(PAINT_WARM[name] ?? 0, name === 'laundry_line' ? 0.05 : 0, name === 'traffic_light' ? 1 : name === 'street_lamp' ? -1 : 0)
+    const id = this.models.length, tall = Math.max(...i.size), from = i.near ? [i.near, i.least ?? 0] : i.roof ? [28, ROOF_FROM] : [THREE.MathUtils.clamp(60 / tall, 9, 42), name === 'bollard' || name === 'sign_post' ? 5 : Math.max(0.9, 3 / tall)]
+    this.colour[id]!.set(...(COLOURS.get(name) ?? [0, 1, 0, 1])); this.habit[id]!.set(PAINT_WARM[name] ?? 0, name === 'laundry_line' ? 0.05 : 0, name === 'traffic_light' ? 1 : name === 'street_lamp' ? -1 : 0, name === 'ac_unit_big' ? 0.2 : 0)
     if (id >= THINGS) throw new Error(`${name}: more things than the shader holds`)
     this.index.set(name, id); this.grown.push(grown)
     this.models.push({ levels: [...[0, 1].map((level) => ({ geometry: shapes[`${name}/${level}`]!, ...this.wear })), null], from, middle: i.middle / grown, radius: i.radius / grown })
@@ -154,7 +156,9 @@ export class Props {
     for (let i = 0; i < items.length; i++) {
       const t = items[i]!, model = this.index.get(t.name)
       if (model === undefined) continue
-      things[o] = t.x; things[o + 1] = t.y; things[o + 2] = t.z; things[o + 3] = t.heading; things[o + 4] = (t.scale ?? 1) * this.grown[model]!; things[o + 5] = ((first + i) * step) % 1; things[o + 6] = model; o += 8
+      const chance = ((first + i) * step) % 1
+      // no two boats are of the same length
+      things[o] = t.x; things[o + 1] = t.y; things[o + 2] = t.z; things[o + 3] = t.heading; things[o + 4] = (t.scale ?? (t.name.startsWith('boat') ? 0.84 + 0.3 * chance : 1)) * this.grown[model]!; things[o + 5] = chance; things[o + 6] = model; o += 8
     }
     this.fields[field]!.add(things.subarray(0, o))
   }

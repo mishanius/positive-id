@@ -259,9 +259,11 @@ float sfGrit(vec3 P) {
 }
 
 /* sun, rain and dust: no two spots of a city have quite the same tone, and what stands upright is streaked downwards */
-vec3 sfWeather(vec3 P) {
+vec3 sfWeather(vec3 P, vec3 c) {
   float wide = sfNoise(P.xz * .043 + 3.7), near = sfNoise(P * mix(vec3(.33), vec3(1.15, .07, 1.15), smoothstep(.7, .3, abs(vNormal.y))) + 7.9);
-  return (1. + (wide - .5) * .26 + (near - .5) * .3) * mix(vec3(1.045, 1., .93), vec3(.965, 1., 1.05), wide * .6 + near * .4);
+  // grass and earth change their colour from step to step, fresh and dry; grey things and sand much less
+  float lively = .4 + .6 * smoothstep(.25, .42, 1. - min(c.r, min(c.g, c.b)) / max(max(c.r, max(c.g, c.b)), .01)) * smoothstep(.3, .7, abs(vNormal.y));
+  return (1. + (wide - .5) * .26 + (near - .5) * .3) * (1. + (1. - 2. * (wide * .4 + near * .6)) * lively * vec3(.11, 0., -.16));
 }
 #endif
 
@@ -275,15 +277,21 @@ vec4 sfDayLight(Surface s, vec3 V, float sun) {
   float nv = max(dot(N, V), .03), nl = dot(N, L), facing = dot(vNormal, L);
   sun *= sfCloudShade(vWorld);
   vec3 paint = s.albedo * (1. - s.metal), f0 = mix(vec3(.04), s.albedo, s.metal);
+#ifdef SF_CROWN
+  // a crown is darker than its leaves, they shade each other: measured on the same trees in the real picture from above
+  paint *= vec3(.89, .87, .61);
+#endif
 
   // bumps finer than a pixel make a surface rougher, otherwise they glitter
   vec3 dx = dFdx(N), dy = dFdy(N);
   float a2 = s.roughness * s.roughness; a2 = clamp(a2 * a2 + min(.3, .5 * (dot(dx, dx) + dot(dy, dy))), 2e-5, 1.);
 
   vec3 direct = paint * max(nl, 0.); float shine = 1.;
-#ifdef SF_LEAF
+#ifdef SF_CROWN
   // thousands of leaves shade each other: a crown mirrors much less of the sky than one leaf does, or trees would look grey from above
   shine = .3;
+#endif
+#ifdef SF_LEAF
   direct += paint * s.translucency * (max(-nl, 0.) + .25 * pow(max(dot(-V, L), 0.), 3.));
 #endif
   if (nl > 0.) {
@@ -307,6 +315,10 @@ vec4 sfDayLight(Surface s, vec3 V, float sun) {
     mirrored += sfReflection(reflect(-V, vNormal), .06 + .5 * dull) * coat * s.ao;
     if (facing > 0.) direct += vec3(coat * min(sfPeak(3e-5 + .02 * dull * dull, max(dot(vNormal, H), 0.)) * .25, 300.));
   }
+#endif
+#ifdef SF_CROWN
+  // Into a crown the light of the sky comes only from leaf to leaf, and each of them keeps the blue. Without this trees are blue green; on real pictures of the same place they are not
+  sky *= vec3(1.06, 1., .64); mirrored *= vec3(1.05, 1., .7);
 #endif
   vec3 colour = direct * sfSunColor * sun + mirrored + s.emission;
   float clear = exp(-sfAirMass(vWorld));
@@ -424,7 +436,7 @@ ${heat ? /* glsl */ `
   float sfSun = sfFaces ? sfSunlight(vWorld, vNormal) : 0.;
 #endif
 #ifndef SF_MOVES
-  s.albedo *= sfWeather(vWorld) * (.75 + .5 * sfGrit(vWorld));
+  s.albedo *= sfWeather(vWorld, s.albedo) * (.75 + .5 * sfGrit(vWorld));
 #endif
   sfOut = sfDayLight(s, V, sfSun);
 #ifdef SF_CUTOUT
@@ -487,6 +499,8 @@ export function surfaceMaterial(spec: SurfaceSpec): { material: THREE.ShaderMate
   const words = spec.surface + (spec.fragmentHead ?? '')
   if (words.includes('clearcoat')) defines.SF_COAT = 1
   if (words.includes('translucency')) defines.SF_LEAF = 1
+  // cloth and plants on a balcony let light through too, but a house is no tree
+  if (/trees$/.test(spec.name)) defines.SF_CROWN = 1
   const uniforms = { ...shared, ...spec.uniforms }, vertex = vertexShader(spec)
   const make = (name: string, fragment: string) =>
     new THREE.RawShaderMaterial({ name, defines: { ...defines }, uniforms, vertexShader: vertex, fragmentShader: fragment, glslVersion: THREE.GLSL3, side: spec.doubleSided ? THREE.DoubleSide : THREE.FrontSide, toneMapped: false })

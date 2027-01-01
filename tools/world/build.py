@@ -31,7 +31,7 @@ import walks
 from geo import BELT, CLOSE, HALF, HERE, NEAR, ORIGIN, REACH, RING, ROUND, heading, polygons, union
 from places import NAMES, OWN, READY, landmarks
 
-MOST_CARS = 1900     # places for parked cars in the square; more stand around it
+MOST_CARS = 2300     # places for parked cars in the square, 1,800 of them taken at the start; more stand around it
 OUT = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else HERE.parent.parent / 'public' / 'world'
 
 
@@ -56,7 +56,7 @@ def main() -> None:
     people = walks.Walks(plan, union([plan.pavement, plan.plaza, plan.path]))
     # every way through a yard or a park is a path, not only those on the map
     ways = [LineString([people.nodes[a], people.nodes[b]]) for a, b, kind in people.edges if kind == walks.PATH]
-    plan.door_paths = union([p.buffer(0.95, cap_style='square') for p in people.door_paths] + [w.buffer(0.7, quad_segs=2) for w in ways])
+    plan.door_paths = union([p.buffer(0.95, cap_style='square') for p in people.door_paths] + [w.buffer(0.7, quad_segs=2) for w in ways]).difference(plan.beach)     # none on the sand
     say(f'{len(people.nodes)} walk nodes, {len(people.edges)} edges, {people.share:.1%} of all in one piece, {len(people.doors)} doors, {people.no_way} without a way')
     green = things.Things(plan, people)
     say(f'{len(green.trees)} trees (in the square: {dict(green.tally)}), {len(green.props)} props')
@@ -106,7 +106,7 @@ def main() -> None:
         'trees': [[round(x, 2), round(-y, 2), *more] for x, y, *more in green.trees]
         + [[round(x, 1), round(-y, 1), *more] for x, y, *more in wood.trees], 'species': things.SPECIES,
         'props': [[n, x, round(-y, 2), h] for n, x, y, h in green.props]
-        + [['street_lamp', round(x, 1), round(-y, 1), round(heading(*d), 2)] for x, y, d in outer.lamps(belt)] + landmarks(),
+        + [['street_lamp', round(x, 1), round(-y, 1), round(heading(*d), 2)] for x, y, d in outer.lamps(belt)] + landmarks(houses),
         'parking': [[round(b.x, 2), round(-b.y, 2), round(heading(b.dx, b.dy), 3), k] for k, b in parking.by_importance(bays, MOST_CARS)]
         + [[round(b.x, 1), round(-b.y, 1), round(heading(b.dx, b.dy), 2), k] for k, b in belt.cars(way, taken)]
         + [[round(b.x, 1), round(-b.y, 1), round(heading(b.dx, b.dy), 2), 10] for b in buses],

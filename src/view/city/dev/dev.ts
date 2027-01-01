@@ -58,6 +58,22 @@ async function main(): Promise<void> {
     finish()
     return { first, ms: Math.round((performance.now() - again) / (pictures - 1)), pictures, heaviest, ...view.stats(), settled: city.settled, gl: gl.getError(), errors: errors.splice(0) }
   }
+  /** what the triangles of a picture are spent on: for every material, in the picture and in the passes before it (shadow) */
+  const heavy = async (s: Partial<Shot>): Promise<object> => {
+    await shot(s)
+    const info = view.renderer.info.render, sum: Record<string, [triangles: number, draws: number]> = {}, back: (() => void)[] = []
+    view.scene.traverse((o) => {
+      const m = o as THREE.Mesh
+      if (!m.isMesh) return
+      const before = m.onBeforeRender, after = m.onAfterRender
+      let at = 0
+      m.onBeforeRender = function (...a) { before.apply(this, a); at = info.triangles }
+      m.onAfterRender = function (...a) { after.apply(this, a); const name = `${(m.material as THREE.Material).name || '?'}${(a[2] as THREE.PerspectiveCamera).isPerspectiveCamera ? '' : ' (flat)'}`, q = (sum[name] ??= [0, 0]); q[0] += info.triangles - at; q[1]++ }
+      back.push(() => { m.onBeforeRender = before; m.onAfterRender = after })
+    })
+    const all = await shot(s); for (const b of back) b()
+    return { all, sum: Object.fromEntries(Object.entries(sum).sort((a, b) => b[1][0] - a[1][0]).slice(0, 14)) }
+  }
   /** milliseconds of a picture with and without the city, the same view again and again */
   const bench = async (s: Partial<Shot>): Promise<object> => {
     const out: Record<string, number> = {}
@@ -112,6 +128,6 @@ async function main(): Promise<void> {
   }
   // what tools that play the game expect of a page
   Object.assign(window, { __pid: { ready: Promise.resolve(), stats: () => view.stats(), state: () => ({ phase: 'test page' }), picture: () => Promise.resolve() } })
-  Object.assign(window, { builds, shot, bench, over, send, plan, view, city, result: { marks, settled: city.settled } })
+  Object.assign(window, { builds, shot, heavy, bench, over, send, plan, view, city, result: { marks, settled: city.settled } })
 }
 main().catch((e: Error) => Object.assign(window, { result: { failed: e.stack } }))

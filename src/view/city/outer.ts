@@ -8,7 +8,7 @@ import type { Look } from './looks.ts'
 import { Frame, MAT, type MeshWriter, type RGB } from './mesh.ts'
 import { boxAround, clean, edgeDistance, inside, mainAxis, triangulate } from './poly.ts'
 import { hash, part, Rand } from './rand.ts'
-import { rectangles, slope, SLOPE, sound } from './roof.ts'
+import { slope, SLOPE, sound, southSlope, tiledParts } from './roof.ts'
 import { KIND } from './simple.ts'
 
 /** a dark plate that looks south, and a white tank behind its upper edge */
@@ -70,16 +70,26 @@ export function outer(w: MeshWriter, t: MeshWriter, b: Building, index: number, 
   w.calm()
   const top = steps[steps.length - 1]!.p, o = boxAround(top, axis)
   if (tiled) {
-    const clay = s.top, parts = rectangles(p, axis) ?? [boxAround(p, axis)]
-    for (const q of parts) for (const m of [w, t]) {
-      const long = q.a >= q.b, ang = long ? axis : axis + Math.PI / 2, a = Math.max(q.a, q.b) + 0.45, e = Math.min(q.a, q.b) + 0.45, h = e * SLOPE, ridge = a - e, f = new Frame(m, q.x, q.z, Math.cos(ang), Math.sin(ang), deck)
-      m.paint(MAT.tiles, clay, 0, seed); m.dirt = 0.2
-      slope(f, [-a, 0, e], [a, 0, e], [ridge, h, 0], [-ridge, h, 0]); slope(f, [a, 0, -e], [-a, 0, -e], [-ridge, h, 0], [ridge, h, 0]); slope(f, [a, 0, e], [a, 0, -e], [ridge, h, 0]); slope(f, [-a, 0, -e], [-a, 0, e], [-ridge, h, 0])
-      m.dirt = 0
+    const clay = s.top, { rects } = tiledParts(p, seed)
+    for (const q of rects) {
+      const long = q.a >= q.b, ang = long ? axis : axis + Math.PI / 2, a0 = Math.max(q.a, q.b), e0 = Math.min(q.a, q.b)
+      if (q.kind === 'flat') {
+        // a terrace behind a low wall
+        const f = new Frame(w, q.x, q.z, Math.cos(ang), Math.sin(ang), deck)
+        w.calm(); w.paint(MAT.deck, [0.72, 0.7, 0.66], 0, seed); f.top(-a0, a0, -e0, e0, 0.05); w.paint(MAT.plaster, s.wall, 1, seed); w.dirt = 0.4
+        f.front(-a0, 0, a0, 0.88, e0); f.back(-a0, 0, a0, 0.88, -e0); f.left(-a0, -e0, e0, 0, 0.88); f.right(a0, -e0, e0, 0, 0.88); f.back(-a0, 0, a0, 0.88, e0 - 0.2); f.front(-a0, 0, a0, 0.88, -e0 + 0.2)
+        continue
+      }
+      for (const m of [w, t]) {
+        const a = a0 + 0.45, e = e0 + 0.45, h = e * SLOPE, ridge = a - e, f = new Frame(m, q.x, q.z, Math.cos(ang), Math.sin(ang), deck)
+        m.calm(); m.paint(MAT.tiles, clay, 0, seed); m.dirt = 0.2
+        slope(f, [-a, 0, e], [a, 0, e], [ridge, h, 0], [-ridge, h, 0]); slope(f, [a, 0, -e], [-a, 0, -e], [-ridge, h, 0], [ridge, h, 0]); slope(f, [a, 0, e], [a, 0, -e], [ridge, h, 0]); slope(f, [-a, 0, -e], [-a, 0, e], [-ridge, h, 0])
+        m.dirt = 0
+      }
+      // nobody here is without a water heater: on the slope that looks south
+      if (e0 > 2 && r.chance(0.8)) { const o = southSlope(q, axis, r.range(-1, 1)); heater(w, new Frame(w, o.x, o.z, Math.cos(o.heading), -Math.sin(o.heading), deck + o.y - 0.2), seed) }
+      w.calm()
     }
-    // nobody here is without one: on the slope that looks south
-    const q = parts[0]!, turn = -(axis - Math.round(axis / (Math.PI / 2)) * (Math.PI / 2)), sx = Math.sin(turn), sz = Math.cos(turn), along = Math.abs(sx * c + sz * k) > 0.7, e = Math.min(q.a, q.b) + 0.45, reach = (along ? q.a : q.b) + 0.45 - e * 0.55
-    if (e > 2.4) { const o = r.range(-0.3, 0.3) * (along ? q.b : q.a); heater(w, new Frame(w, q.x + sx * reach + sz * o, q.z + sz * reach - sx * o, sz, -sx, deck + e * 0.55 * SLOPE - 0.2), seed); w.calm() }
     return
   }
   // a stair head, and what else stands up there

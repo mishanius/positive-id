@@ -110,6 +110,32 @@ check(Math.hypot(close[0][0] - 300, close[0][1] - 100) < 3 && Math.hypot(close[1
 await set({ zoom: 50 }); const still = await tapMap(0.75, 0.5); await set({ zoom: 20 }); const back = await tapMap(0.75, 0.5)
 check(Math.abs(still[0] - 400) < 4 && Math.abs(back[0] - 300) < 6, `it stays close at x50 (${still}) and goes back at x20 (${back})`)
 
+// somebody walks in: the same button steers away, and only as long as that is possible
+const tapFire = async () => { await page.evaluate(() => { window.__calls.length = 0 }); const b = await page.locator('.fire').boundingBox(), text = await page.evaluate(() => document.querySelector('.fire').innerText.replace(/\s+/g, ' ')); await touch('touchStart', [[1, b.x + 40, b.y + 40]]); await page.waitForTimeout(50); await touch('touchEnd', []); await page.waitForTimeout(60); return `${text}: ${(await page.evaluate(() => window.__calls)).join()}` }
+const buttons = []
+await page.evaluate(() => window.__show('locked')); await page.waitForTimeout(150); buttons.push(await tapFire())
+await page.evaluate(() => window.__show('steer')); await page.waitForTimeout(150); buttons.push(await tapFire())
+buttons.push(await page.evaluate(() => document.querySelector('.fire').innerText.replace(/\s+/g, ' ')))
+await page.evaluate(() => window.__show('steered')); await page.waitForTimeout(150); buttons.push(await tapFire())
+check(buttons.join(' | ') === 'FIRE 8 LEFT: fire() | STEER AWAY: steer() | 6 SEC | 4 SEC: fire()', `the large button: ${buttons.join(' | ')}`)
+
+// nobody to be seen: a word and the flight buttons; it goes, and does not come back at once
+const lines = () => page.evaluate(() => [...document.querySelectorAll('.hints p')].filter((p) => !p.classList.contains('done')).map((p) => p.querySelector('b').textContent))
+const begin = async (o) => { await page.evaluate(() => window.__show('brief')); await page.waitForTimeout(60); await page.evaluate((q) => { window.__show('start'); window.__set({ fov: 1, zoom: 50, ...q }) }, o); await page.waitForTimeout(300) }
+await page.evaluate(() => { const s = JSON.parse(localStorage.getItem('positive-id')); s.steps = ['zoom', 'lock', 'fire', 'area', 'look']; localStorage.setItem('positive-id', JSON.stringify(s)) })
+await page.goto(page.url().replace(/&keep=1/, '') + '&keep=1'); await page.waitForTimeout(800)
+await begin({}); const quiet0 = [(await lines()).join(), await fly()]
+await set({ nobody: true }); const now0 = [(await lines()).join(), await fly()]
+await page.waitForTimeout(3600); await set({ nobody: false }); const gone = (await lines()).join(); await set({ nobody: true }); const again = (await lines()).join()
+check(quiet0.join() === ',hidden' && now0.join() === 'NOBODY? FLY ROUND, OR WAIT,visible' && gone === '' && again === '', `nobody in sight: before "${quiet0}", then "${now0}", later "${gone}", again at once "${again}"`)
+
+// once only: in the dust until the heat camera is chosen, on market day until the radio has confirmed a weapon
+const mission = (number) => ({ mission: { number, name: '', brief: '', timeLeft: 300 } })
+await begin(mission(5)); const dust = [(await lines())[0], await page.evaluate(() => getComputedStyle(document.querySelector('.film button:nth-child(2)')).outlineStyle)]; await set({ mode: 'whot' }); dust.push((await lines()).join()); await begin({ ...mission(5), mode: 'day' }); dust.push((await lines()).join())
+check(dust.join('|') === 'DUST: WARM PEOPLE SHINE IN WHITE HOT|solid||', `dust: ${dust.join(' | ')}`)
+await begin(mission(3)); const market = [(await lines())[0]]; await set({ confirmed: true }); market.push((await lines()).join()); await begin(mission(3)); market.push((await lines()).join())
+check(market.join('|') === 'HOLD THE CROSS ON HIM: THE RADIO TELLS YOU IF IT IS A WEAPON||', `market day: ${market.join(' | ')}`)
+
 // the name of the place under the cross, and nothing where there is none
 const place = () => page.evaluate(() => { const p = document.querySelector('.place'); return p.classList.contains('show') ? p.textContent : '' }), at = async (x, z) => { await set({ footprint: [x - 10, z - 10, x + 10, z - 10, x + 10, z + 10, x - 10, z + 10] }); return place() }
 const names = [await at(30, 140), await at(118, 62), await at(0, -400), await at(-430, 40)]

@@ -45,6 +45,8 @@ export interface HudActions {
   /** the second of two quick taps at the same place, instead of a second lock(): closer to where the first one was */
   twice?(): void
   fire(): void
+  /** somebody has walked into the ring while the missile flies: the laser goes to the nearest ground without people */
+  steer?(): void
   mode(m: SensorMode): void
   /** held buttons: 1 or -1 while the finger is down, 0 when it is lifted */
   circle(direction: -1 | 0 | 1): void
@@ -78,12 +80,14 @@ export class Hud {
   private air = { x: 74, y: 250 }
   /** seconds for which the warning about somebody in the ring still stands */
   private care = 0
+  /** when the player last steered a laser away */
+  private sent = -9999
   private before = { killed: 0, flying: false, locked: false }
 
   constructor(private root: HTMLElement, private on: HudActions) {
     this.settings = this.store.settings
     const circle = on.circle
-    this.panel = new Panel({ ...on, circle: (d) => { if (d) this.hints.done('fly'); circle(d) } }, () => this.stop())
+    this.panel = new Panel({ ...on, circle: (d) => { if (d) { this.hints.done('fly'); this.hints.followed() } circle(d) }, steer: () => { this.sent = performance.now(); on.steer?.() } }, () => this.stop())
     const whole = (then: () => void): void => { this.whole(); then() }
     this.menu = new Menu({ ...on, start: (n) => whole(() => on.start(n)), resume: () => whole(() => on.resume()) }, this.store, () => this.touch)
     this.play = el('div.play', this.shade, this.map.root, this.map.place, this.panel.root, this.hints.root, this.sight.root)
@@ -132,11 +136,16 @@ export class Hud {
     // who walks along the edge of the ring must not make the warning flicker
     this.care = s.danger?.unarmed ? 0.8 : s.danger ? Math.max(0, this.care - 0.05) : 0
     if ((s.lock.state === 'blocked' || s.laser.blocked) && !this.store.learned('blocked')) { this.store.learn('blocked'); this.hints.fly() }
-    this.sight.words(s, this.care > 0)
-    this.panel.update(s, near, this.store.learned('blocked'), this.care > 0)
+    // who looks for somebody in vain needs the other side as well
+    if (s.nobody) this.store.learn('blocked')
+    // the laser needs a moment to get away from him: what has been answered is not asked again at once
+    const away = !!s.steer && performance.now() - this.sent > 1500
+    this.sight.words(s, this.care > 0, away)
+    this.panel.update(s, near, this.store.learned('blocked'), this.care > 0, away)
     if (!this.map.moving) this.map.draw(s, look, dt)
     this.sight.point(look, s.lock.state === 'locked' || s.lock.state === 'blocked' || s.missiles.inFlight, this.air)
     this.hints.update(s, look, this.tall(s))
+    this.panel.hot(this.hints.warm)
     this.feel(s)
   }
 
@@ -146,7 +155,7 @@ export class Hud {
     this.phase = s.phase; this.mission = s.mission.number; this.wait = 0
     flag(this.root, 'playing', s.phase === 'playing')
     if (fresh) {
-      this.hints.begin(this.touch, s.armed.left)
+      this.hints.begin(this.touch, s.armed.left, s.mission.number)
       this.before = { killed: s.unarmedKilled, flying: false, locked: false }
     }
     this.menu.show(s)

@@ -86,12 +86,12 @@ export class Cloud {
       const street = r() * 3.1416
       for (let i = 0; i < 150; i++) {
         const a = (i + r()) / 150 * 6.2832, along = Math.cos(a - street) ** 4, v = (6 + 15 * Math.sqrt(r())) * (0.75 + 0.75 * along)
-        this.puff(at.x + Math.cos(a) * 1.5, at.y + 0.25 + r() * 0.4, at.z + Math.sin(a) * 1.5, Math.cos(a) * v, 0.2 + r() * 0.8, Math.sin(a) * v, 0.45 + r() * 0.5, 0.2 + r() * 0.34, 2 + r() * 2.9, 0, 6 + r() * 9, 1.5 + r() * 0.8, 0, 1, 0.06 + r() * 0.2)
+        this.puff(at.x + Math.cos(a) * 1.5, at.y + 0.25 + r() * 0.4, at.z + Math.sin(a) * 1.5, Math.cos(a) * v, 0.6 + 6 * r() * r() * Math.max(0.15, 1 - v / 24), Math.sin(a) * v, 0.5 + r() * 0.6, 0.34 + r() * 0.46, 6 + r() * 6, 0, 5 + r() * 7, 1.5 + r() * 0.8, 0, 1, 0.06 + r() * 0.2 + 0.75 * Math.max(0, 1 - v / 15))
       }
       // the front of it: fast, thin and soon gone
       for (let i = 0; i < 90; i++) {
-        const a = (i + r()) / 90 * 6.2832, along = Math.cos(a - street) ** 4, v = (22 + 20 * r()) * (0.8 + 0.4 * along)
-        this.puff(at.x + Math.cos(a) * 1.5, at.y + 0.3 + r() * 0.3, at.z + Math.sin(a) * 1.5, Math.cos(a) * v, 0.2 + r() * 0.9, Math.sin(a) * v, 0.6 + r() * 0.4, 0.9 + r() * 0.7, 2.6 + r() * 2.3, 0, 1.6 + r() * 2.4, 2 + r() * 0.5, 0, 1, 0.05 + r() * 0.12)
+        const a = (i + r()) / 90 * 6.2832, along = Math.cos(a - street) ** 4, v = (17 + 15 * r()) * (0.8 + 0.4 * along)
+        this.puff(at.x + Math.cos(a) * 1.5, at.y + 0.3 + r() * 0.3, at.z + Math.sin(a) * 1.5, Math.cos(a) * v, 0.5 + r() * 2, Math.sin(a) * v, 0.6 + r() * 0.5, 0.9 + r() * 0.8, 6 + r() * 5, 0, 1.4 + r() * 2.2, 2 + r() * 0.5, 0, 1, 0.05 + r() * 0.12)
       }
       this.spikes(at, dir)
       return
@@ -101,13 +101,13 @@ export class Cloud {
     const lobe = [r() * 6.3, r() * 6.3, 2 + Math.floor(r() * 2)]
     for (let i = 0; i < 84; i++) {
       const [x, y, z] = dir(1), k = 0.35 + 1.25 * Math.abs(Math.sin(lobe[2]! * Math.atan2(z, x) + lobe[0]!) * Math.cos(3.7 * y + lobe[1]!)), v = (7 + 32 * Math.sqrt(r())) * k, dust = i % 5 > 2
-      this.puff(at.x + n.x * 0.6, at.y + n.y * 0.6 + 0.2, at.z + n.z * 0.6, x * v, y * v, z * v, 0.7 + r() * 0.6, 0.26 + r() * 0.24, 15 + r() * 13, dust ? 0.3 : 0.8 + r() * 0.2, 22 + r() * 16, 6.2 + r() * 2.2, 3.4, 1.9 + r() * 1.7, dust ? 0.15 : 0.95)
+      this.puff(at.x + n.x * 0.6, at.y + n.y * 0.6 + 0.2, at.z + n.z * 0.6, x * v, y * v, z * v, 0.8 + r() * 0.7, 0.26 + r() * 0.24, 24 + r() * 20, dust ? 0.3 : 0.8 + r() * 0.2, 22 + r() * 16, 4.3 + r() * 2, 3.4, 1.15 + r() * 1.6, dust ? 0.6 : 0.95)
     }
     // the slow heavy dust that makes the column: lumps of unequal size, one of them black, all darker where they come out of the ground; the wind tears the side away from it
-    const lumps = Array.from({ length: 6 }, (_, k) => { const [x, y, z] = dir(0.95); return { x, y, z, v: 0.5 + 1.1 * r(), mass: 0.45 + 1.1 * r(), soot: k === 0 ? 0.6 : 0.08 + 0.2 * r() } })
+    const lumps = Array.from({ length: 6 }, (_, k) => { const [x, y, z] = dir(0.95); return { x, y, z, v: 0.5 + 1.1 * r(), mass: 0.45 + 1.1 * r(), soot: k === 0 ? 0.8 : 0.32 + 0.24 * r() } })
     for (let i = 0; i < 90; i++) {
       const l = lumps[i % 6]!, [x, y, z] = dir(0.9), v = (4 + 12 * r()) * l.v, X = x * 0.5 + l.x * 0.7, Y = y * 0.5 + l.y * 0.7, Z = z * 0.5 + l.z * 0.7, lee = Math.max(0, Math.min(1, X * 0.93 + Z * 0.38 + 0.25)), low = r() * r()
-      this.puff(at.x + X * r() * 2, at.y + 0.5 + Y * r() * 2, at.z + Z * r() * 2, X * v * (0.42 + 0.4 * lee), Y * v + (wall ? 2 + 6 * r() : 3 + 10 * (1 - low)), Z * v * (0.42 + 0.4 * lee), 0.8 + r() * (1.1 - 0.5 * lee), 0.18 + r() * 0.24, (32 + r() * 30) * l.mass * (1 - 0.6 * lee), 0.26 * r(), 26 + r() * 20, 1.25 + r() * 0.5, 3.4, 1.3, Math.min(0.9, l.soot + 0.34 * low))
+      this.puff(at.x + X * r() * 2, at.y + 0.5 + Y * r() * 2, at.z + Z * r() * 2, X * v * (0.75 + 0.45 * lee), Y * v + (wall ? 3 + 8 * r() : 4 + 16 * (1 - low)), Z * v * (0.75 + 0.45 * lee), 0.9 + r() * (1.2 - 0.5 * lee), 0.18 + r() * 0.24, (32 + r() * 30) * l.mass * (1 - 0.6 * lee), 0.26 * r(), 26 + r() * 20, 1.25 + r() * 0.5, 4.4, 1.3, Math.min(0.97, l.soot + 0.5 * low))
     }
   }
 
@@ -143,7 +143,7 @@ export class Cloud {
       const s = this.source, put = (what: 'flame' | 'smoke') => {
         const a = this.rnd() * 6.2832, l = 1.4 * this.rnd(), x = s.x + Math.cos(a) * l + this.off.x, z = s.z + Math.sin(a) * l + this.off.z
         if (what === 'flame') this.puff(x, s.y + 0.3, z, 0, 1.2 + this.rnd() * 1.6, 0, 0.32 + this.rnd() * 0.25, 0.5 + this.rnd() * 0.3, 0.5 + 0.6 * this.rnd(), 0.75 + 0.25 * this.rnd(), 1.4 + this.rnd() * 1.4, 1, 5, 1 + this.rnd() * 0.6, 1)
-        else this.puff(x, s.y + 0.6, z, 0, 2.2 + this.rnd() * 1.8, 0, 0.7 + this.rnd() * 0.5, 0.4 + this.rnd() * 0.26, 10 + this.rnd() * 11, 0.16, 9 + this.rnd() * 7, 0.55 + this.rnd() * 0.3, 5.5, 0.35, 0.14 + 0.4 * Math.exp(-t * 0.3) + this.rnd() * 0.24)
+        else this.puff(x, s.y + 0.6, z, 0, 3.6 + this.rnd() * 2.4, 0, 0.7 + this.rnd() * 0.5, 0.4 + this.rnd() * 0.26, 10 + this.rnd() * 11, 0.16, 9 + this.rnd() * 7, 0.5 + this.rnd() * 0.25, 7.5, 0.35, 0.42 + 0.4 * Math.exp(-t * 0.25) + this.rnd() * 0.15)
       }
       if (t < 5) for (this.spawn += dt * 20 * (1 - t / 5); this.spawn > 1; this.spawn--) put('flame')
       for (this.smoulder += dt * 9 * (1 - t / 17); this.smoulder > 1; this.smoulder--) put('smoke')
@@ -172,6 +172,7 @@ export class Cloud {
       }
       p[o + R] = p[o + R]! + (p[o + GROW]! + 5.5 * Math.exp(-age * 6) * (p[o + MASS]! > 5 ? 1 : 0.2)) * dt
       p[o + HEAT] = h * Math.exp(-p[o + COOL]! * dt)
+      if (this.kind !== 'fire') p[o + SOOT] = p[o + SOOT]! * Math.exp(-dt * 0.07)
       this.hottest = Math.max(this.hottest, p[o + HEAT]!)
       const r = p[o + R]!
       this.lowest.x = Math.min(this.lowest.x, p[o + X]! - r); this.lowest.y = Math.min(this.lowest.y, p[o + Y]! - r); this.lowest.z = Math.min(this.lowest.z, p[o + Z]! - r)
@@ -254,7 +255,7 @@ export class Cloud {
         const q = 1 - (((x - u) * cu) ** 2 + ((y - v) * cv) ** 2) / (r * r); if (q > 0) D[y * S + x]! += m * q * q * 1.07
       }
     }
-    const k = this.thickness * 0.5
-    for (let i = 0; i < D.length; i++) this.shade[i] = 255 * (0.12 + 0.88 * Math.exp(-k * D[i]!))
+    const k = this.thickness * (this.kind === 'dust' || this.kind === 'fall' ? 0.4 : 1.1)
+    for (let i = 0; i < D.length; i++) this.shade[i] = 255 * (0.08 + 0.92 * Math.exp(-k * D[i]!))
   }
 }

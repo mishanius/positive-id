@@ -3,6 +3,7 @@ import { isClosed, K, shutterDown, SHUTTERS, shutterTone, type Column, type Desi
 import { Frame, MAT, type MeshWriter, type RGB } from './mesh.ts'
 import { hash, part } from './rand.ts'
 import { roof, yard } from './roof.ts'
+import { drawTower, pool } from './towers.ts'
 
 const DARK: RGB = [0.16, 0.16, 0.17]
 const TILE: RGB = [0.72, 0.67, 0.58]
@@ -21,7 +22,8 @@ export const floorsOf = (floors: number, part: number): [number, number] => (flo
 export function detail(w: MeshWriter, d: Design, part = -1): void {
   const [from, to] = part < 0 ? [0, d.b.floors] : floorsOf(d.b.floors, part)
   w.grime = d.style.grime
-  for (const wall of d.walls) facade(w, d, wall, from, to)
+  if (d.tower) { drawTower(w, d, from, to, false); if (to === d.b.floors) pool(w, d.tower, d.deck) }
+  if (!d.tower?.glass) for (const wall of d.walls) facade(w, d, wall, from, to)
   if (to === d.b.floors) roof(w, d, true)
   if (!from) yard(w, d, 'near')
 }

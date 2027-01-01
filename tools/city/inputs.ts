@@ -19,7 +19,7 @@ export const STEPS = {
   /** houses.bin, ground.bin and ring.bin */
   meshes: {
     how: 'node --experimental-strip-types tools/city/finish.ts',
-    of: (map = MAP) => [`${map}/city.json`, `${map}/ground.bin`, `${map}/facts.json`, SURFACES, ...files('src/view/city', '.ts', 'design layers lines looks mesh outer pieces plots poly rand roof simple'), ...files('tools/city', '.ts', 'finish ground looks tracks write')],
+    of: (map = MAP) => [`${map}/city.json`, `${map}/ground.bin`, `${map}/facts.json`, `${map}/tint.json`, SURFACES, ...files('src/view/city', '.ts', 'design layers lines looks mesh outer pieces plots poly rand roof simple towers'), ...files('tools/city', '.ts', 'edges fields finish ground looks tracks write')],
   },
   /** skins.bin */
   skins: {

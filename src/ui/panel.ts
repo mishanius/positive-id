@@ -38,6 +38,8 @@ export class Panel {
   private rail = 1
   private seen = ''
   private touch = false
+  /** the fire button steers the laser away at the moment */
+  private away = false
 
   constructor(private on: HudActions, pause: () => void) {
     const stop = el('button.pause', bars())
@@ -48,7 +50,7 @@ export class Panel {
     press(left, () => on.circle(-1), () => on.circle(0))
     press(right, () => on.circle(1), () => on.circle(0))
     this.film.forEach((b, i) => press(b, () => on.mode(FILM[i][0])))
-    press(this.fire, () => on.fire())
+    press(this.fire, () => { if (this.away) on.steer?.(); else on.fire() })
     press(this.unlock, () => on.lock())
     this.fire.append(this.ring, this.word, this.left)
     this.lens.append(el('i.rail'), this.thumb)
@@ -82,8 +84,11 @@ export class Panel {
 
   size(touch: boolean): void { this.rail = this.lens.clientHeight - this.thumb.offsetHeight; this.seen = ''; this.touch = touch }
 
-  /** A few times a second. `fly`: the player has met a house in the way, so he has a use for the other side. `close`: somebody would be hit too. */
-  update(s: HudState, near: number, fly: boolean, close: boolean): void {
+  /** The heat camera is what the player needs now. */
+  hot(wanted: boolean): void { flag(this.film[1], 'wanted', wanted) }
+
+  /** A few times a second. `fly`: the player has met a house in the way, so he has a use for the other side. `close`: somebody would be hit too. `away`: the laser can be steered away from him. */
+  update(s: HudState, near: number, fly: boolean, close: boolean, away: boolean): void {
     flag(this.turn, 'show', fly)
     this.near = near
     const at = Math.round((this.want < 0 ? near : this.want) * 500) / 500
@@ -99,13 +104,16 @@ export class Panel {
     this.film.forEach((b, i) => flag(b, 'chosen', FILM[i][0] === s.mode))
 
     const held = s.lock.state === 'locked' || s.lock.state === 'blocked', m = s.missiles
-    flag(this.unlock, 'show', held)
+    // one clear thing to do at a time: letting go would leave the laser on him
+    flag(this.unlock, 'show', held && !away)
     flag(this.fire, 'aimed', held && !m.inFlight && m.left > 0)
     flag(this.fire, 'care', close)
     flag(this.fire, 'flying', m.inFlight)
     flag(this.fire, 'empty', m.left === 0 && !m.inFlight)
-    put(this.word, m.inFlight ? String(Math.ceil(m.tgo)) : 'FIRE')
-    put(this.left, m.inFlight ? 'SEC' : `${m.left} LEFT`)
+    this.away = away
+    flag(this.fire, 'away', away)
+    put(this.word, away ? 'STEER' : m.inFlight ? String(Math.ceil(m.tgo)) : 'FIRE')
+    put(this.left, away ? 'AWAY' : m.inFlight ? 'SEC' : `${m.left} LEFT`)
     this.arcs(m)
     // height, range and place are only atmosphere, and only a large screen has room for it
     if (!this.touch) put(this.air, `${Math.round(s.drone.altitude)} m up   ${Math.round(s.sight.range)} m away   ${s.sight.lat.toFixed(4)} N  ${s.sight.lon.toFixed(4)} E`)

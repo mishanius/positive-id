@@ -38,13 +38,14 @@ export const ROOF_ITEMS_FROM = 9
 const CENTRE = 700
 /**
  * triangles that are kept of the near and of the detailed form, 55 bytes each; milliseconds to build new ones in one picture, usually and after a
- * jump; and how many houses may stand there in their near form and throw its shadow: each is a draw call, the nearest to the cross come first
+ * jump; how many houses may stand there in their near form and throw its shadow: each is a draw call, the nearest to the cross come first; and how many
+ * triangles of detailed houses one picture may hold: a low view through the towers would take in half a district
  */
-const PHONE = { near: 80_000, detailed: 90_000, calm: 7, jump: 24, most: 28, shadows: 12 }, COMPUTER = { near: 500_000, detailed: 900_000, calm: 5, jump: 34, most: 70, shadows: 30 }
+const PHONE = { near: 80_000, detailed: 90_000, calm: 7, jump: 24, most: 28, shadows: 12, rich: 170_000 }, COMPUTER = { near: 500_000, detailed: 900_000, calm: 5, jump: 34, most: 70, shadows: 30, rich: 900_000 }
 
 /** something that was built for the picture and may be put away again */
 interface Built { mesh: Pieces; shadow: Pieces | null; triangles: number; used: number; /** indices without the things on the roof, and with them */ plain: number; whole: number }
-interface House { index: number; /** its far form and its shadow: which piece of which mesh */ far: Pieces; dark: Pieces; piece: number; floors: number; x: number; y: number; z: number; r: number; /** half of the width, without the height */ wide: number; near: Built | null; parts: (Built | null)[]; form: number }
+interface House { index: number; /** its far form and its shadow: which piece of which mesh */ far: Pieces; dark: Pieces; piece: number; floors: number; x: number; y: number; z: number; r: number; /** half of the width, without the height */ wide: number; near: Built | null; parts: (Built | null)[]; form: number; /** triangles of its detailed form in the picture, as far as known */ cost: number }
 
 export class City {
   readonly object = new THREE.Group()
@@ -129,7 +130,7 @@ export class City {
 
   private house(index: number, piece: number, far: Pieces, dark: Pieces, q: { x: number; z: number; r: number }, floors: number, h: number): void {
     const top = h + 9
-    this.houses.push({ index, far, dark, piece, floors, x: q.x, y: top / 2, z: q.z, r: Math.hypot(q.r, top / 2), wide: q.r, near: null, parts: Array(partsOf(floors)).fill(null), form: 0 })
+    this.houses.push({ index, far, dark, piece, floors, x: q.x, y: top / 2, z: q.z, r: Math.hypot(q.r, top / 2), wide: q.r, near: null, parts: Array(partsOf(floors)).fill(null), form: 0, cost: 9000 })
   }
 
   /** what comes while the menu stands: surfaces and ground of the centre, then the city around it */
@@ -215,7 +216,7 @@ export class City {
 
     // the nearest to the cross first; what is not ready is stood in for by the simpler form
     const until = performance.now() + (this.jump ? this.limits.jump : this.limits.calm), waiting: { h: House; part: number; d: number }[] = []
-    const close = this.closest(spot), able = this.site && this.skins.near.material.visible
+    const close = this.closest(spot, eye, pixelsPerMetre), able = this.site && this.skins.near.material.visible
     for (const h of this.houses) {
       const scale = pixelsPerMetre(Math.hypot(h.x - eye.x, h.y - eye.y, h.z - eye.z)), seen = scale > NEAR * 0.7 ? needed(h.x, h.y, h.z, h.r) : 0
       let form = 0
@@ -225,15 +226,16 @@ export class City {
           if (!h.near) waiting.push({ h, part: -1, d })
           else { h.near.used = this.tick; if (scale > NEAR * (h.form ? 0.9 : 1)) form = 1 }
         }
-        if (scale > DETAILED * (h.form === 2 ? 0.85 : 0.94)) {
-          let whole = true
+        if (scale > DETAILED * (h.form === 2 ? 0.85 : 0.94) && d <= close.detailed) {
+          let whole = true, cost = 0
           for (let p = 0; p < h.parts.length; p++) {
             const [a, b] = floorsOf(h.floors, p), y0 = a * 3.05, y1 = b * 3.05 + (b === h.floors ? 9 : 0), part = h.parts[p]
             const here = h.parts.length === 1 || needed(h.x, (y0 + y1) / 2, h.z, Math.hypot(h.wide, (y1 - y0) / 2)) === 2
-            if (part && here) part.used = this.tick
+            if (part && here) { part.used = this.tick; cost += part.triangles }
             if (part) part.mesh.visible = here
             if (here && !part) { whole = false; if (h.near) waiting.push({ h, part: p, d }) }
           }
+          if (whole) h.cost = cost
           if (whole && scale > DETAILED * (h.form === 2 ? 0.85 : 1)) form = 2
         }
       }
@@ -260,14 +262,21 @@ export class City {
   }
 
   private readonly far: number[] = []
-  /** how far from the cross the near forms and their shadows reach, so that there are never too many of them */
-  private closest(spot: THREE.Vector3): { near: number; shadows: number } {
-    const d = this.far, { most, shadows } = this.limits
-    d.length = 0
-    for (const h of this.houses) if (needed(h.x, h.y, h.z, h.r) === 2) d.push(Math.hypot(h.x - spot.x, h.z - spot.z))
-    if (d.length <= shadows) return { near: Infinity, shadows: Infinity }
+  private readonly rich: { d: number; cost: number }[] = []
+  /** how far from the cross the detailed and the near forms and their shadows reach, so that there are never too many of them */
+  private closest(spot: THREE.Vector3, eye: THREE.Vector3, pixelsPerMetre: (distance: number) => number): { detailed: number; near: number; shadows: number } {
+    const d = this.far, rich = this.rich, { most, shadows } = this.limits
+    d.length = 0; rich.length = 0
+    for (const h of this.houses) if (needed(h.x, h.y, h.z, h.r) === 2) {
+      const away = Math.hypot(h.x - spot.x, h.z - spot.z)
+      d.push(away); if (pixelsPerMetre(Math.hypot(h.x - eye.x, h.y - eye.y, h.z - eye.z)) > DETAILED * 0.85) rich.push({ d: away, cost: h.cost })
+    }
+    rich.sort((a, b) => a.d - b.d)
+    let detailed = Infinity, sum = 0
+    for (const q of rich) { sum += q.cost; if (sum > this.limits.rich && q !== rich[0]) { detailed = q.d - 0.01; break } }
+    if (d.length <= shadows) return { detailed, near: Infinity, shadows: Infinity }
     d.sort((a, b) => a - b)
-    return { near: d[most] ?? Infinity, shadows: d[shadows] ?? Infinity }
+    return { detailed, near: d[most] ?? Infinity, shadows: d[shadows] ?? Infinity }
   }
 
   /** has the map brought this house yet? (After a fall the page may keep a shorter list, with other numbers.) */

@@ -99,7 +99,8 @@ export class Hands {
     if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault()
     this.down.add(e.code)
     if (e.repeat) return
-    if (e.code === 'Space') game.fire()
+    // like the button: while a missile flies to somebody who should not die, it steers away
+    if (e.code === 'Space') { if (game.hud.steer) game.steer(); else game.fire() }
     else if (e.code === 'Digit1' || e.code === 'Numpad1') game.setMode('day')
     else if (e.code === 'Digit2' || e.code === 'Numpad2') game.setMode('whot')
     else if (e.code === 'Digit3' || e.code === 'Numpad3') game.setMode('bhot')

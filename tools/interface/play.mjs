@@ -37,6 +37,34 @@ if (process.argv[3] === 'visitor') {
   log('12 s into the mission:', await extra()); await shot('visitor-playing')
   await browser.close(); server.close(); process.exit(0)
 }
+if (process.argv[3] === 'round3') {
+  // the later missions: what is said at their start, and an unarmed man who steps into the ring while the missile flies
+  await page.goto(`http://127.0.0.1:${server.address().port}/?debug=1`)
+  await page.waitForFunction(() => window.__pid, null, { timeout: 60000 }); await page.evaluate(() => window.__pid.ready)
+  const cdp = await context.newCDPSession(page), touch = (type, points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) })
+  const tapAt = async (x, y) => { await touch('touchStart', [[x, y]]); await page.waitForTimeout(50); await touch('touchEnd', []) }
+  const words = () => page.evaluate(() => ['.hints p', '.laser', '.message', '.fire'].map((q) => { const e = document.querySelector(q); return e && getComputedStyle(e).visibility !== 'hidden' && +getComputedStyle(e).opacity > 0.5 ? e.innerText.replace(/\s+/g, ' ') : '' }).filter(Boolean).join(' / '))
+  const steps = ['zoom', 'lock', 'fire', 'area', 'look']
+  await page.evaluate((list) => localStorage.setItem('positive-id', JSON.stringify({ steps: list })), steps); await page.reload()
+  await page.waitForFunction(() => window.__pid, null, { timeout: 60000 }); await page.evaluate(() => window.__pid.ready)
+  await page.addStyleTag({ content: '#record { display: none !important }' })
+  for (const mission of [5, 3]) { await page.evaluate((n) => window.__pid.start(n, 7), mission); await page.waitForTimeout(1200); log('mission', mission, '|', await words()); await shot(`mission${mission}`) }
+  // lock an armed man on foot
+  const man = await page.evaluate(() => { const p = window.__pid; for (const a of p.find('armed')) { p.look({ x: a.x, z: a.z, fov: 2 }); p.step(0.1); p.lock(); p.step(0.3); const m = p.game.sim.drone.mark; if (p.state().lock.state === 'locked' && m.kind === 'person') return a } return null })
+  await page.waitForTimeout(500); log('locked', JSON.stringify(man), '|', await words())
+  const f = await page.locator('.fire').boundingBox(), fire = () => tapAt(f.x + f.width / 2, f.y + f.height / 2)
+  await fire(); await page.waitForTimeout(2600); log('in flight |', await words())
+  const guest = await page.evaluate(() => { const { sim } = window.__pid.game, t = sim.crowd.list[sim.drone.mark.id], q = sim.crowd.list.filter((p) => !p.armed && p.alive && p.visible && p.car < 0).sort((a, b) => Math.hypot(a.x - t.x, a.z - t.z) - Math.hypot(b.x - t.x, b.z - t.z))[0]; const there = [0, 0]; sim.crowd.later(t, window.__pid.state().missiles.tgo, there); q.x = there[0] + 1.5; q.z = there[1] + 1; q.doing = 'stand'; q.until = 1e9; return q.id })
+  const t1 = Date.now(); await page.waitForFunction(() => window.__pid.state().steer, null, { timeout: 5000 }).catch(() => log('no steer'))
+  await page.waitForTimeout(150); log(`somebody (${guest}) stepped in, ${Date.now() - t1} ms later |`, await words(), '| left', await page.evaluate(() => window.__pid.state().missiles.tgo.toFixed(1))); await shot('steer')
+  await fire(); await page.waitForTimeout(700); log('after the tap |', await words(), '|', JSON.stringify(await page.evaluate(() => { const s = window.__pid.state(); return { steer: s.steer, steered: s.steered, lock: s.lock.state, inRing: s.danger?.unarmed } }))); await shot('steered')
+  await page.waitForFunction(() => !window.__pid.state().missiles.inFlight, null, { timeout: 20000 }); await page.waitForTimeout(1200)
+  log('after the hit |', await words(), '| unarmed killed', await page.evaluate(() => window.__pid.state().unarmedKilled), '| messages', await page.evaluate(() => window.__pid.state().messages.map((m) => m.text).join(', '))); await shot('steered-hit')
+  // an area in which nobody armed is to be seen: the camera looks into each one for nine seconds
+  const empty = await page.evaluate(() => { const p = window.__pid; for (const a of p.state().hints ?? []) for (const [dx, dz] of [[0, 0], [0.5, 0], [-0.5, 0], [0, 0.5], [0, -0.5]]) { p.look({ x: a.x + dx * a.r, z: a.z + dz * a.r, fov: 2.4 }); p.step(9.5); if (p.state().nobody) return [Math.round(a.x), Math.round(a.z), dx, dz] } return null })
+  await page.waitForTimeout(600); log('looked in vain at', JSON.stringify(empty), '|', await words(), '| flight buttons', await page.evaluate(() => getComputedStyle(document.querySelector('.turn')).visibility)); await shot('nobody')
+  await browser.close(); server.close(); process.exit(0)
+}
 await page.goto(`http://127.0.0.1:${server.address().port}/?debug=1`)
 await page.waitForTimeout(700); await shot('0-loading')
 await page.waitForFunction(() => window.__pid && document.querySelector('.title'), null, { timeout: 100000 })

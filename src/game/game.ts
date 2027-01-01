@@ -5,6 +5,7 @@ import { RAD, smooth, TAU } from '../sim/math.ts'
 import { DEADLY, Simulation, STEP, type Town } from '../sim/simulation.ts'
 import type { Sizes } from '../sim/sizes.ts'
 import { MENU, MISSIONS, wave } from './missions.ts'
+import { Danger } from './danger.ts'
 import { type Area, Reports } from './reports.ts'
 
 type Tone = HudState['messages'][number]['tone']
@@ -15,6 +16,8 @@ const MODES: SensorMode[] = ['day', 'whot', 'bhot']
 const ENDING = 3
 /** after a hit: so many seconds to look at it, then the camera glides out in so many to this view, if nobody touches anything */
 const REST = 4, OUT = 1.5, ROUND = WIDE / 12
+/** the view from which the laser is seen to come down somewhere else, in degrees */
+const CLEAR = 0.7
 /** seconds after a lock in which another tap belongs to the one that took it */
 const PAIR = 0.7
 
@@ -49,6 +52,13 @@ export class Game {
   private paired = false
   private pending: { at: number; text: string; tone: Tone }[] = []
   private reports: Reports | null = null
+  private danger!: Danger
+  /** until when the button stays, so that it does not flicker; when somebody was last in danger; and whether something was locked a moment ago */
+  private offered = -1; private alarm = -9; private held = false
+  /** the laser is on its way to somewhere else until then, and the circle with it */
+  private away = -1
+  /** how often in a row somebody was found in the circle, ten times a second */
+  private sure = 0
   private confirmed = new Set<number>()
   private lockWas = 'off'
   private menuTime = 0
@@ -90,7 +100,7 @@ export class Game {
     h.missiles.left = h.missiles.total = m.missiles
     delete h.result; delete h.lostBecause
     this.wave = 1
-    this.reports = new Reports(this.sim, m.hint, seed)
+    this.reports = new Reports(this.sim, m.hint, seed, m.light !== 'night')
     this.look()
     this.mode = m.light === 'night' ? 'whot' : 'day'
     this.reset(this.sim.armed.men.length)
@@ -98,6 +108,7 @@ export class Game {
 
   private reset(armed: number): void {
     const h = this.hud
+    this.danger = new Danger(this.sim, !!MISSIONS[h.mission.number - 1]?.lucky); this.offered = this.away = -1; this.alarm = -9; this.held = false; h.steer = h.steered = h.nobody = false
     this.seconds = this.shots = this.hits = this.armedKilled = 0
     this.ending = this.rest = -1; this.pending = []; this.confirmed.clear(); this.lockWas = 'off'
     h.armed.left = h.armed.total = armed; h.unarmedKilled = 0; h.messages.length = 0
@@ -105,18 +116,6 @@ export class Game {
     h.missiles.inFlight = false; h.laser.on = h.laser.blocked = false
     settle(this.control); this.control.circle = 0
     this.show()
-  }
-
-  /** Where somebody will be in so many seconds when he goes on along his way. */
-  private later(p: Person, seconds: number): [x: number, z: number] {
-    const { walks } = this.town
-    let { x, z } = p, left = seconds * p.comfort
-    for (const n of p.path.slice(p.leg)) {
-      const dx = walks.x[n] - x, dz = walks.z[n] - z, d = Math.hypot(dx, dz), k = Math.min(1, left / (d || 1))
-      x += dx * k; z += dz * k; left -= d
-      if (left <= 0) break
-    }
-    return [x, z]
   }
 
   /**
@@ -131,7 +130,7 @@ export class Game {
     for (const p of armed.men) {
       const area = this.reports!.about(p)
       if (!area) continue
-      const way = Array.from({ length: LOOKS }, (_, k) => this.later(p, k * EVERY))
+      const way = Array.from({ length: LOOKS }, (_, k) => { const at: [number, number] = [0, 0]; sim.crowd.later(p, k * EVERY, at); return at })
       for (let i = 0; i < SIDES; i++) {
         let free = -far(p) / 100
         way.forEach(([x, z], k) => {
@@ -201,15 +200,43 @@ export class Game {
     // while the player reads, the camera comes closer
     if (h.phase === 'brief' && sim.drone.short > MISSIONS[h.mission.number - 1].view) control.pinch = 1 + 0.2 * STEP
     if (h.phase === 'playing') { this.pair(); this.easeOut() }
+    const own = touched(control)
     const before = sim.events.length
-    if (control.fire) { h.missiles.left--; this.shots++ }
+    if (control.fire) { h.missiles.left--; this.shots++; h.steered = false }
     sim.step(control)
     settle(control)
-    this.reports?.step(STEP)
-    if (h.phase === 'playing') this.rules(before)
+    if (this.reports) {
+      this.reports.step(STEP)
+      h.nobody = this.reports.nobody
+      if (this.reports.news) { this.say(this.reports.news, 'info'); this.reports.news = '' }
+    }
+    if (h.phase === 'playing') { this.care(own); this.rules(before) }
     for (const m of h.messages) m.age += STEP
     while (h.messages.length && h.messages[0].age > 6) h.messages.shift()
     for (let i = 0; i < this.pending.length; i++) if (this.pending[i].at <= sim.time) { const [m] = this.pending.splice(i--, 1); this.say(m.text, m.tone) }
+  }
+
+  /** Somebody would die who should not: as long as there is time, the laser can be moved away. Who drags it away himself has done the same. */
+  private care(own: boolean): void {
+    const h = this.hud, { danger, sim: { missile, drone, steps, time } } = this
+    if (steps % 6 === 0) { danger.look(); this.sure = danger.unarmed > 0 ? this.sure + 1 : 0 }
+    // nobody knows early what people will do: the button comes when there are six seconds left, and not for a guess of a moment
+    if (danger.unarmed > 0) { this.alarm = time; if (missile.active && missile.tgo < 6 && this.sure > 4 && time > this.away) this.offered = time + 1 }
+    h.steer = missile.active && missile.tgo > 1.5 && time < this.offered
+    if (missile.active && !h.steered && own && this.held && !drone.mark && time - this.alarm < 3) this.moved()
+    this.held = !!drone.mark
+  }
+
+  private moved(): void { this.hud.steered = true; this.hud.steer = false; this.offered = -1; this.away = this.sim.time + 0.8; this.say('LASER MOVED. NOBODY GETS HURT.', 'good', 0.5) }
+
+  /** One tap: the laser goes to the nearest ground without people, and the missile follows it. */
+  steer(): void {
+    const { danger, sim: { drone } } = this, to: Vec3 = [0, 0, 0]
+    if (!this.hud.steer || !danger.refuge(to)) return
+    drone.send(to[0], to[1], to[2])
+    // at the narrowest view one would not see where it comes down
+    if (drone.short < CLEAR) this.control.zoom *= drone.short / CLEAR
+    this.held = false; this.moved()
   }
 
   /** After a hit the next man is far away, and so close to the smoke nobody finds him: the camera glides out by itself. Any touch stops it for good. */
@@ -244,7 +271,7 @@ export class Game {
       if (armed) { this.hits++; this.rest = 0 }
       if (unarmed) this.say(unarmed === 1 ? 'UNARMED PERSON KILLED' : `${unarmed} UNARMED PEOPLE KILLED`, 'bad')
       if (armed) this.say(armed === 1 ? 'TARGET HIT' : `${armed} TARGETS HIT`, 'good', unarmed ? 1.6 : 0)
-      else if (!unarmed) this.say('MISSED', 'warn')
+      else if (!unarmed && !h.steered) this.say('MISSED', 'warn')
       if (armed && h.armed.left > 0) this.say(h.armed.left === 1 ? '1 ARMED MAN LEFT' : `${h.armed.left} ARMED MEN LEFT`, 'info', unarmed ? 3.4 : 1.8)
     }
     this.watchLock()
@@ -314,7 +341,7 @@ export class Game {
     const h = this.hud, { sim } = this, { drone, missile } = sim, [px, py, pz] = drone.position, [tx, , tz] = drone.target, [vx, vy, vz] = drone.view
     h.mode = this.mode; h.fov = drone.fov; h.zoom = WIDE / drone.short
     h.lock.state = drone.state; h.lock.blockedFor = drone.blockedFor
-    this.gate(); this.danger()
+    this.gate(); this.ring()
     h.laser.on = missile.active; h.laser.blocked = missile.active && drone.blockedFor > 0.2
     h.missiles.inFlight = missile.active; h.missiles.tgo = missile.active ? missile.tgo : 0
     const heading = Math.atan2(px - drone.centre[0], pz - drone.centre[1])
@@ -331,17 +358,12 @@ export class Game {
     return h
   }
 
-  /** Who stands so close to the locked target that the blast would kill him too. Walls protect; about the target itself it says nothing. */
-  private danger(): void {
-    const h = this.hud, { drone, crowd, traffic } = this.sim, { world } = this.town, m = drone.mark, p = m && (m.kind === 'car' ? traffic.cars[m.id] : crowd.list[m.id])
-    if (!m || !p) { delete h.danger; return }
+  /** The circle of the blast as the screen shows it. */
+  private ring(): void {
+    const h = this.hud, { drone } = this.sim, { unarmed, at } = this.danger
+    if (unarmed < 0) { delete h.danger; return }
     const tall = (2 * DEADLY) / drone.height
-    drone.project(p.x, p.y, p.z, this.corner)
-    let unarmed = 0
-    for (const q of crowd.list) {
-      if (q.armed || !q.alive || !q.visible || q === p || (m.kind === 'car' && q.car === m.id) || Math.hypot(q.x - p.x, q.z - p.z) > DEADLY + 1) continue
-      if (!world.between(p.x, p.y + 1, p.z, q.x, q.y + 1, q.z, false)) unarmed++
-    }
+    drone.project(at[0], at[1], at[2], this.corner)
     h.danger = { x: 0.5 + (this.corner[0] * this.height) / this.width, y: 0.5 + this.corner[1], w: (tall * this.height) / this.width, h: tall * -drone.view[1], unarmed }
   }
 

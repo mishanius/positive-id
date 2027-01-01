@@ -22,12 +22,12 @@ const SIZES = {
   tablet: { w: 768, h: 1024, dpr: 1, touch: true }, tabletside: { w: 1180, h: 820, dpr: 1, touch: true },
   laptop: { w: 1280, h: 720, dpr: 1 }, desk: { w: 1920, h: 1080, dpr: 1 }, big: { w: 2560, h: 1440, dpr: 1 },
 }
-const STATES = ['loading', 'waiting', 'menu', 'menu-how', 'menu-settings', 'menu-credits', 'brief', 'start', 'search', 'guide', 'sure', 'locked', 'close', 'blocked', 'lost', 'flight', 'byhand', 'flightblocked', 'hit', 'killed', 'late', 'report', 'empty', 'paused', 'won', 'lostunarmed', 'lostfuel']
+const STATES = ['loading', 'waiting', 'menu', 'menu-how', 'menu-settings', 'menu-credits', 'brief', 'start', 'search', 'guide', 'sure', 'locked', 'close', 'blocked', 'lost', 'flight', 'steer', 'steered', 'nobody', 'market', 'dust', 'byhand', 'flightblocked', 'hit', 'killed', 'late', 'report', 'empty', 'paused', 'won', 'lostunarmed', 'lostfuel']
 const [sizes = 'upright', states = 'all', stills = 'bright'] = process.argv.slice(2)
 // what has to be seen: a state that hides something important is a fault, however tidy it looks
 const PLAY = ['.arm', '.pip', '.time', '.armed', '.count', '.killed i', '.film button', '.thumb', '.map', '.fire']
 const MUST = {
-  start: ['3 ARMED MEN LEFT'], search: ['3 ARMED MEN LEFT'], guide: ['.guide svg', '.guide span'], sure: ['WEAPON CONFIRMED'], locked: ['LOCKED', 'WEAPON CONFIRMED', '.corner', '.reach .line'], close: ['SOMEBODY IS CLOSE', '.reach .line'], byhand: ['KEEP THE CROSS ON HIM.'], blocked: ['VIEW BLOCKED', '.corner'], lost: ['LOCK LOST'],
+  start: ['3 ARMED MEN LEFT'], search: ['3 ARMED MEN LEFT'], guide: ['.guide svg', '.guide span'], sure: ['WEAPON CONFIRMED'], locked: ['LOCKED', 'WEAPON CONFIRMED', '.corner', '.reach .line'], close: ['SOMEBODY IS CLOSE', '.reach .line'], byhand: ['KEEP THE CROSS ON HIM.'], steer: ['STEER', 'AWAY', 'UNARMED PERSON WALKS IN', '.reach .line', '!LET GO'], steered: ['LASER MOVED. NOBODY GETS HURT.'], nobody: ['NOBODY? FLY ROUND, OR WAIT', '.turn button'], market: ['HOLD THE CROSS ON HIM: THE RADIO TELLS YOU'], dust: ['DUST: WARM PEOPLE SHINE IN WHITE HOT'], blocked: ['VIEW BLOCKED', '.corner'], lost: ['LOCK LOST'],
   flight: ['THE LASER FOLLOWS HIM. WAIT.', 'SEC', '.ring', '.corner'], flightblocked: ['LASER BLOCKED', 'VIEW BLOCKED', '.ring', '.corner'], hit: ['TARGET HIT'],
   killed: ['UNARMED PERSON KILLED', '1 / 3'], late: ['1 ARMED MAN LEFT', '3 / 3'], report: ['REPORT: ARMED MAN CLOSE TO YOUR CROSS'], empty: ['MISSED', '0 LEFT'],
 }
@@ -65,6 +65,8 @@ const measure = ({ notch, touch, must }) => {
     if (r.top < safe[0] - 0.5 || r.right > w - safe[1] + 0.5 || r.bottom > h - safe[2] + 0.5 || r.left < safe[3] - 0.5) out.push(`edge ${t.textContent.trim().slice(0, 24)}: ${[r.left, r.top, r.right, r.bottom].map((v) => v.toFixed(0))}`)
   }
   for (const m of must) {
+    if (m.startsWith('!')) { if (texts.some((t) => t.text === m.slice(1))) out.push(`should not be there: ${m.slice(1)}`); continue }
+    if (!touch && m.startsWith('.turn')) continue // a computer has keys for that
     const e = m.startsWith('.') ? document.querySelector(`.play ${m}`) : null
     if (m.startsWith('.') ? !e || !shown(e) || !e.getBoundingClientRect().width : !texts.some((t) => t.text === m.slice(0, 40))) out.push(`missing: ${m}`)
   }
@@ -81,7 +83,7 @@ for (const size of pick(sizes, Object.keys(SIZES))) {
   page.on('pageerror', (e) => { bad++; console.log(size, 'ERROR', e.message.slice(0, 300)) })
   page.on('console', (m) => { if (m.type() === 'error') console.log(size, 'console:', m.text().slice(0, 200)) })
   for (const still of stills.split(',')) for (const state of pick(states, STATES)) {
-    await page.goto(`${url}?state=${state === 'waiting' ? 'menu&waits=1' : state}&still=${still}${v.notch ? '&notch=1' : ''}${/won|menu/.test(state) ? '&played=some' : ''}`)
+    await page.goto(`${url}?state=${state === 'waiting' ? 'menu&waits=1' : state}&still=${still}${v.notch ? '&notch=1' : ''}${/won|menu/.test(state) ? '&played=some' : /market|dust|nobody/.test(state) ? '&played=all' : ''}`)
     await page.evaluate(() => document.fonts.ready)
     await page.waitForTimeout(state === 'waiting' ? 3600 : 650)
     const m = await page.evaluate(measure, { notch: !!v.notch, touch: !!v.touch, must: MUST[state] ? [...PLAY, ...MUST[state]] : [] })

@@ -12,7 +12,7 @@ from geo import BELT, CLOSE, heading, lines, points, polygons, round_corners, ta
 from lanes import beside
 from parking import LONG
 
-DASH, SOLID, STOP, BAR, ARROW, BAY, GIVE = range(7)
+DASH, SOLID, STOP, BAR, ARROW, BAY, GIVE, RED = range(8)       # the last: a field of red-brown paint under the bars of a crossing
 
 
 def along(line: LineString, kind: int, dash: float, gap: float, width: float) -> list[tuple]:
@@ -28,12 +28,16 @@ def along(line: LineString, kind: int, dash: float, gap: float, width: float) ->
 def zebras(crossings) -> list[tuple]:
     out = []
     for c in crossings:
+        if not c.paint:
+            continue
         dx, dy = c.along
         for a, b in c.parts:
             across = math.dist(a, b)
             n = max(2, int((across - 0.2) // 1.0))
             u = ((b[0] - a[0]) / across, (b[1] - a[1]) / across)
             first = (across - (n - 1) * 1.0) / 2
+            if c.paint == 'red':
+                out.append((RED, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, heading(dx, dy), LENGTH + 0.6, across - 0.1))
             for k in range(n):
                 s = first + k * 1.0
                 out.append((BAR, a[0] + u[0] * s, a[1] + u[1] * s, heading(dx, dy), LENGTH, 0.5))
@@ -44,7 +48,8 @@ def paint(layout) -> list[tuple]:
     out = zebras(layout.crossings)
 
     # ---- lines between lanes: away from junctions and crossings
-    quiet = union([c.line.buffer(LENGTH / 2 + 1.0, cap_style='flat') for c in layout.crossings])
+    painted = [c for c in layout.crossings if c.paint]
+    quiet = union([c.line.buffer(LENGTH / 2 + 1.0, cap_style='flat') for c in painted])
     at_arm = collections.defaultdict(list)
     for l in layout.lanes:
         if l.arm is not None:
@@ -98,7 +103,7 @@ def paint(layout) -> list[tuple]:
         d = d / np.hypot(*d)
         h, e = heading(*d), l.pts[-1]
         to_ring = any(t.target is not None and t.target.kind == 'roundabout' for t in turns)
-        bars = layout.crossings and min((c.line.distance(Point(e)) for c in layout.crossings), default=99) < 6
+        bars = min((c.line.distance(Point(e)) for c in painted), default=99) < 6
         if to_ring:
             out.append((GIVE, e[0] - d[0] * 0.3, e[1] - d[1] * 0.3, h, 0.6, l.width - 0.4))
         elif bars or (waits and l.rank >= 3):
@@ -161,7 +166,7 @@ def paint_outside(layout, belt) -> list[tuple]:
 
 
 # where the kerbs of the green strips are black and white: along the whole street at these places, x and y north, and on these roundabouts
-BLACK_STREETS, BLACK_RINGS = [(197, 207), (-101, 101)], [(-235, 60), (-460, -188), (254, -359)]
+BLACK_STREETS, BLACK_RINGS = [(197, 207), (-101, 101)], [(-235, 60), (-460, -188)]
 
 
 def black_strips(layout):
@@ -179,8 +184,9 @@ def kerbs(layout, edges: list[LineString]) -> list[tuple[LineString, str]]:
     streets = {n for a in layout.net.arms if a.road.rank >= 3 for n in (a.a, a.b)}
     busy = [Point(layout.net.at[n]).buffer(17) for n in layout.net.junctions() if n in streets]
     main = [r.line.buffer(r.width / 2 + 1.0, cap_style='flat') for r in layout.net.roads if r.rank >= 5]
-    grey = union([c.line.buffer(LENGTH / 2 + 0.3, cap_style='square') for c in layout.crossings] + [layout.drives.buffer(0.4), layout.lots.buffer(0.4)])
-    red = union([c.line.buffer(13) for c in layout.crossings] + busy + main + [s.buffer(12) for s in stops]).difference(grey)
+    painted = [c for c in layout.crossings if c.paint]
+    grey = union([c.line.buffer(LENGTH / 2 + 0.3, cap_style='square') for c in painted] + [layout.drives.buffer(0.4), layout.lots.buffer(0.4)])
+    red = union([c.line.buffer(13) for c in painted] + busy + main + [s.buffer(12) for s in stops]).difference(grey)
     near_street = layout.street.buffer(0.3)
     whole = union(edges)
     black = black_strips(layout).difference(grey)
