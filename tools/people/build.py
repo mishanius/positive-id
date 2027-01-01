@@ -21,9 +21,12 @@ from things import POSES, THINGS
 
 OUT = os.environ.get('OUT') or os.path.abspath(os.path.join(os.path.dirname(__file__), '../../public/people'))
 CONTRACT = ['idle', 'idle2', 'walk', 'walk2', 'run', 'talk', 'phone', 'sit', 'walkRifle', 'idleRifle', 'runRifle', 'aimRifle', 'walkShoulder',
-            'walkUmbrella', 'standBed', 'leanWindow', 'fall', 'lie', 'idleShift', 'idlePockets', 'idleFolded', 'talkHands', 'listen', 'walkOld']
+            'walkUmbrella', 'standBed', 'leanWindow', 'fall', 'lie', 'idleShift', 'idlePockets', 'idleFolded', 'talkHands', 'listen', 'walkOld',
+            'hurry', 'enterCar', 'leaveCar']
+# the same film backwards
+BACK = {'leaveCar': 'enterCar'}
 # only men carry weapons
-MEN_ONLY = ('walkRifle', 'idleRifle', 'runRifle', 'aimRifle', 'standBed', 'leanWindow')
+MEN_ONLY = ('walkRifle', 'idleRifle', 'runRifle', 'aimRifle', 'standBed', 'leanWindow', 'enterCar')
 
 
 def movements():
@@ -31,6 +34,7 @@ def movements():
     rests = {'f': Rest(WOMEN), 'm': Rest(MEN)}
     made, height = moves.write(f'{OUT}/people.bin', {g: clips.build(r, g) for g, r in rests.items()}, MEN_ONLY)
     os.replace(f'{OUT}/people.bin.part', f'{OUT}/people.bin')
+    made.update({k: dict(made[v], back=True) for k, v in BACK.items()})
     print('people.bin: %d moments, %.2f MB' % (height, height * len(BONES) * 8 / 1e6))
     return dict(
         # `frames` over `fps` is how long a movement lasts; only the pictures in `keys` are stored, for women from row f on, for men from row m

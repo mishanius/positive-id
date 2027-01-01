@@ -24,7 +24,7 @@ const CORNERS = 512
 /** seconds in which one movement melts into the next: legs are quick, folded arms are not */
 const FADE = 0.28, HALT = 0.4, SETTLE = 0.75
 /** how far a head turns to see something, in radians, where it is not 0.9: who talks looks at the other one */
-const GLANCE: Record<string, number> = { run: 0.2, walkOld: 0.5, talk: 0.3, talkHands: 0.3, listen: 0.15, fall: 0, lie: 0 }
+const GLANCE: Record<string, number> = { run: 0.2, walkOld: 0.5, talk: 0.3, talkHands: 0.3, listen: 0.15, fall: 0, lie: 0, enterCar: 0, leaveCar: 0 }
 /** height in real pixels from which a person gets the full and the middle mesh */
 const FINE = 80, MIDDLE = 24
 /** triangles for all people in one picture */
@@ -33,7 +33,8 @@ const BUDGET = { phone: 120_000, computer: 450_000 }
 /** first strip and number of strips */
 type Strips = [first: number, count: number]
 
-interface Move { start: number; frames: number; loop: boolean; speed: number; keys: { f?: number[]; m: number[] }; rows: { f?: number; m: number } }
+/** `back`: the same pictures from the end to the beginning */
+interface Move { start: number; frames: number; loop: boolean; back?: boolean; speed: number; keys: { f?: number[]; m: number[] }; rows: { f?: number; m: number } }
 
 /** people.json holds a little more than the contract asks for */
 interface Data extends PeopleData {
@@ -265,7 +266,7 @@ export class Crowd {
   private readonly uniforms: Record<'tCorner' | 'tMove' | 'tWho' | 'tColour' | 'tMask' | 'tRelief' | 'uJoint' | 'uBox' | 'uThings', THREE.IUniform>
   private data: Data | null = null
   /** the movements by number, those of the contract first; `still`: on the spot and without an end */
-  private loops = new Uint8Array(0); private frames = new Int32Array(0); private still = new Uint8Array(0); private glance = new Float32Array(0)
+  private loops = new Uint8Array(0); private frames = new Int32Array(0); private still = new Uint8Array(0); private back = new Uint8Array(0); private glance = new Float32Array(0)
   /** for women and men: the kept moments, which of them comes before each picture, and the first row */
   private keys: number[][] = []; private stretch: Uint8Array[] = []; private rows = new Int32Array(0)
   /** first strip and number of strips: 3 levels a person, one a thing */
@@ -334,7 +335,7 @@ export class Crowd {
 
     const names = Object.keys(data.clips), clips = Object.values<Move>(data.clips)
     this.loops = Uint8Array.from(clips, (c) => +c.loop); this.frames = Int32Array.from(clips, (c) => c.frames)
-    this.still = Uint8Array.from(clips, (c) => +(c.loop && !c.speed)); this.glance = Float32Array.from(names, (name) => GLANCE[name] ?? 0.9)
+    this.back = Uint8Array.from(clips, (c) => +!!c.back); this.still = Uint8Array.from(clips, (c) => +(c.loop && !c.speed)); this.glance = Float32Array.from(names, (name) => GLANCE[name] ?? 0.9)
     this.keys = clips.flatMap((c) => [c.keys.f ?? c.keys.m, c.keys.m]); this.rows = Int32Array.from(clips.flatMap((c) => [c.rows.f ?? c.rows.m, c.rows.m]))
     this.stretch = this.keys.map((keys, i) => { let k = 0; return Uint8Array.from({ length: this.frames[i >> 1]! + 1 }, (_, f) => { while (k + 1 < keys.length && keys[k + 1]! <= f) k++; return k }) })
     this.levels = Int32Array.from(avatars.flatMap((a) => a.levels.flat()))
@@ -388,6 +389,7 @@ export class Crowd {
       // no two who stand beside each other move alike: everybody has his own pace and begins somewhere else
       if (still[clip]) f = f * (0.85 + 0.3 * ((seed * 43.7) % 1)) + seed * 7 * frames
       f = loop ? ((f % frames) + frames) % frames : Math.min(Math.max(f, 0), frames)
+      if (this.back[clip]) f = frames - f
       const k = this.stretch[own]![Math.floor(f)]!, end = k + 1 === keys.length, from = keys[k]!, to = end ? (loop ? frames : from) : keys[k + 1]!
       const a = first + k, b = first + (end ? (loop ? 0 : k) : k + 1), between = to > from ? (f - from) / (to - from) : 0
       const before = this.lastClip[i]!, wish = armed || !crowd.alive[i] ? 0 : glance(seed, now) * this.glance[clip]!

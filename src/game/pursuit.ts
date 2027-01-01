@@ -1,0 +1,126 @@
+import type { ChaseState, Vec3 } from '../contracts.ts'
+import type { Chase } from '../sim/chase.ts'
+import { clamp, ease, flat, turn } from '../sim/math.ts'
+import { type Simulation, STEP } from '../sim/simulation.ts'
+import { course, paint } from '../sim/traffic.ts'
+
+/** The numbers of a chase. */
+export interface Plan {
+  /** seconds until he comes out of the house, and seconds the cross has to be near his car before the order comes */
+  alert: number; follow: number
+  /** m/s on a free street; 0: he stays where one can see him from above, 1: he looks for trees and high houses */
+  top: number; shy: number
+  /** how much of the speed of the car the camera takes over by itself while the cross is near it, 0 to 1 */
+  help: number
+}
+
+/** near is a tenth of the picture, but never less or more than so many metres; and a car smaller than so many pixels cannot be followed */
+const NEAR = [12, 24] as const, SMALL = 10
+/** further away than this he is out of sight; so many seconds of that, and he is lost */
+const SIGHT = 45, PATIENCE = 10
+/** seconds to find him again after a report; seconds from the order until he is out of town */
+const SEARCH = 15, ESCAPES = 75
+/** seconds the last word stays */
+const LAST = 3
+
+/** The stage in the middle of a level, as the player lives it: the alert, the man at the door, his car followed by hand, the order, the hit. */
+export class Pursuit {
+  readonly state: ChaseState
+  /** the wanted man has been stopped */
+  won = false
+  over = false
+  private sim: Simulation; private chase: Chase; private plan: Plan; private day: boolean
+  /** seconds without him in sight, reports so far, seconds since the order, and whether the player saw him before he drove off */
+  private missing = 0; private reports = 0; private ordered = 0; private met = false
+  /** the speed the camera has taken over */
+  private vx = 0; private vz = 0
+  private at: Vec3 = [0, 0, 0]
+
+  constructor(sim: Simulation, chase: Chase, plan: Plan, day: boolean) {
+    this.sim = sim; this.chase = chase; this.plan = plan; this.day = day
+    this.state = { phase: 'alert', x: chase.door[0], z: chase.door[2], left: plan.alert, of: plan.alert, metres: 0, follow: 0, near: false }
+  }
+
+  step(): void {
+    const { state: s, chase, sim } = this, { drone } = sim
+    s.metres = flat(s.x - drone.target[0], s.z - drone.target[2])
+    if (s.phase === 'stopped' || s.phase === 'away') { if ((s.left -= STEP) <= 0) this.over = true; return }
+    if (chase.stage === 'over') { this.won = true; this.end('stopped'); return }
+    if (s.phase === 'alert') { if ((s.left -= STEP) <= 0) { chase.go(); this.to('door', 0) } return }
+    if (s.phase === 'door') {
+      if (this.off(chase.man.x, chase.man.y + 1, chase.man.z) < SIGHT) this.met = true
+      if (chase.stage !== 'drives') return
+      s.car = paint(chase.car, this.day)
+      if (!sim.missile.active && drone.mark) drone.drop()
+      chase.byHand = true
+      if (this.met) this.to('car', 0); else this.report()
+      return
+    }
+    this.follow()
+  }
+
+  /** The cross and the car. */
+  private follow(): void {
+    const { state: s, chase, plan, sim } = this, { car: c } = chase, { drone } = sim
+    const far = this.off(c.x, c.y + c.height / 2, c.z), large = (c.length / drone.height) * sim.lines >= SMALL
+    s.near = far < clamp(0.1 * drone.height, NEAR[0], NEAR[1]) && large
+    this.missing = far > SIGHT || !large ? this.missing + STEP : 0
+    // the hand does most of it, the camera a little: the ground under the cross goes along with him
+    const on = far < SIGHT && large && !drone.mark ? plan.help : 0, k = ease(STEP, 0.6)
+    this.vx += (Math.sin(c.heading) * c.speed * on - this.vx) * k; this.vz += (Math.cos(c.heading) * c.speed * on - this.vz) * k
+    if (!drone.mark) drone.drift(this.vx * STEP, this.vz * STEP)
+    if (s.phase === 'lost') {
+      if (s.near) { this.missing = 0; this.to('car', 0) } else if ((s.left -= STEP) <= 0) this.away()
+      return
+    }
+    if (s.phase === 'car') {
+      s.follow = clamp(s.follow + STEP * (s.near ? 1 / plan.follow : -1 / (plan.follow * 5)), 0, 1)
+      if (s.follow >= 1) { chase.byHand = false; chase.cleared = true; this.to('approved', ESCAPES) }
+    } else { s.left -= STEP; this.ordered += STEP }
+    // while a missile flies nobody gives up
+    if (sim.missile.active) return
+    if (this.missing > PATIENCE || (s.phase === 'approved' && s.left <= 0)) { if (this.reports && s.phase === 'car' || s.left < 0) this.away(); else if (s.phase === 'car') this.report(); else this.missing = PATIENCE }
+  }
+
+  /** The radio says where he was last seen: the place he will be at in a moment. */
+  private report(): void {
+    const { state: s, chase } = this
+    if (this.met) this.reports++
+    this.met = true; this.missing = 0
+    ;[s.x, s.z] = chase.soon(3)
+    s.report = `${course(chase.car)}${this.towards()}`
+    this.to('lost', SEARCH)
+  }
+
+  /** A place with a name that lies ahead of him. */
+  private towards(): string {
+    const { car: c } = this.chase
+    let best = '', near = 500
+    for (const [name, x, z] of this.sim.town.world.city.names ?? []) {
+      const far = flat(x - c.x, z - c.z)
+      if (far > 90 && far < near && Math.abs(turn(c.heading, Math.atan2(x - c.x, z - c.z))) < 0.6) { near = far; best = name }
+    }
+    return best && `, TOWARDS THE ${best.toUpperCase()}`
+  }
+
+  private away(): void { this.chase.leave(); this.end('away') }
+  private end(phase: 'stopped' | 'away'): void { this.chase.byHand = false; this.chase.cleared = false; delete this.state.mark; this.to(phase, LAST) }
+  private to(phase: ChaseState['phase'], seconds: number): void { const s = this.state; s.phase = phase; s.left = s.of = seconds; s.near = false }
+
+  /** Metres from the cross to a point, as the picture shows them. */
+  private off(x: number, y: number, z: number): number {
+    const { drone } = this.sim
+    drone.project(x, y, z, this.at)
+    return flat(this.at[0], this.at[1]) * drone.height
+  }
+
+  /** The frame round the wanted man, as shares of the picture; only as long as he walks. */
+  show(width: number, height: number): ChaseState {
+    const { state: s, chase: { man, stage }, sim: { drone } } = this
+    if (s.phase !== 'door' || stage === 'drives') { delete s.mark; return s }
+    drone.project(man.x, man.y + 0.9, man.z, this.at)
+    const h = 2.3 / drone.height
+    s.mark = { x: 0.5 + (this.at[0] * height) / width, y: 0.5 + this.at[1], w: (h * height) / width, h }
+    return s
+  }
+}

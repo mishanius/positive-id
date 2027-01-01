@@ -347,6 +347,13 @@ export class Drone {
   /** Lets go of the target and goes to this place instead. */
   send(x: number, y: number, z: number): void { this.mark = null; this.state = 'off'; this.blockedFor = 0; this.glideTo(x, y, z, 0.4) }
 
+  /** The camera goes along with something that is followed by hand: the ground under the cross moves by so many metres. */
+  drift(x: number, z: number): void {
+    if (Math.abs(x) + Math.abs(z) < 1e-4) return
+    this.goal[0] += x; this.goal[2] += z
+    this.axes(this.goal); this.through(0, 0); this.land()
+  }
+
   /** Lets go of the target: the cross stays where it is. */
   drop(): void { this.mark = null; this.state = 'off'; this.blockedFor = 0; this.hold() }
 

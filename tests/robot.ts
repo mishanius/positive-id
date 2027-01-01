@@ -11,7 +11,7 @@ import { models, town } from './town.ts'
 export function play(mission: number, seed: number, careful: boolean): { result: NonNullable<HudState['result']>; phase: string; because?: string } {
   const game = new Game(town, models)
   game.screen(390, 844)
-  game.start(mission, seed); game.resume()
+  game.start(mission, seed)
   const at: Vec3 = [0, 0, 0]
   let target: Person | null = null, waited = 0, away = false
   for (let i = 0; i < 60 * 900 && game.hud.phase === 'playing'; i++) {

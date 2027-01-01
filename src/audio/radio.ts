@@ -1,5 +1,6 @@
 import type { GameEvent, HudState } from '../contracts.ts'
 import { outlook } from '../ui/areas.ts'
+import { begun } from '../ui/begun.ts'
 import type { SoundName } from './table.ts'
 
 /** What the radio wants to say: any of these lines. */
@@ -11,6 +12,8 @@ export interface Cue {
   after: number
   patience: number
 }
+/** seconds the first line of a level waits: a page is silent until somebody touches it */
+const HELLO = 45
 export interface Orders { say: Cue[]; play: SoundName[] }
 
 const cue = (rank: Cue['rank'], lines: SoundName[], after = 0, patience = 1.2): Cue => ({ rank, lines, after, patience })
@@ -47,13 +50,11 @@ export class Radio {
     for (const m of news) this.known.add(m)
     const playing = s.phase === 'playing'
 
+    if (begun(s, w)) this.begin(s, say)
     if (s.phase !== w.phase) {
-      if (playing && w.phase !== 'paused') this.begin(s, say)
       if (s.phase === 'won') say.push(cue(3, ['clear1', 'clear2'], 0.4, 3))
       if (s.phase === 'lost') say.push(cue(3, [s.lostBecause === 'fuel' ? 'overFuel' : 'over'], 0.4, 3))
     }
-    // the key R starts again without leaving the picture: the clock is back and all messages are gone
-    else if (playing && s.mission.timeLeft > w.time + 0.5 && !s.messages.length) this.begin(s, say)
     if (playing) {
       if (w.phase === 'playing' && s.mode !== w.mode) play.push('film')
       this.lock(s, say, play)
@@ -80,7 +81,7 @@ export class Radio {
     // who starts again knows the city: the greeting is for the first time only
     if (this.greeted.has(n)) return
     this.greeted.add(n)
-    say.push(cue(1, [(['start1', 'start2', 'start3', 'start4', 'start5', 'start6'] as const)[Math.min(6, Math.max(1, n)) - 1]], 0.9, 4))
+    say.push(cue(1, [(['start1', 'start2', 'start3', 'start4', 'start5', 'start6'] as const)[Math.min(6, Math.max(1, n)) - 1]], 0.9, HELLO))
     if (n === 2 || n === 3 || n === 5) say.push(cue(0, ['civilians'], 9, 8))
   }
 

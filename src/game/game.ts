@@ -1,11 +1,14 @@
 import type { HudState, SensorMode, TimeOfDay, Vec3 } from '../contracts.ts'
+import { Chase } from '../sim/chase.ts'
 import type { Person } from '../sim/crowd.ts'
 import { type Control, settle, still, WIDE } from '../sim/drone.ts'
-import { RAD, smooth, TAU } from '../sim/math.ts'
+import { RAD, Rng, smooth, TAU } from '../sim/math.ts'
 import { DEADLY, Simulation, STEP, type Town } from '../sim/simulation.ts'
 import type { Sizes } from '../sim/sizes.ts'
-import { MENU, MISSIONS, wave } from './missions.ts'
+import { MISSIONS, wave } from './missions.ts'
 import { Danger } from './danger.ts'
+import { Progress } from './progress.ts'
+import { Pursuit } from './pursuit.ts'
 import { type Area, Reports } from './reports.ts'
 
 type Tone = HudState['messages'][number]['tone']
@@ -20,10 +23,18 @@ const REST = 4, OUT = 1.5, ROUND = WIDE / 12
 const CLEAR = 0.7
 /** seconds after a lock in which another tap belongs to the one that took it */
 const PAIR = 0.7
+/** the clock of a level starts with the first touch, or after so many seconds */
+const PATIENCE = 8
+/** the chase begins when half of the armed men are down, or after so many seconds, and when it has been calm for so long after a missile */
+const MIDDLE = 120, CALM = 5.5
+/** after the hit on the wanted man the picture goes slowly for so many seconds of the game */
+const SLOW = 0.3
+/** waves of the endless watch for one, two and three stars */
+const WAVES = [3, 5, 7]
 
 /** What the overlay shows before anything has happened. */
 export const nothing = (): HudState => ({
-  mission: { number: 0, name: '', brief: '', timeLeft: 0 }, phase: 'menu', mode: 'day', zoom: 1, fov: 14, confirmed: false,
+  mission: { number: 0, name: '', brief: '', timeLeft: 0 }, phase: 'playing', mode: 'day', zoom: 1, fov: 14, confirmed: false,
   lock: { state: 'off', x: 0.5, y: 0.5, w: 0, h: 0, blockedFor: 0 }, laser: { on: false, blocked: false }, missiles: { left: 0, total: 0, inFlight: false, tgo: 0 },
   armed: { left: 0, total: 0 }, unarmedKilled: 0, unarmedLimit: LIMIT, drone: { altitude: 0, heading: 0, speed: 0 },
   sight: { azimuth: 0, depression: 0, range: 0, lat: 0, lon: 0 }, footprint: [0, 0, 0, 0, 0, 0, 0, 0], messages: [],
@@ -61,42 +72,41 @@ export class Game {
   private sure = 0
   private confirmed = new Set<number>()
   private lockWas = 'off'
-  private menuTime = 0
+  /** seconds since the level began */
+  private age = 0
+  /** the chase, while there is one; whether it is over, and how it ended */
+  private pursuit: Pursuit | null = null
+  private chased = false; private caught = false
+  /** seconds since a missile was in the air, and since the wanted man was hit */
+  private calm = 0; private struck = 9
+  private rng = new Rng(1)
+  private progress: Progress
   private corner: Vec3 = [0, 0, 0]
 
-  constructor(town: Town, sizes: Sizes) {
-    this.town = town; this.sizes = sizes
-    this.menu()
+  /** It begins at once, with the first level that is not won yet. */
+  constructor(town: Town, sizes: Sizes, progress = new Progress()) {
+    this.town = town; this.sizes = sizes; this.progress = progress
+    this.start(progress.next(MISSIONS.length))
   }
 
-  /** The city around the centre has come. A mission that runs goes on as it is; one that is still being read begins again in all of it. */
+  /** The city around the centre has come. A level that somebody plays already goes on as it is, otherwise it begins again in all of it. */
   grow(town: Town): void {
     this.town = town
-    if (this.hud.phase === 'brief') this.start(this.hud.mission.number)
+    if (this.hud.mission.waits) this.start(this.hud.mission.number)
   }
 
   screen(width: number, height: number): void { this.width = width; this.height = height; this.sim.screen(width, height) }
 
   // ------------------------------------------------------------------------------------------ from screen to screen
 
-  menu(): void {
-    const h = this.hud
-    this.sim = new Simulation(this.town, this.sizes, { ...MENU, seed: fresh() })
-    this.sim.screen(this.width, this.height)
-    this.opening()
-    h.phase = 'menu'; h.mission = { number: 0, name: '', brief: '', timeLeft: 0 }
-    delete h.result; delete h.lostBecause
-    this.light = 'dusk'; this.menuTime = 0; this.reports = null
-    this.reset(0)
-  }
-
-  /** The mission is ready and waits for the player. Every start has another seed, so no two games are the same. */
+  /** A level, running at once. Every start has another seed, so no two games are the same. */
   start(number: number, seed = fresh()): void {
     const n = Math.min(Math.max(1, Math.round(number)), MISSIONS.length), m = MISSIONS[n - 1], h = this.hud
     this.sim = new Simulation(this.town, this.sizes, { ...m.setup, seed })
     this.sim.screen(this.width, this.height)
+    this.rng = new Rng(seed ^ 0xca5e)
     this.light = m.light
-    h.phase = 'brief'; h.mission = { number: n, name: m.name, brief: m.brief, timeLeft: m.minutes * 60 }
+    h.phase = 'playing'; h.mission = { number: n, name: m.name, brief: m.brief, timeLeft: m.minutes * 60, waits: true, tip: m.tip }
     h.missiles.left = h.missiles.total = m.missiles
     delete h.result; delete h.lostBecause
     this.wave = 1
@@ -109,8 +119,9 @@ export class Game {
   private reset(armed: number): void {
     const h = this.hud
     this.danger = new Danger(this.sim, !!MISSIONS[h.mission.number - 1]?.lucky); this.offered = this.away = -1; this.alarm = -9; this.held = false; h.steer = h.steered = h.nobody = false
-    this.seconds = this.shots = this.hits = this.armedKilled = 0
+    this.age = this.seconds = this.shots = this.hits = this.armedKilled = 0
     this.ending = this.rest = -1; this.pending = []; this.confirmed.clear(); this.lockWas = 'off'
+    this.pursuit = null; this.chased = this.caught = false; this.calm = 0; this.struck = 9; delete h.chase
     h.armed.left = h.armed.total = armed; h.unarmedKilled = 0; h.messages.length = 0
     h.hints = this.reports?.areas ?? []
     h.missiles.inFlight = false; h.laser.on = h.laser.blocked = false
@@ -176,18 +187,31 @@ export class Game {
     if (!this.paired) this.twice()
   }
 
-  resume(): void { if (this.hud.phase === 'brief' || this.hud.phase === 'paused') this.hud.phase = 'playing' }
-  pause(): void { if (this.hud.phase === 'playing') this.hud.phase = 'paused' }
-  restart(): void { if (this.hud.mission.number) this.start(this.hud.mission.number) }
+  resume(): void { if (this.hud.phase === 'paused') this.hud.phase = 'playing' }
+  pause(): void { if (this.hud.phase === 'playing') { this.list(); this.hud.phase = 'paused' } }
+  restart(): void { this.start(this.hud.mission.number) }
+  next(): void { if (this.hud.phase === 'won') this.start(this.hud.mission.number + 1) }
+
+  /** All levels for the list; none of them is locked. */
+  private list(): void {
+    const { progress } = this
+    this.hud.levels = MISSIONS.map(({ name, place, light, clock, chase }, i) => ({ number: i + 1, name, place, light, clock, won: progress.has(i + 1, 'won'), open: true, stars: progress.stars(i + 1), of: chase ? 4 : 3 }))
+  }
 
   setMode(m: SensorMode): void { this.mode = m }
   nextMode(): void { this.mode = MODES[(MODES.indexOf(this.mode) + 1) % 3] }
 
   fire(): void {
     const h = this.hud
-    if (h.phase !== 'playing' || this.ending >= 0 || this.sim.missile.active) return
-    if (h.missiles.left > 0) this.control.fire = true
+    if (h.phase !== 'playing' || this.ending >= 0 || this.sim.missile.active || this.sim.chase?.byHand) return
+    if (h.missiles.left > 0 || this.ordered) this.control.fire = true
   }
+
+  /** The order to stop the wanted man is there: what is fired now is not taken from the missiles of the level. */
+  private get ordered(): boolean { return this.pursuit?.state.phase === 'approved' }
+
+  /** How fast time goes in the picture: slowly for a second after the hit on the wanted man. */
+  get pace(): number { return this.struck < SLOW ? 0.3 : 1 }
 
   // ------------------------------------------------------------------------------------------ time
 
@@ -196,13 +220,16 @@ export class Game {
     const h = this.hud, { sim, control } = this
     if (h.phase === 'paused') return
     if (h.phase !== 'playing') { settle(control); control.circle = 0 }
-    if (h.phase === 'menu') this.wander()
-    // while the player reads, the camera comes closer
-    if (h.phase === 'brief' && sim.drone.short > MISSIONS[h.mission.number - 1].view) control.pinch = 1 + 0.2 * STEP
     if (h.phase === 'playing') { this.pair(); this.easeOut() }
     const own = touched(control)
+    if (h.phase === 'playing') {
+      this.age += STEP
+      // while he reads the card the camera comes closer by itself, until he touches it
+      if (h.mission.waits && !own && sim.drone.short > MISSIONS[h.mission.number - 1].view) control.pinch = 1 + 0.2 * STEP
+      if (own || this.age > PATIENCE) h.mission.waits = false
+    }
     const before = sim.events.length
-    if (control.fire) { h.missiles.left--; this.shots++; h.steered = false }
+    if (control.fire) { h.steered = false; if (!this.ordered) { h.missiles.left--; this.shots++ } }
     sim.step(control)
     settle(control)
     if (this.reports) {
@@ -210,7 +237,7 @@ export class Game {
       h.nobody = this.reports.nobody
       if (this.reports.news) { this.say(this.reports.news, 'info'); this.reports.news = '' }
     }
-    if (h.phase === 'playing') { this.care(own); this.rules(before) }
+    if (h.phase === 'playing') { this.care(own); this.hunt(); this.rules(before) }
     for (const m of h.messages) m.age += STEP
     while (h.messages.length && h.messages[0].age > 6) h.messages.shift()
     for (let i = 0; i < this.pending.length; i++) if (this.pending[i].at <= sim.time) { const [m] = this.pending.splice(i--, 1); this.say(m.text, m.tone) }
@@ -225,6 +252,24 @@ export class Game {
     h.steer = missile.active && missile.tgo > 1.5 && time < this.offered
     if (missile.active && !h.steered && own && this.held && !drone.mark && time - this.alarm < 3) this.moved()
     this.held = !!drone.mark
+  }
+
+  /** In the middle of the level the radio breaks in: somebody who is wanted leaves a house. */
+  private hunt(): void {
+    const h = this.hud, { sim, pursuit } = this, { chase: plan, light } = MISSIONS[h.mission.number - 1]
+    this.calm = sim.missile.active ? 0 : this.calm + STEP; this.struck += STEP
+    if (!plan || this.chased) return
+    if (pursuit) {
+      pursuit.step(); h.nobody = false
+      if (pursuit.won && !this.caught) { this.caught = true; this.struck = this.rest = 0 }
+      if (pursuit.over) { this.chased = true; this.pursuit = null; delete h.chase }
+      return
+    }
+    if (this.calm < CALM || sim.steps % 30 || (h.armed.left > h.armed.total / 2 && this.seconds < MIDDLE)) return
+    const chase = Chase.find(sim, this.rng, 130, 330, plan.alert, plan.top, plan.shy) ?? Chase.find(sim, this.rng, 80, 500, plan.alert, plan.top, plan.shy)
+    // no house far and wide: then there is no chase this time, and nobody loses anything by it
+    if (!chase) { this.chased = this.caught = this.calm > CALM + 20; return }
+    sim.chase = chase; this.pursuit = new Pursuit(sim, chase, plan, light !== 'night')
   }
 
   private moved(): void { this.hud.steered = true; this.hud.steer = false; this.offered = -1; this.away = this.sim.time + 0.8; this.say('LASER MOVED. NOBODY GETS HURT.', 'good', 0.5) }
@@ -262,24 +307,24 @@ export class Game {
     for (let i = before; i < sim.events.length; i++) {
       const e = sim.events[i]
       if (e.type === 'impact') impact = true
-      if (e.type === 'death') { if (e.armed) armed++; else unarmed++ }
+      if (e.type === 'death' && e.person !== sim.chase?.man.id) { if (e.armed) armed++; else unarmed++ }
     }
-    this.seconds += STEP
-    h.mission.timeLeft = Math.max(0, h.mission.timeLeft - STEP)
+    // the clock stands while he is chased
+    if (!h.mission.waits && !this.pursuit) { this.seconds += STEP; h.mission.timeLeft = Math.max(0, h.mission.timeLeft - STEP) }
     this.armedKilled += armed; h.unarmedKilled += unarmed; h.armed.left -= armed
     if (impact) {
       if (armed) { this.hits++; this.rest = 0 }
       if (unarmed) this.say(unarmed === 1 ? 'UNARMED PERSON KILLED' : `${unarmed} UNARMED PEOPLE KILLED`, 'bad')
       if (armed) this.say(armed === 1 ? 'TARGET HIT' : `${armed} TARGETS HIT`, 'good', unarmed ? 1.6 : 0)
-      else if (!unarmed && !h.steered) this.say('MISSED', 'warn')
+      else if (!unarmed && !h.steered && !(this.pursuit && sim.chase!.car.mode === 'wreck')) this.say('MISSED', 'warn')
       if (armed && h.armed.left > 0) this.say(h.armed.left === 1 ? '1 ARMED MAN LEFT' : `${h.armed.left} ARMED MEN LEFT`, 'info', unarmed ? 3.4 : 1.8)
     }
     this.watchLock()
 
     if (this.ending >= 0) { if ((this.ending -= STEP) < 0) this.finish(); return }
-    const lost = h.unarmedKilled > LIMIT ? 'unarmed' : sim.missile.active || h.armed.left <= 0 ? undefined : h.missiles.left <= 0 ? 'missiles' : h.mission.timeLeft <= 0 ? 'fuel' : undefined
+    const lost = h.unarmedKilled > LIMIT ? 'unarmed' : sim.missile.active || h.armed.left <= 0 || this.pursuit ? undefined : h.missiles.left <= 0 ? 'missiles' : h.mission.timeLeft <= 0 ? 'fuel' : undefined
     if (lost) { h.lostBecause = lost; this.ending = lost === 'fuel' ? 0.5 : ENDING }
-    else if (h.armed.left <= 0) { if (h.mission.number === MISSIONS.length) this.nextWave(); else this.ending = ENDING }
+    else if (h.armed.left <= 0) { if (h.mission.number === MISSIONS.length) this.nextWave(); else if (this.chased || !MISSIONS[h.mission.number - 1].chase) this.ending = ENDING }
   }
 
   private watchLock(): void {
@@ -310,28 +355,12 @@ export class Game {
     const endless = h.mission.number === MISSIONS.length
     const grade = endless ? (this.wave > 6 ? 'S' : this.wave > 4 ? 'A' : this.wave > 2 ? 'B' : this.wave > 1 ? 'C' : 'D')
       : !won ? 'D' : h.unarmedKilled > 1 ? 'C' : h.unarmedKilled ? 'B' : this.shots <= targets && h.mission.timeLeft > minutes * 0.4 ? 'S' : 'A'
-    h.result = { shots: this.shots, hits: this.hits, armedKilled: this.armedKilled, unarmedKilled: h.unarmedKilled, seconds: Math.round(this.seconds), score, grade }
+    const n = h.mission.number, stars = endless ? { won: this.wave >= WAVES[0], clean: this.wave >= WAVES[1], fast: this.wave >= WAVES[2] } : { won, clean: won && !h.unarmedKilled, fast: won && this.seconds <= MISSIONS[n - 1].fast, ...(MISSIONS[n - 1].chase ? { chase: won && this.caught } : {}) }
+    this.progress.add(n, stars)
+    h.result = { shots: this.shots, hits: this.hits, armedKilled: this.armedKilled, unarmedKilled: h.unarmedKilled, seconds: Math.round(this.seconds), score, grade, stars, ...(endless ? { waves: this.wave - 1 } : {}), ...(won ? { next: { number: n + 1, name: MISSIONS[n].name } } : {}) }
     h.phase = won ? 'won' : 'lost'
+    this.list()
     this.ending = -1
-  }
-
-  // ------------------------------------------------------------------------------------------ behind the menu
-
-  /** The first view is always the same: a still picture of it (public/still) stands there until the living one is complete. */
-  private opening(): void { this.sim.drone.pose({ x: -330, z: -150, azimuth: -Math.PI / 2, down: (44 * Math.PI) / 180, range: 2080, short: 8 }) }
-
-  /** A calm camera over the living city: from place to place, near and far, day and thermal in turns. */
-  private wander(): void {
-    const { sim } = this, { life, crowd } = sim, t = (this.menuTime += STEP), scene = Math.floor(t / 14), into = t - scene * 14
-    if (into < STEP * 1.5) {
-      const walking = crowd.list.filter((p) => p.visible && p.car < 0 && p.doing === 'walk'), who = walking.length ? walking[(scene * 37) % walking.length] : null
-      const { x, z } = who && scene % 2 ? who : life.hearts[scene % Math.max(1, life.hearts.length)] ?? { x: 0, z: 0 }
-      if (!scene) this.opening()
-      else sim.drone.place(x, z, scene * 1.9, scene % 2 ? 2.6 : 8)
-      this.mode = scene % 4 === 1 ? 'whot' : scene % 4 === 3 ? 'bhot' : 'day'
-    }
-    this.control.pinch = 1 + (scene % 2 ? 0.045 : -0.03) * STEP
-    this.control.drag = true; this.control.fromX = 0.006 * STEP
   }
 
   // ------------------------------------------------------------------------------------------ what the overlay shows
@@ -342,6 +371,7 @@ export class Game {
     h.mode = this.mode; h.fov = drone.fov; h.zoom = WIDE / drone.short
     h.lock.state = drone.state; h.lock.blockedFor = drone.blockedFor
     this.gate(); this.ring()
+    if (this.pursuit) h.chase = this.pursuit.show(this.width, this.height)
     h.laser.on = missile.active; h.laser.blocked = missile.active && drone.blockedFor > 0.2
     h.missiles.inFlight = missile.active; h.missiles.tgo = missile.active ? missile.tgo : 0
     const heading = Math.atan2(px - drone.centre[0], pz - drone.centre[1])

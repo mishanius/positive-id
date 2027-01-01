@@ -2,7 +2,7 @@
  * Every car, tree and thing on grey ground, in the light of the game. After loading, window.shoot('row=cars&scale=60&mode=whot&time=dusk') draws one picture.
  *   row     cars, trees, things, roof, mixed
  *   i       which one of the row stands under the cross (0 ..), or leave it out for the middle of the row
- *   scale   pixels a metre      down, from   angles of the camera      heat, brake, wreck, night lamps for the cars
+ *   scale   pixels a metre      down, from   angles of the camera      heat, brake, wreck, door (0 to 1), night lamps for the cars
  * Page: ?phone   fewer triangles, and finished blocks where the chip reads them (&plain: without)      &early   the materials are made before the data is here      &touch   the light of a phone too
  * window.result tells how long the page stood still for each part, and how much graphics memory it holds.
  */
@@ -24,7 +24,7 @@ const ROWS: Record<string, { z: number; step: number; n: number; y: number }> = 
 
 function traffic(): TrafficState {
   const n = ROWS.cars!.n, f = () => new Float32Array(n), b = () => new Uint8Array(n)
-  const t: TrafficState = { count: n, x: f(), y: f(), z: f(), heading: f(), kind: b(), colour: new Uint32Array(n), speed: f(), steer: f(), roll: f(), heat: f(), braking: b(), wrecked: b() }
+  const t: TrafficState = { count: n, x: f(), y: f(), z: f(), heading: f(), kind: b(), colour: new Uint32Array(n), speed: f(), steer: f(), roll: f(), heat: f(), braking: b(), wrecked: b(), door: f().fill(-1) }
   for (let i = 0; i < n; i++) { t.x[i] = i * ROWS.cars!.step; t.kind[i] = i % 9; t.heading[i] = (i * 0.9) % 6.283; t.colour[i] = VEHICLES[i % 9] === 'taxi' || VEHICLES[i % 9] === 'bus' ? 0xf4f4f1 : PAINT[(i * 3) % 8]!; t.steer[i] = i % 3 ? 0 : 0.4 }
   return t
 }
@@ -77,7 +77,7 @@ async function main(): Promise<void> {
   const shoot = (query: string) => {
     const q = new URLSearchParams(query), num = (k: string, d: number) => (q.has(k) ? Number(q.get(k)) : d), row = ROWS[q.get('row') ?? 'cars']!, scale = num('scale', 60), d = (num('down', 45) * Math.PI) / 180, a = (num('from', 200) * Math.PI) / 180, range = 1700
     const at: Vec3 = [num('i', (row.n - 1) / 2) * row.step + num('dx', 0), num('y', row.y), row.z + num('dz', 0)], fov = (2 * Math.atan(innerHeight / scale / 2 / range) * 180) / Math.PI
-    cars.heat.fill(num('heat', 0)); cars.speed.fill(num('speed', 0)); cars.braking.fill(num('brake', 0)); cars.wrecked.fill(num('wreck', 0))
+    cars.heat.fill(num('heat', 0)); cars.speed.fill(num('speed', 0)); cars.braking.fill(num('brake', 0)); cars.wrecked.fill(num('wreck', 0)); cars.door!.fill(num('door', -1))
     const frame: FrameState = {
       time: num('t', 3), timeOfDay: (q.get('time') as TimeOfDay) ?? 'noon', crowd, traffic: cars, events: [],
       camera: { position: [at[0] + Math.sin(a) * Math.cos(d) * range, at[1] + Math.sin(d) * range, at[2] - Math.cos(a) * Math.cos(d) * range], target: at, fov, mode: (q.get('mode') as SensorMode) ?? 'day' },

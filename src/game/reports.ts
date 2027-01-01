@@ -1,7 +1,7 @@
 import type { Person } from '../sim/crowd.ts'
 import { flat, Rng, TAU } from '../sim/math.ts'
 import type { Simulation } from '../sim/simulation.ts'
-import { inWords } from '../sim/traffic.ts'
+import { course, paint } from '../sim/traffic.ts'
 
 export interface Area { x: number; z: number; r: number; fresh: number }
 /** Men who count as one: close together, or in one car. `due`: when the next report about them comes. */
@@ -78,7 +78,7 @@ export class Reports {
     for (const g of here) {
       g.looked += seconds
       const car = g.men[0].car >= 0 ? this.sim.traffic.cars[g.men[0].car] : null
-      if (car && g.looked > CAR) { g.looked = 0; this.news = `${g.men.length === 1 ? 'ONE MAN' : g.men.length === 2 ? 'TWO MEN' : `${g.men.length} MEN`} IN A ${inWords(car, this.day)}` }
+      if (car && g.looked > CAR) { g.looked = 0; this.news = `${g.men.length === 1 ? 'ONE MAN' : g.men.length === 2 ? 'TWO MEN' : `${g.men.length} MEN`} IN A ${paint(car, this.day)}, ${course(car)}` }
       if (!car && g.looked > PATIENT && g.closer < CLOSER.length) { g.looked = 0; g.closer++; this.report(g) }
     }
   }

@@ -175,6 +175,19 @@
 .wide .turn { bottom: var(--b); }
 .wide .lens { bottom: calc(var(--b) + 60 * var(--p)); top: calc(var(--t) + 72 * var(--p)); height: auto; max-height: calc(300 * var(--p)); margin-top: auto; }
 
+/* ---------------------------------------------------------------- the beginning of a level */
+.card { position: absolute; left: calc(var(--l) + 56 * var(--p)); right: var(--r); bottom: calc(var(--b) + 120 * var(--p)); padding: calc(14 * var(--p)) calc(16 * var(--p)); background: rgb(3 14 12 / .6); opacity: 0; transition: opacity 350ms; text-shadow: none; }
+.card.show { opacity: 1; transition-duration: 160ms; }
+.card b { display: block; font-size: 1.5em; line-height: 1.2; text-wrap: balance; }
+.card span { display: block; margin-top: .35em; font: 400 1.28em / 1.35 'B612', sans-serif; text-wrap: balance; }
+.card.show .mark { animation: close 260ms 60ms cubic-bezier(.2, .9, .2, 1) backwards; }
+@keyframes close { from { opacity: 0; transform: translate(-16px, -16px); } }
+.hints.later { visibility: hidden; }
+.wide.touch .card { left: calc(var(--l) + 152 * var(--p)); right: calc(var(--r) + 300 * var(--p)); bottom: var(--b); padding: 9px 14px; }
+.wide.touch .card b { font-size: 1.3em; }
+.wide.touch .card span { font-size: 1.1em; }
+.hud:not(.touch) .card { left: 50%; right: auto; bottom: calc(var(--b) + 5em); width: 36em; margin-left: -18em; }
+
 /* ---------------------------------------------------------------- the hints of the first mission */
 /* in the dust: the button that the line is about */
 .film .wanted { outline: 2px solid var(--own); outline-offset: 1px; z-index: 2; }

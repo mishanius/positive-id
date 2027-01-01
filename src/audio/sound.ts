@@ -78,20 +78,20 @@ export class Sound {
   update(state: HudState, events: GameEvent[], dt: number): void {
     const { say, play } = this.radio.listen(state, events, dt)
     const c = this.context
-    if (!c || !this.buffer || !this.on) { this.waiting.length = 0; this.talking = null; return }
-    for (const name of play) this.play(name)
     for (const q of say) this.waiting.push({ ...q, late: -q.after })
-    if (state.phase === 'menu' || state.phase === 'brief') this.waiting.length = 0
-    if (state.phase !== 'paused') this.speak(dt)
+    // what is asked for waits its turn, also for the first touch, before which a page is silent
+    for (const q of this.waiting) q.late += dt
+    this.waiting = this.waiting.filter((q) => q.late <= q.patience)
+    if (!c || !this.buffer || !this.on) { this.talking = null; return }
+    for (const name of play) this.play(name)
+    if (state.phase !== 'paused') this.speak()
     this.run(state)
   }
 
   /** One voice at a time: the most important line first, the older one among equals, and nothing that has become old. */
-  private speak(dt: number): void {
+  private speak(): void {
     const c = this.context!, now = c.currentTime
     if (this.talking && now >= this.talking.until) { this.talking = null; this.quiet = now }
-    for (const q of this.waiting) q.late += dt
-    this.waiting = this.waiting.filter((q) => q.late <= q.patience)
     const due = this.waiting.filter((q) => q.late >= 0).sort((a, b) => b.rank - a.rank || b.late - a.late)
     // a word that is nearly out is not cut off, except by what cannot wait at all
     const talk = this.talking

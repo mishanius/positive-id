@@ -53,6 +53,7 @@ for k, v in kinds.items():
         assert webp(m['picture']) == (1024, 1024) and os.path.exists(f'{PUB}/{m["file"]}'); assert true[k][0] <= m['length'] <= true[k][1], (k, m['length']); assert len(m['wheels']) == (2 if k == 'scooter' else 4) and any(x['steer'] for x in m['wheels']) and not all(x['steer'] for x in m['wheels']); assert all(abs(x['y'] - x['radius']) < .03 for x in m['wheels']), 'wheels on the ground'
         assert all(abs(p['x']) < m['width'] / 2 + .1 and abs(p['z']) < m['length'] / 2 and 0 <= p['y'] < m['height'] for p in m['places']), k
 for m in models: n = m['name']; assert near[f'{n}/0'] <= 7000 and far[f'{n}/1'] <= 1850 and far[f'{n}/2'] <= 450 and far[f'{n}/3'] <= 110, n
+hinges = meshes('vehicles/cars.bin')[0]['hinges']; assert set(hinges) == {'sedan', 'pickup'} and all(1800 < far[f'{n}/open'] < 2700 and .7 < x < .95 and .8 < z < 1.4 for n, (x, z) in hinges.items()), hinges     # the cars of the chase have a door
 assert box == {'boxes': 20} and len([p for p in kinds['pickup']['places'] if p['kind'] == 'bed']) == 2 and all(any(p['kind'] == 'window' for p in kinds[k]['places']) for k in ('sedan', 'suv'))
 
 # ---- trees: the program that took the pictures and the one that shows them agree, and so does the simulation

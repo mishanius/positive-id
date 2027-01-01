@@ -55,7 +55,7 @@ for (const [name, place] of places) {
 test('never more people than the renderer draws, in every mission and after ten waves', () => {
   for (const place of [large, town]) for (let mission = 1; mission <= 6; mission++) for (let seed = 1; seed <= 3; seed++) {
     const game = new Game(place, models)
-    game.start(mission, seed); game.resume()
+    game.start(mission, seed)
     if (mission === 6) for (let k = 2; k <= 11; k++) (game as unknown as { nextWave(): void }).nextWave()
     assert.ok(game.sim.crowd.list.length <= 512, `mission ${mission}: ${game.sim.crowd.list.length}`)
     assert.ok(game.sim.traffic.cars.length < 4000)

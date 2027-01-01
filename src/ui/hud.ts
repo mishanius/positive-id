@@ -1,5 +1,7 @@
 import type { CityData, HudState, Quality, SensorMode } from '../contracts.ts'
 import { outlook } from './areas.ts'
+import { begun } from './begun.ts'
+import { Card } from './card.ts'
 import { clamp, el, flag } from './dom.ts'
 import { Hints } from './hints.ts'
 import { SmallMap } from './map.ts'
@@ -15,8 +17,8 @@ import './menu.css'
  * The overlay of the drone camera, and all menus. Made for the phone first, upright and sideways.
  *
  *   const hud = new Hud(root, actions)    root: an empty element that fills the window, above the canvas
- *   hud.loading(0.4, 'Building the city') while loading; the first update() ends the loading screen
- *   hud.update(state, dt)                 every picture, in every phase; with dt 0 before the city is there
+ *   hud.loading(0.4, '')                  while loading: the title and a line over the still picture; the first update() ends it
+ *   hud.update(state, dt)                 every picture, in every phase; from the first one on a level is played
  *
  * For the game to read or to call:
  *   hud.settings.mouseSpeed (1 is normal) and .invertZoom: for the mouse and the wheel only, never for pan() and zoom() from here
@@ -25,8 +27,9 @@ import './menu.css'
  *   hud.city(data)                        hands over the loaded CityData for the small map
  *
  * Who does what:
- *   start(n) comes from the menu and from "Next mission": the game shows phase 'brief' with that mission
- *   resume() leaves the brief ("Start") and the pause: the game goes to 'playing' and may ask for pointer lock, it is a real click or tap
+ *   there is no title and no start: the page is in the game at once, and every level begins with a card of two lines, which this part shows by itself
+ *   start(n), restart() and next() play at once. The three seconds after a win are counted here
+ *   resume() leaves the pause: the game may ask for pointer lock, it is a real click or tap
  *   touch is handled here completely (touch listeners on the window, preventDefault, so no mouse events follow): one finger becomes
  *     pan(), two fingers zoom() and pan(), a short tap lock(x, y); the game only listens to the mouse, the wheel and the keyboard
  *   the key S (sound), the keys inside menus and vibration are handled here; all other keys belong to the game
@@ -36,8 +39,10 @@ import './menu.css'
 export interface HudActions {
   start(mission: number): void
   resume(): void
+  /** the same level again, at once */
   restart(): void
-  menu(): void
+  /** after a win: the next level, at once */
+  next?(): void
   quality(q: Quality | 'auto'): void
   sound(on: boolean): void
   /** with a place (0..1 from the top left of the picture): lock what is there, the tap of a finger. Without: lock what is under the cross, or let go */
@@ -66,14 +71,15 @@ export class Hud {
   private sight = new Sight((x, z) => this.go(x, z))
   private map = new SmallMap((x, z) => this.go(x, z))
   private hints = new Hints(this.store)
+  private card = new Card()
   private panel: Panel
   private menu: Menu
   private shade = el('div.shade')
   private play: HTMLElement
   /** fingers instead of a mouse: larger controls, other words */
   private touch = matchMedia('(pointer: coarse)').matches
-  private phase: HudState['phase'] | '' = ''
-  private mission = 0
+  /** what the last picture was like */
+  private was: { phase: HudState['phase'] | ''; mission: number; time: number } = { phase: '', mission: 0, time: 0 }
   /** seconds until the counts are written again */
   private wait = 0
   /** what the counts, the map and the buttons take from the picture at the sides and at the top */
@@ -89,11 +95,11 @@ export class Hud {
     const circle = on.circle
     this.panel = new Panel({ ...on, circle: (d) => { if (d) { this.hints.done('fly'); this.hints.followed() } circle(d) }, steer: () => { this.sent = performance.now(); on.steer?.() } }, () => this.stop())
     const whole = (then: () => void): void => { this.whole(); then() }
-    this.menu = new Menu({ ...on, start: (n) => whole(() => on.start(n)), resume: () => whole(() => on.resume()) }, this.store, () => this.touch)
-    this.play = el('div.play', this.shade, this.map.root, this.map.place, this.panel.root, this.hints.root, this.sight.root)
+    this.menu = new Menu({ ...on, start: (n) => whole(() => on.start(n)), resume: () => whole(() => on.resume()), restart: () => whole(() => on.restart()), next: () => whole(() => on.next?.()) }, this.store, () => this.touch)
+    this.play = el('div.play', this.shade, this.map.root, this.map.place, this.panel.root, this.card.root, this.hints.root, this.sight.root)
     root.classList.add('hud')
     root.append(this.play, this.menu.root)
-    fingers(root, () => this.phase === 'playing', on, (what, x, y) => {
+    fingers(root, () => this.was.phase === 'playing', on, (what, x, y) => {
       if (what === 'tap') this.touched(x, y)
       else this.hints.done(what)
     })
@@ -103,7 +109,7 @@ export class Hud {
     addEventListener('gesturestart', (e) => e.preventDefault())
     addEventListener('keydown', (e) => {
       // the mouse belongs to the camera while playing, so a computer needs a key for what a finger does on the map
-      if (e.code === 'Tab' && this.phase === 'playing') {
+      if (e.code === 'Tab' && this.was.phase === 'playing') {
         e.preventDefault()
         const h = this.areas[this.next = (this.next + 1) % Math.max(1, this.areas.length)]
         if (h) this.go(h.x, h.z)
@@ -123,8 +129,12 @@ export class Hud {
   city(data: CityData): void { this.map.load(data) }
 
   update(s: HudState, dt: number): void {
-    if (s.phase !== this.phase || s.mission.number !== this.mission) this.enter(s)
+    const fresh = begun(s, this.was)
+    if (fresh || s.phase !== this.was.phase) this.enter(s, fresh)
+    this.was.time = s.mission.timeLeft
+    this.menu.tick(dt)
     if (s.phase !== 'playing') return
+    this.card.tick(dt)
     const near = nearness(s.fov, this.root.clientWidth, this.root.clientHeight)
     this.sight.frame(s, near, dt)
     if (this.map.moving) this.map.draw(s, outlook(s), dt)
@@ -144,18 +154,19 @@ export class Hud {
     this.panel.update(s, near, this.store.learned('blocked'), this.care > 0, away)
     if (!this.map.moving) this.map.draw(s, look, dt)
     this.sight.point(look, s.lock.state === 'locked' || s.lock.state === 'blocked' || s.missiles.inFlight, this.air)
-    this.hints.update(s, look, this.tall(s))
+    // a phone has no room for the card and the hints at once
+    this.hints.update(s, look, this.tall(s), this.touch && this.card.up)
     this.panel.hot(this.hints.warm)
     this.feel(s)
   }
 
-  private enter(s: HudState): void {
-    if (!this.phase) { this.on.quality(this.settings.quality); this.on.sound(this.settings.sound) }
-    const fresh = s.phase === 'playing' && this.phase !== 'paused'
-    this.phase = s.phase; this.mission = s.mission.number; this.wait = 0
+  private enter(s: HudState, fresh: boolean): void {
+    if (!this.was.phase) { this.on.quality(this.settings.quality); this.on.sound(this.settings.sound) }
+    this.was.phase = s.phase; this.was.mission = s.mission.number; this.wait = 0
     flag(this.root, 'playing', s.phase === 'playing')
     if (fresh) {
-      this.hints.begin(this.touch, s.armed.left, s.mission.number)
+      this.card.show(s)
+      this.hints.begin(this.touch, s)
       this.before = { killed: s.unarmedKilled, flying: false, locked: false }
     }
     this.menu.show(s)
@@ -171,7 +182,7 @@ export class Hud {
   /** the marked areas, and which one the key Tab went to last */
   private areas: NonNullable<HudState['hints']> = []
   private next = -1
-  private go(x: number, z: number): void { if (this.phase === 'playing') this.on.goto?.(x, z) }
+  private go(x: number, z: number): void { if (this.was.phase === 'playing') this.on.goto?.(x, z) }
 
   private hands(touch: boolean): void {
     if (touch === this.touch) return
@@ -194,7 +205,6 @@ export class Hud {
     this.air = { x: (upright ? 102 : 150) * p, y: (upright ? Math.min(h * 0.33 / p, 250) : 74) * p }
     this.panel.size(this.touch)
     this.map.size(dpr)
-    this.menu.size()
   }
 
   /** The bars of a phone's browser take a good part of the picture. A tap may put them away, where the browser allows it; an iPhone does not. */

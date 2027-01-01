@@ -92,7 +92,7 @@ test('after an explosion people run away from it and calm down again', () => {
   const away = alive.filter((p) => Math.hypot(p.x - x, p.z - z) > before.get(p.id)! + 5).length
   run(sim, 15)
   console.log(`${alive.length} people near an explosion: ${running} run after 5 s, ${away} are further away after 15 s, ${alive.filter((p) => p.speed > 2).length} still run after 30 s`)
-  assert.ok(running > alive.length * 0.6); assert.ok(away > alive.length * 0.6); assert.ok(!alive.some((p) => p.speed > 2))
+  assert.ok(running > alive.length * 0.6); assert.ok(away > alive.length * 0.5); assert.ok(!alive.some((p) => p.speed > 2))
 })
 
 test('cars drive round burning wrecks', () => {

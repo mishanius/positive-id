@@ -29,8 +29,8 @@ const shot = (page, name) => page.screenshot({ path: `${process.env.OUT}/${name}
 if (what === 'start') {
   const page = await open('desk')
   await page.waitForTimeout(3000)
-  await shot(page, 'menu')
-  console.log('menu', JSON.stringify(await page.evaluate(() => window.__pid.stats())))
+  await shot(page, 'begins')
+  console.log('begins', JSON.stringify(await page.evaluate(() => window.__pid.stats())))
   for (const n of [1, 3]) console.log(`mission ${n}: one second of model time costs`, await page.evaluate((n) => { window.__pid.start(n, 7); window.__pid.step(5); const t = performance.now(); window.__pid.step(20); return +((performance.now() - t) / 20).toFixed(1) }, n), 'ms on this machine')
   await page.evaluate(() => window.__pid.start(1, 7))
   await page.waitForTimeout(3000)
@@ -87,11 +87,8 @@ if (what === 'touch' || what === 'touch-wide') {
   const tap = async (x, y) => { await touch('touchStart', [x, y]); await page.waitForTimeout(60); await touch('touchEnd') }
   const button = async (name) => { const b = await page.locator(name).first().boundingBox(); if (!b) throw new Error(`no button ${name}`); await tap(b.x + b.width / 2, b.y + b.height / 2) }
   await page.waitForTimeout(1500)
-  await shot(page, `${what}-menu`)
-  await button('button.main'); await page.waitForTimeout(700)
-  await shot(page, `${what}-brief`)
-  await button('button.main'); await page.waitForTimeout(700)
-  say('after two taps:', (await state(page)).phase)
+  await shot(page, `${what}-begins`)
+  say('without a tap:', (await state(page)).phase, (await state(page)).mission)
   // one finger drags the ground: the point under it stays under it
   const before = await state(page), mark = await page.evaluate(() => { const s = window.__pid.state(), o = window.__pid.origin; return { x: (s.sight.lon - o.lon) * 111320 * Math.cos((o.lat * Math.PI) / 180), y: window.__pid.game.sim.drone.target[1] - 0.9, z: -(s.sight.lat - o.lat) * 111320 } })
   await touch('touchStart', [W / 2, H / 2])
@@ -135,9 +132,9 @@ if (what === 'touch' || what === 'touch-wide') {
 if (what === 'mouse') {
   const page = await open('desk'), { width: W, height: H } = page.viewportSize()
   await page.waitForTimeout(1200)
-  await page.mouse.click(...await page.locator('button.main').first().boundingBox().then((b) => [b.x + b.width / 2, b.y + b.height / 2])); await page.waitForTimeout(600)
-  await page.mouse.click(...await page.locator('button.main').first().boundingBox().then((b) => [b.x + b.width / 2, b.y + b.height / 2])); await page.waitForTimeout(900)
-  let s = await state(page); say('after two clicks:', s.phase, 'pointer locked', await page.evaluate(() => !!document.pointerLockElement))
+  // the first click takes the camera
+  await page.mouse.click(W / 2, H / 2); await page.waitForTimeout(600)
+  let s = await state(page); say('after the first click:', s.phase, 'pointer locked', await page.evaluate(() => !!document.pointerLockElement))
   const from = s.sight
   // a browser without a screen gives no movement to a locked pointer: the same events by hand
   await page.evaluate(() => { for (let i = 0; i < 4; i++) dispatchEvent(new MouseEvent('mousemove', { movementX: 10, movementY: 0 })) }); await page.waitForTimeout(400)
@@ -157,7 +154,7 @@ if (what === 'mouse') {
     s = await state(page); say('round', round, lock, 'armed left', s.armed.left, 'unarmed', s.unarmedKilled, 'missiles', s.missiles.left, s.phase)
   }
   await page.evaluate(() => window.__pid.step(1)); await page.waitForTimeout(500); s = await state(page); say('end', s.phase, s.result ?? ''); await shot(page, 'mouse-end')
-  await page.evaluate(() => { window.__pid.start(1, 3); window.__pid.step(window.__pid.state().mission.timeLeft + 1) }); await page.waitForTimeout(500); s = await state(page); say('time over:', s.phase, s.lostBecause, s.result?.grade); await shot(page, 'mouse-lost')
+  await page.evaluate(() => { window.__pid.start(1, 3); window.__pid.step(window.__pid.state().mission.timeLeft + 10) }); await page.waitForTimeout(500); s = await state(page); say('time over:', s.phase, s.lostBecause, s.result?.grade); await shot(page, 'mouse-lost')
 }
 
 if (what === 'all') {
@@ -228,11 +225,10 @@ if (what === 'first') {
   await page.addInitScript(() => { const set = Storage.prototype.setItem; window.steps = []; Storage.prototype.setItem = function (k, v) { if (k === 'pid.run') { const s = JSON.parse(v).step; if (window.steps.at(-1)?.[1] !== s) window.steps.push([Math.round(performance.now()), s]) } return set.call(this, k, v) } })
   if (process.argv[3] === 'safe') { await page.goto(site); await page.evaluate(() => { window.guard.fell('decode textures/roof_white_c.webp') }) }
   await page.goto(site)
-  await page.waitForFunction(() => document.querySelector('.title button.main')); say('menu on the screen after', Date.now() - t, 'ms'); await page.waitForTimeout(300); await shot(page, 'first-menu')
-  const button = () => page.evaluate(() => document.querySelector('.title button.main')?.textContent)
-  say('button:', await button()); await page.waitForTimeout(2500); say('button:', await button()); await shot(page, 'first-half')
-  if (process.argv[3] !== 'safe') { const b = await page.locator('.title button.main').boundingBox(); await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2); await page.waitForTimeout(300); say('tapped early:', await button()) }
-  await page.waitForFunction(() => /^(menu|mission)/.test(JSON.parse(localStorage.getItem('pid.run')).step), null, { timeout: 60000 }).catch(async () => say("STUCK at", await page.evaluate(() => window.steps.slice(-4)))); await page.waitForTimeout(1500)
+  await page.waitForFunction(() => /POSITIVE ID/.test(document.querySelector('#hud').innerText)); say('title on the screen after', Date.now() - t, 'ms'); await page.waitForTimeout(200); await shot(page, 'first-title')
+  await page.waitForFunction(() => /^mission/.test(JSON.parse(localStorage.getItem('pid.run')).step), null, { timeout: 60000 }).catch(async () => say("STUCK at", await page.evaluate(() => window.steps.slice(-4))))
+  say('the level runs after', Date.now() - t, 'ms; on the screen:', await page.evaluate(() => document.querySelector('#hud').innerText.replace(/\s+/g, ' ').slice(0, 300))); await shot(page, 'first-card')
+  await page.waitForFunction(() => !document.querySelector('#still:not(.gone)'), null, { timeout: 20000 }); say('the living picture after', Date.now() - t, 'ms'); await page.waitForTimeout(600); await shot(page, 'first-living'); await page.waitForTimeout(2500)
   const steps = await page.evaluate(() => window.steps); say('ready after', steps.at(-1)[0], 'ms,', steps.length, 'steps'); await shot(page, 'first-ready')
   let gap = 0, at = ''; for (let i = 1; i < steps.length; i++) if (steps[i][0] - steps[i - 1][0] > gap) { gap = steps[i][0] - steps[i - 1][0]; at = steps[i - 1][1] }
   say('longest step', gap, 'ms:', at); say(steps.map(([ms, s]) => `${ms} ${s}`).join(' | '))
@@ -244,20 +240,20 @@ if (what === 'fall') {
   page.on('pageerror', (e) => console.log('page error', e.message))
   const record = () => page.evaluate(() => JSON.parse(localStorage.getItem('pid.run')))
   const quiet = () => page.evaluate(() => { const q = document.querySelector('#quiet'); return q.hidden ? '' : q.textContent })
-  const menu = () => page.waitForFunction(() => /^menu/.test(JSON.parse(localStorage.getItem('pid.run')).step), null, { timeout: 90000 })
-  await page.goto(site); await menu(); await page.waitForTimeout(800)
+  const runs = () => page.waitForFunction(() => /^mission/.test(JSON.parse(localStorage.getItem('pid.run')).step), null, { timeout: 90000 })
+  await page.goto(site); await runs(); await page.waitForTimeout(800)
   let r = await record(); say('first start:', r.step, r.quality, 'falls', r.falls, 'build', r.build, 'errors', r.errors, '| line:', await quiet())
   // as if the phone had closed it in the middle of the shaders: the record stays unfinished
   const kill = (step) => page.evaluate((step) => { const r = { ...window.guard.run, step, clean: false, time: Date.now() }; window.guard.fell(step); localStorage.setItem('pid.run', JSON.stringify(r)) }, step)
-  await kill('shaders 12'); await page.goto('about:blank'); await page.goto(site); await menu(); await page.waitForTimeout(800)
+  await kill('shaders 12'); await page.goto('about:blank'); await page.goto(site); await runs(); await page.waitForTimeout(800)
   r = await record(); say('after a fall:', r.step, r.quality, 'falls', r.falls, '| line:', await quiet()); await shot(page, 'fall-line')
-  await kill('mission 1 + 20 s'); await page.goto('about:blank'); await page.goto(site); await menu(); await page.waitForTimeout(500)
+  await kill('mission 1 + 20 s'); await page.goto('about:blank'); await page.goto(site); await runs(); await page.waitForTimeout(500)
   r = await record(); say('after the second:', r.quality, 'falls', r.falls)
-  await page.goto('about:blank'); await page.goto(site); await menu(); await page.waitForTimeout(500)
+  await page.goto('about:blank'); await page.goto(site); await runs(); await page.waitForTimeout(500)
   r = await record(); say('a clean end after two falls:', r.quality, 'falls', r.falls, '| line:', await quiet())
   await page.evaluate(() => { const c = document.querySelector('#picture'), gl = c.getContext('webgl2'); gl.getExtension('WEBGL_lose_context').loseContext() }); await page.waitForTimeout(700)
   say('picture lost:', await page.evaluate(() => !document.querySelector('#lost').hidden && document.querySelector('#lost').textContent), (await record()).step); await shot(page, 'fall-lost')
-  await page.locator('#lost').tap(); await page.waitForTimeout(1500); await menu(); await page.waitForTimeout(500)
+  await page.locator('#lost').tap(); await page.waitForTimeout(1500); await runs(); await page.waitForTimeout(500)
   r = await record(); say('after the tap:', r.step, r.quality, '| line:', await quiet())
   await page.goto(url); await page.evaluate(() => window.__pid.ready); await page.evaluate(() => { setTimeout(() => { throw new Error('a test error') }); void Promise.reject(new Error('a test promise')); console.error('a test shader log') }); await page.waitForTimeout(700)
   say('record on the screen:', await page.evaluate(() => document.querySelector('#record')?.textContent)); await shot(page, 'fall-record')
@@ -268,7 +264,7 @@ if (what === 'heap') {
   const page = await open(process.argv[3] ?? 'phone'), cdp = await page.context().newCDPSession(page)
   await page.waitForTimeout(3000)
   const used = async () => { await cdp.send('HeapProfiler.collectGarbage'); const { usedSize, backingStorageSize } = await cdp.send('Runtime.getHeapUsage'); return `${(usedSize / 1e6).toFixed(0)} MB script heap, ${((backingStorageSize ?? 0) / 1e6).toFixed(0)} MB array buffers` }
-  say('menu:', await used())
+  say('level 1:', await used())
   let text = []
   cdp.on('HeapProfiler.addHeapSnapshotChunk', (e) => text.push(e.chunk))
   await cdp.send('HeapProfiler.takeHeapSnapshot', { reportProgress: false })

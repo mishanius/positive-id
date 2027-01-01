@@ -5,7 +5,7 @@ import { MISSIONS } from '../src/game/missions.ts'
 import type { Area } from '../src/game/reports.ts'
 import { models, town } from './town.ts'
 
-const begin = (mission: number, seed: number): Game => { const game = new Game(town, models); game.screen(390, 844); game.start(mission, seed); game.resume(); return game }
+const begin = (mission: number, seed: number): Game => { const game = new Game(town, models); game.screen(390, 844); game.start(mission, seed); return game }
 const far = (p: { x: number; z: number }, a: Area): number => Math.hypot(p.x - a.x, p.z - a.z)
 
 test('every armed man is inside his area or a new report follows within six seconds, and never at its middle', () => {

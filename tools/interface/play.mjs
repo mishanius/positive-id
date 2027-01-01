@@ -1,6 +1,6 @@
 /**
  * Plays the real game with fingers, in a browser on another machine, and takes a picture at every step.
- *   DIST=<built game> OUT=<folder> CHROME=<browser> node play.mjs [upright|sideways]
+ *   DIST=<built game> OUT=<folder> CHROME=<browser> node play.mjs [upright|sideways] [visitor|levels|round3]
  * It checks what only shows in the real thing: that a drag moves the ground with the finger, that a pinch zooms round the fingers,
  * that a tap on a person locks this person, that the buttons do what they say, and that nothing of this makes a mouse event.
  */
@@ -28,13 +28,42 @@ await page.addInitScript(() => { window.__heard = []; const start = AudioBufferS
   window.__mouse = []; for (const t of ['mousedown', 'mouseup', 'mousemove', 'click', 'dblclick']) addEventListener(t, (e) => window.__mouse.push(`${t} ${e.target.className || e.target.id || e.target.tagName}`), true) })
 const shot = async (name) => { await page.screenshot({ path: `${process.env.OUT}/play-${tag}-${name}.png` }); log('picture', name) }
 if (process.argv[3] === 'visitor') {
-  // what a normal visitor sees: no record, no line for builders, neither in the menu nor while playing
+  // what a normal visitor sees: the title, the level with its card, the first step; no record, no line for builders. And what he hears: nothing until he touches.
+  // Everything is read through the protocol, because evaluate() of Playwright counts as a gesture of the user, which would give the page its sound
+  const cdp = await context.newCDPSession(page), peek = async (e) => (await cdp.send('Runtime.evaluate', { expression: e, returnByValue: true })).result.value
   await page.goto(`http://127.0.0.1:${server.address().port}/`)
-  await page.waitForFunction(() => document.querySelector('.title .main')?.textContent === 'Start', null, { timeout: 100000 })
-  const extra = () => page.evaluate(() => { const r = document.querySelector('#record'), q = document.querySelector('#quiet'); return `record ${r ? 'SHOWN' : 'not there'}, line ${q.hidden ? 'hidden' : `"${q.textContent}"`}` })
-  await page.waitForTimeout(2500); log('menu:', await extra()); await shot('visitor-menu')
-  await page.tap('.title .main'); await page.waitForTimeout(900); await page.tap('.brief .main'); await page.waitForTimeout(12000)
-  log('12 s into the mission:', await extra()); await shot('visitor-playing')
+  while (!(await peek(`!!document.querySelector('.hud.playing .card.show')`))) await page.waitForTimeout(200)
+  const names = Object.fromEntries([...fs.readFileSync(path.join(process.env.DIST, 'table.txt'), 'utf8').matchAll(/(\w+): \[([\d.]+), ([\d.]+)\]/g)].map((m) => [m[1], +m[2]]))
+  const extra = async () => { const s = await peek(`(() => { const q = document.querySelector('#quiet'), t = (s) => document.querySelector(s)?.innerText.replace(/\\n/g, ' / ') ?? ''; return { record: !!document.querySelector('#record'), quiet: q.hidden ? 'hidden' : q.textContent, card: t('.card.show'), hint: t('.hints:not(.later) p'), clock: t('.time'), gesture: navigator.userActivation.hasBeenActive, heard: window.__heard.map((h) => h[1]) } })()`); s.heard = s.heard.map((from) => Object.keys(names).find((k) => Math.abs(names[k] - from) < 0.01) ?? from.toFixed(1)).join(' ') || 'nothing'; return JSON.stringify(s) }
+  log('the level runs:', await extra()); await shot('visitor-card')
+  await page.waitForTimeout(4500); log('later:', await extra()); await shot('visitor-hint')
+  await page.waitForTimeout(6000); log('later:', await extra())
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: w / 2, y: h * 0.3, id: 1 }] }); await page.waitForTimeout(60); await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  await page.waitForTimeout(3000); log('3 s after the first touch:', await extra()); await shot('visitor-playing')
+  await browser.close(); server.close(); process.exit(0)
+}
+if (process.argv[3] === 'levels') {
+  // from level to level: win the first by script, the card with the stars, the next one by itself; lose it, one tap, the same again; the list behind the pause
+  await page.goto(`http://127.0.0.1:${server.address().port}/?debug=1`)
+  await page.waitForFunction(() => window.__pid, null, { timeout: 60000 }); await page.evaluate(() => window.__pid.ready)
+  await page.addStyleTag({ content: '#record { display: none !important }' })
+  const text = () => page.evaluate(() => { const s = window.__pid.state(), p = document.querySelector('.page:not(.leave)'), c = document.querySelector('.card.show'); return `level ${s.mission.number} ${s.phase} ${s.mission.timeLeft.toFixed(0)} s${s.mission.waits ? ' waits' : ''} | ${(p ?? c)?.innerText.replace(/\s+/g, ' ') ?? ''}` })
+  log('begins:', await text())
+  const shots = await page.evaluate(() => {
+    const p = window.__pid
+    for (let round = 0; round < 12 && p.state().armed.left; round++) for (const a of p.find('armed')) { p.look({ x: a.x, z: a.z, fov: 1.6 }); p.step(0.2); p.lock(); p.step(0.4); if (p.state().lock.state !== 'locked' || !p.state().missiles.left) continue; p.fire(); p.step(11.5); if (p.state().phase !== 'playing') return p.state().result?.shots; if (!p.state().armed.left) break }
+    return p.state().missiles.total - p.state().missiles.left
+  })
+  await page.waitForFunction(() => window.__pid.state().phase !== 'playing', null, { timeout: 15000 }).catch(() => log('the level did not end'))
+  await page.waitForTimeout(900); log(`after ${shots} missiles:`, await text(), JSON.stringify(await page.evaluate(() => window.__pid.state().result))); await shot('won')
+  await page.waitForTimeout(2900); log('3.8 s after the end:', await text()); await shot('next')
+  await page.evaluate(() => { window.__pid.game.hud.unarmedKilled = 4 }); await page.waitForFunction(() => window.__pid.state().phase === 'lost', null, { timeout: 15000 }).catch(() => log('not lost'))
+  await page.waitForTimeout(700); log('lost:', await text()); await shot('lost'); await page.waitForTimeout(3500); log('3.5 s later:', await text())
+  await page.touchscreen.tap(w / 2, h * 0.3); await page.waitForTimeout(500); log('one tap:', await text())
+  await page.tap('.pause'); await page.waitForTimeout(500); log('pause:', await text()); await shot('paused')
+  await page.tap('.list .row:nth-child(2)'); await page.waitForTimeout(500); log('levels:', await text()); await shot('levels')
+  await page.tap('.level:nth-of-type(1)'); await page.waitForTimeout(500); log('level 1 chosen:', await text())
+  await page.reload(); await page.waitForFunction(() => window.__pid, null, { timeout: 60000 }); await page.evaluate(() => window.__pid.ready); log('loaded again:', await text())
   await browser.close(); server.close(); process.exit(0)
 }
 if (process.argv[3] === 'round3') {
@@ -67,11 +96,8 @@ if (process.argv[3] === 'round3') {
 }
 await page.goto(`http://127.0.0.1:${server.address().port}/?debug=1`)
 await page.waitForTimeout(700); await shot('0-loading')
-await page.waitForFunction(() => window.__pid && document.querySelector('.title'), null, { timeout: 100000 })
-await page.waitForTimeout(300); await shot('1-waiting')
-// the menu stands before the city is ready
+await page.waitForFunction(() => window.__pid, null, { timeout: 100000 })
 await page.evaluate(() => Promise.race([window.__pid.ready, new Promise((_, no) => setTimeout(() => no(new Error('not ready after 90 s')), 90000))]))
-await page.waitForTimeout(1500); await shot('1-menu')
 const cdp = await context.newCDPSession(page)
 const touch = (type, points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) })
 const state = () => page.evaluate(() => { const s = window.__pid.state(); return { phase: s.phase, zoom: +s.zoom.toFixed(2), lock: s.lock.state, mode: s.mode, foot: s.footprint.map(Math.round), left: s.missiles.left, flying: s.missiles.inFlight, tgo: +s.missiles.tgo.toFixed(1), messages: s.messages.map((m) => m.text) } })
@@ -79,8 +105,12 @@ const state = () => page.evaluate(() => { const s = window.__pid.state(); return
 const middle = ([ax, az, bx, bz, cx, cz, dx, dz]) => { const px = cx - ax, pz = cz - az, qx = dx - bx, qz = dz - bz, t = ((bx - ax) * qz - (bz - az) * qx) / (px * qz - pz * qx); return [ax + px * t, az + pz * t] }
 const press = async (selector, hold = 60) => { const b = await page.locator(selector).first().boundingBox(); const p = [b.x + b.width / 2, b.y + b.height / 2]; await touch('touchStart', [p]); await page.waitForTimeout(hold); const down = await page.evaluate((s) => document.querySelector(s).classList.contains('down'), selector); await touch('touchEnd', []); return down }
 
-await page.tap('.title .main'); await page.waitForTimeout(1200); log('after Start', JSON.stringify(await state())); await shot('2-brief')
-await page.tap('.brief .main'); await page.waitForTimeout(1500); let s = await state(); log('playing', JSON.stringify(s)); await shot('3-wide')
+// nothing has been touched: the level runs, its clock and the sound wait
+const begins = () => page.evaluate(() => { const { mission } = window.__pid.state(); return `${mission.timeLeft.toFixed(1)} s${mission.waits ? ', waits' : ''}, ${window.__heard.length} sounds, card ${document.querySelector('.card').classList.contains('show') ? 'there' : 'gone'}, hint "${document.querySelector('.hints:not(.later) p')?.innerText.replace('\n', ' / ') ?? ''}"` })
+await page.waitForTimeout(900); log('without a touch:', await begins()); await shot('1-card')
+await page.waitForTimeout(4200); log('4.2 s later:', await begins()); await shot('2-hint')
+await page.touchscreen.tap(w / 2, h * 0.3); await page.waitForTimeout(1600); log('1.6 s after the first touch:', await begins())
+let s = await state(); log('playing', JSON.stringify(s)); await shot('3-wide')
 await page.evaluate(() => { window.__mouse.length = 0 })
 
 // the marked areas: a tap on the map takes the camera into the one that is furthest away

@@ -30,8 +30,6 @@ export interface PartsLoader {
   early(phone: boolean, blocks: boolean): void
   load(city: CityData, onProgress: (p: number) => void, phone: boolean, blocks: boolean): Promise<Parts>
 }
-/** the hour behind the menu */
-const MENU: TimeOfDay = 'dusk'
 
 /** `wide`: the largest picture, in dots across. `slices`: directions of the contact shade, 0 for none. A phone stays within the limits below */
 const LEVELS: Record<Quality | 'safe', { shadow: number; samples: number; slices: number; steps: number; wide: number }> = {
@@ -108,7 +106,7 @@ export class GameView implements View {
   constructor(loader: PartsLoader | PartsLoader['load']) { this.loader = typeof loader === 'function' ? { early: () => {}, load: loader } : loader; lean.on = this.phone; lean.screen = false }
 
   /** As early as possible, while the city is still on its way: wakes the chip, and the shaders of the first picture begin to be built. */
-  begin(canvas: HTMLCanvasElement): void {
+  begin(canvas: HTMLCanvasElement, hour = this.hour): void {
     if (this.renderer) return
     const from = performance.now()
     // the size of the screen from the start: nothing is made twice
@@ -118,7 +116,7 @@ export class GameView implements View {
     canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.gone = true })
     canvas.addEventListener('webglcontextrestored', () => { this.gone = false; this.sky.forget(); this.warmth?.forget(); this.pace.forget(); this.last = '' })
     this.renderer.info.autoReset = false
-    void this.sky.load(MENU)
+    this.hour = hour; void this.sky.load(hour)
     this.renderer.setSize(this.screen.width, this.screen.height, false)
     this.make()
     this.shadow = new SunShadow(this.level.shadow, this.phone)
@@ -135,6 +133,8 @@ export class GameView implements View {
     this.waking = Math.round(performance.now() - from)
   }
   private blocks = false
+  /** the hour of the first picture */
+  private hour: TimeOfDay = 'morning'
   /** milliseconds of `begin`, for tests */
   private waking = 0
 
@@ -149,7 +149,7 @@ export class GameView implements View {
     // files count up to six sevenths, the rest is for the shaders
     this.parts = await this.loader.load(city, onProgress, this.phone, this.blocks)
     for (const o of [...this.parts.objects, this.effects.object]) this.scene.add(o)
-    await Promise.all([this.builder.first(), this.sky.load(MENU)])
+    await Promise.all([this.builder.first(), this.sky.load(this.hour)])
     this.builder.hurry = this.builder.held = false
     setTimeout(() => void this.sky.rest(), 1500)
     onProgress(1)

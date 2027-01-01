@@ -1,7 +1,7 @@
 """Makes public/vehicles from freely licensed models (sources and licences: CREDITS-models.md).
 
     cars_far.bin    two boxes for the widest view and, as `about`, all numbers of the models: this is enough to start with (buffers.py)
-    cars.bin        all models, levels 1 to 3, wheels in place, as finished buffers
+    cars.bin        all models, levels 1 to 3, wheels in place, as finished buffers; <name>/open: the same with a door that opens (doors.py)
     cars_near.bin   level 0, for computers: a phone never shows a car large enough for it
     pictures.bin    all pictures at 512 as ASTC blocks, one layer for each model (tools/pack/blocks.py), for phones
     <name>.webp     the same at 1024 for computers
@@ -27,6 +27,7 @@ from scipy.sparse.csgraph import connected_components
 sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'pack')]
 from blocks import resize, write_blocks
 from buffers import write_meshes
+from doors import DOORS, open_car
 
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.join(HERE, '..', '..'); OUT = os.path.join(ROOT, 'public', 'vehicles'); CACHE = os.path.join(HERE, 'cache')
 SIZE = 1024
@@ -569,8 +570,9 @@ def finish():
         full = lambda kind, name, e: dict(name=name, kind=kind, layer=layer, picture=e['picture'], size=[e['width'], e['height'], e['length'], int(kind in ('bus', 'truck', 'van'))], wheels=[[w['x'], w['y'], w['z'], -w['radius'] if w['steer'] else w['radius']] for w in e['wheels']], roof=e.get('roof', [0, 0, 0, -1]))
         models.append(full(k, n, d)); kinds.setdefault(k, d) if k not in kinds else kinds[k].setdefault('variants', []).append(d)
         if sign: taxi = {**{q: v for q, v in d.items() if q != 'variants'}, 'height': sign, 'places': [p for p in d['places'] if p['kind'] == 'seat']}; kinds['taxi'] = taxi; models.append({**full('taxi', 'taxi', taxi), 'on': len(models) - 1})    # its own meshes are only the sign
+    for n, d in DOORS.items(): raw = np.load(f'{CACHE}/car_{n}.npz'); far[f'{n}/open'] = open_car(tuple(raw[f'1/{i}'] for i in range(6)), d)
     order = 'hatchback sedan suv van pickup taxi bus truck scooter'.split()
-    write_meshes(f'{OUT}/cars_far.bin', {'boxes': boxes()}, 8, {'models': models}); write_meshes(f'{OUT}/cars.bin', far, 8); write_meshes(f'{OUT}/cars_near.bin', near, 8)
+    write_meshes(f'{OUT}/cars_far.bin', {'boxes': boxes()}, 8, {'models': models}); write_meshes(f'{OUT}/cars.bin', far, 8, {'hinges': {n: d['hinge'] for n, d in DOORS.items()}}); write_meshes(f'{OUT}/cars_near.bin', near, 8)
     print('pictures.bin', write_blocks(f'{OUT}/pictures.bin', layers, (8, 8), True) // 1000, 'kB'); strict(f'{OUT}/vehicles.json', {'kinds': {k: kinds[k] for k in order}})
     print('vehicles.json', list(kinds), round(sum(os.path.getsize(f'{OUT}/{f}') for f in os.listdir(OUT)) / 1e6, 2), 'MB')
 

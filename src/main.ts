@@ -1,11 +1,12 @@
-import type { DebugApi, GameEvent, PeopleData, Quality, SensorMode, TimeOfDay, VehiclesData } from './contracts.ts'
+import type { DebugApi, PeopleData, Quality, SensorMode, TimeOfDay, VehiclesData } from './contracts.ts'
 import { Sound } from './audio/sound.ts'
 import { Diary } from './game/diary.ts'
 import { Frames } from './game/frame.ts'
-import { Game, nothing } from './game/game.ts'
+import { Game } from './game/game.ts'
 import { breathe, calmly, guard, watch } from './game/guard.ts'
 import { Hands } from './game/hands.ts'
-import { Waiting } from './game/waiting.ts'
+import { MISSIONS } from './game/missions.ts'
+import { Progress } from './game/progress.ts'
 import { Ground } from './sim/ground.ts'
 import { RAD } from './sim/math.ts'
 import { STEP, Town } from './sim/simulation.ts'
@@ -20,16 +21,16 @@ const phone = matchMedia('(pointer: coarse)').matches, query = new URLSearchPara
 /** the name of this build is in the name of its file */
 const BUILD = /-([\w-]{8})\.js/.exec(import.meta.url)?.[1] ?? 'dev'
 
-const view = createView(), sound = new Sound()
+const view = createView(), sound = new Sound(), progress = new Progress()
 let game: Game | null = null, hands: Hands | null = null
 let button: -1 | 0 | 1 = 0
 
 const page = document.querySelector<HTMLElement>('#hud')!
-const actions: HudActions & { goto(x: number, z: number): void; twice(): void; steer(): void } = {
-  start: (mission) => { sound.unlock(); if (game) game.start(mission); else waiting.wish = mission },
-  resume: () => { sound.unlock(); game?.resume(); hands?.capture(); awake() },
-  restart: () => game?.restart(),
-  menu: () => { hands?.free(); game?.menu() },
+const actions: HudActions & { goto(x: number, z: number): void; twice(): void; steer(): void; next(): void } = {
+  start: (level) => { game?.start(level); hands?.capture() },
+  resume: () => { game?.resume(); hands?.capture() },
+  restart: () => { game?.restart(); hands?.capture() },
+  next: () => game?.next(),
   quality: (q) => {
     // the first word comes from the saved settings, every later one from the player himself: he decides also after a fall
     if (greeted) { guard.safe = false; guard.well(); choose(q) }
@@ -82,6 +83,12 @@ function awake(): void {
 }
 document.addEventListener('visibilitychange', () => { if (document.hidden) game?.pause(); last = 0 })
 
+// nobody taps a start button: the first touch of any kind gives the sound, keeps the screen on, and takes the still picture away
+const first = (): void => { sound.unlock(); awake(); touched = true }
+for (const kind of ['touchend', 'pointerup', 'keydown', 'click']) addEventListener(kind, first, { capture: true })
+let touched = false
+for (const kind of ['touchstart', 'pointerdown', 'keydown', 'wheel']) addEventListener(kind, () => { touched = true }, { capture: true, once: true, passive: true })
+
 // the graphics chip can be taken away from the page, on phones above all: then only a new start helps, and the player decides when
 let lost = false
 canvas.addEventListener('webglcontextlost', (e) => {
@@ -94,6 +101,18 @@ canvas.addEventListener('webglcontextlost', (e) => {
   again.onclick = () => location.reload()
 })
 
+// ------------------------------------------------------------------------------------------ the still picture
+
+/** A still picture of the city stands in front of the living one until that is as good and all of the city is there: for three seconds at most, and not when somebody touches it. */
+let still = document.querySelector<HTMLElement>('#still'), behind = 0, whole = false
+function uncover(dt: number): void {
+  if (!still || (!touched && !(view.complete && whole) && (behind += dt) < 3)) return
+  const s = still
+  still = null
+  s.addEventListener('transitionend', () => s.remove())
+  s.classList.add('gone')
+}
+
 // ------------------------------------------------------------------------------------------ loading
 
 async function file(name: string): Promise<ArrayBuffer> {
@@ -105,9 +124,11 @@ const read = async <T>(name: string): Promise<T> => JSON.parse(new TextDecoder()
 /** the sizes of the models: the game knows sensible ones itself, so a broken file must not stop it */
 const maybe = <T>(name: string): Promise<T | null> => read<T>(name).catch((e) => { console.error(name, e); return null })
 
-// the menu comes first and waits for the city: a phone never stands on an empty page
-hud.update(nothing(), 0)
-const waiting = new Waiting(page), quiet = document.querySelector<HTMLElement>('#quiet')!
+// the title stands over the still picture of the city, with a line that fills up: a phone never stands on an empty page
+const quiet = document.querySelector<HTMLElement>('#quiet')!
+let share = 0
+const bar = setInterval(() => hud.loading(Math.max(share, pack ? (pack.got / pack.all) * 0.3 : 0), ''), 100)
+hud.loading(0, '')
 if (guard.safe) { quiet.hidden = false; quiet.textContent = guard.killed ? `Light picture. Last stop: ${guard.last!.step}` : 'Light picture. The settings can change it.' }
 
 /** All that a phone needs before the start, in one piece: the first script of the page has asked for it before the program itself was here. */
@@ -119,15 +140,13 @@ const more = pack && MORE ? new Pack(pack.done.then(() => soon(fetch(MORE))), { 
 async function load(): Promise<void> {
   const page = performance.now() / 1000, { net, unpack, end } = watch({ base, packs: [pack, more].filter((p) => p !== null), phone, gently: guard.safe })
   choose(hud.settings.quality)
-  // the menu and the still picture are painted before the page gets busy
+  // the title and the still picture are painted before the page gets busy
   await breathe()
   // the chip first of all: it works on the shaders while the files are on their way
-  view.begin(canvas)
-  // the net gives the first part of the bar, the work the rest
-  waiting.also(() => (pack ? (pack.got / pack.all) * 0.3 : 0))
+  view.begin(canvas, MISSIONS[progress.next(MISSIONS.length) - 1].light)
   const map = file('world/centre.bin').then((b) => calmly(readCentre(b))).then((c) => { Object.assign(c.city, { stamp: c.stamp, water: { sea: c.sea, lakes: c.lakes } }); return c })
   let shaders = 0
-  const drawn = view.init(canvas, map.then((c) => c.city), (p) => { waiting.progress(0.1 + p * 0.88); if (p >= 6 / 7 && !shaders) shaders = performance.now() / 1000 })
+  const drawn = view.init(canvas, map.then((c) => c.city), (p) => { share = 0.1 + p * 0.88; if (p >= 6 / 7 && !shaders) shaders = performance.now() / 1000 })
   const centre = await map
   hud.city(centre.city)
   const town = await calmly(Town.make(centre.city, new Ground(centre.sheet)))
@@ -135,13 +154,12 @@ async function load(): Promise<void> {
   await drawn
   if (shaders) shaders = performance.now() / 1000 - shaders
   guard.step('streets')
-  game = new Game(town, size)
+  game = new Game(town, size, progress)
   hands = new Hands(game, canvas, hud.settings)
   fit()
   addEventListener('resize', fit)
-  waiting.end()
-  if (waiting.wish) game.start(waiting.wish)
-  guard.step('menu')
+  clearInterval(bar)
+  guard.step('ready')
   requestAnimationFrame(tick)
   const total = performance.now() / 1000, kept = !!request && !!(await request.catch(() => null))?.headers.has('x-kept')
   guard.loaded({ total, page, net: net.seconds, unpack: unpack.seconds, shaders, rest: Math.max(0, total - page - net.seconds - unpack.seconds - shaders), kept })
@@ -150,21 +168,25 @@ async function load(): Promise<void> {
   void later(centre).finally(() => setTimeout(end, 30000))
 }
 
-/** What the menu does not need comes while it stands: the sounds, a copy of the game for the next visit, and the city around the centre. */
+/** What the first picture does not need comes now: the city around the centre first, then the sounds, and a copy of the game for the next visit. */
 async function later({ city, sheet }: Centre): Promise<void> {
+  if (!guard.safe) await surroundings(city, sheet).catch((e) => console.warn('the city around the centre did not come', e))
+  whole = true
   sound.load()
   if (phone && import.meta.env.PROD) setTimeout(() => void navigator.serviceWorker?.register(`${base}sw.js`).catch((e) => console.warn('not kept on this phone', e)), 1500)
-  if (guard.safe) return
-  try {
-    const ring = await calmly(readRing(await file('world/ring.bin'), city), 6, breathe)
-    view.grow(city)
-    game!.grow(await calmly(Town.make(city, new Ground(sheet, ring.sheet)), 6, breathe))
-  } catch (e) { console.warn('the city around the centre did not come', e) }
+}
+
+/** Behind the still picture the work may take long steps, later none that one could see. */
+async function surroundings(city: Centre['city'], sheet: Centre['sheet']): Promise<void> {
+  const file1 = await file('world/ring.bin'), calm = <T>(steps: Generator<void, T>): Promise<T> => (still ? calmly(steps) : calmly(steps, 6, breathe))
+  const ring = await calm(readRing(file1, city))
+  view.grow(city)
+  game!.grow(await calm(Town.make(city, new Ground(sheet, ring.sheet))))
 }
 
 // ------------------------------------------------------------------------------------------ the loop
 
-const frames = new Frames(), silent: GameEvent[] = []
+const frames = new Frames()
 let last = 0, rest = 0, frozen = false, rate = 0
 /** seconds since the first picture, and in the present phase; and what the record says about it */
 let running = 0, since = 0, told = 0, phase = ''
@@ -186,26 +208,15 @@ function count(dt: number): void {
 
 /** The record is written every five seconds: so it says what was going on when the page was closed. */
 function log(dt: number): void {
-  const h = game!.hud, now = `${h.phase === 'menu' ? 'menu' : `mission ${h.mission.number}`} ${h.phase === 'playing' || h.phase === 'menu' ? '' : h.phase}`.trim()
+  const h = game!.hud, now = `mission ${h.mission.number} ${h.phase === 'playing' ? '' : h.phase}`.trim()
   running += dt; since += dt
   if (now !== phase) { phase = now; since = told = 0; guard.step(now) } else if (since - told > 5) { told = since; guard.step(`${now} + ${Math.round(since)} s`) }
   if (running > 60 && running - dt <= 60 && !guard.safe) guard.well()
-  quiet.hidden = !quiet.textContent || h.phase !== 'menu'
+  quiet.hidden = !quiet.textContent || h.phase !== 'paused'
 }
 
-/** The still picture of the opening view stands in front of the living one until that is as good, or a mission begins. */
-let still = document.querySelector<HTMLElement>('#still')
-const covered = (): boolean => !!still && game!.hud.phase === 'menu'
-function uncover(): void {
-  if (!still || (covered() && !view.complete)) return
-  const s = still
-  still = null
-  s.addEventListener('transitionend', () => s.remove())
-  s.classList.add('gone')
-}
-
-/** Pictures a second: even and cool on a phone, calm behind the menu. Every picture brings the city a step further, so behind the still one they are quick. */
-const pace = (): number => (covered() ? 60 : game!.hud.phase === 'menu' ? 20 : phone ? hud.settings.fps : 60)
+/** Pictures a second: even and cool on a phone. Every picture brings the city a step further, so behind the still one they are quick. */
+const pace = (): number => (still ? 60 : phone ? hud.settings.fps : 60)
 
 function tick(now: number): void {
   if (lost) return
@@ -216,11 +227,11 @@ function tick(now: number): void {
   if (last && dt < 1 / pace() - 0.003) return
   last = now
   rate += (1 / Math.max(dt, 0.001) - rate) * 0.05
-  // nothing moves behind the still picture: the living one begins exactly where that ends
-  if (!frozen && !covered()) advance(Math.min(dt, 0.25))
+  // nothing happens behind the still picture that the player would miss
+  if (!frozen && !still) advance(Math.min(dt, 0.25) * game.pace)
   view.rate = pace()
   picture(dt)
-  uncover()
+  uncover(dt)
   count(Math.min(dt, 1))
   log(Math.min(dt, 1))
 }
@@ -248,7 +259,7 @@ function picture(dt: number): void {
   view.draw(state, halt ? 0 : dt)
   const h = g.show()
   hud.update(h, dt)
-  sound.update(h, h.phase === 'menu' ? silent : sim.events, dt)
+  sound.update(h, sim.events, dt)
   sim.events.length = 0
 }
 
@@ -259,7 +270,7 @@ if (query.has('debug')) {
   let ready = () => {}
   const api: DebugApi = {
     ready: new Promise<void>((done) => { ready = done }),
-    start: (mission, seed) => { light = null; game!.start(mission, seed); game!.resume() },
+    start: (mission, seed) => { light = null; touched = true; game!.start(mission, seed) },
     freeze: () => { frozen = true },
     step: (seconds) => { for (let i = Math.round(seconds / STEP); i > 0; i--) step() },
     look: (o) => {
@@ -286,7 +297,7 @@ if (query.has('debug')) {
 
 function failed(why: unknown): void {
   console.error(why) // goes into the record
-  waiting.end()
+  clearInterval(bar)
   quiet.hidden = false
   quiet.textContent = document.createElement('canvas').getContext('webgl2') ? 'Something is missing. Please load the page again.' : 'This browser cannot show the city: it needs WebGL 2.'
 }

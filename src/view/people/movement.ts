@@ -7,7 +7,7 @@ import { isWeapon, CARRIED, type Carried, type Clip } from '../../contracts.ts'
 /** movements that people.json has beyond the contract */
 export type Movement = Clip | 'carry' | 'idleUmbrella' | 'idleShoulder' | 'idleCarry'
 
-const WALKS = new Set<Clip>(['walk', 'walk2', 'walkOld']), STANDS = new Set<Clip>(['idle', 'idle2', 'talk', 'phone', 'idleShift', 'idlePockets', 'idleFolded', 'talkHands', 'listen'])
+const WALKS = new Set<Clip>(['walk', 'walk2', 'walkOld', 'hurry']), STANDS = new Set<Clip>(['idle', 'idle2', 'talk', 'phone', 'idleShift', 'idlePockets', 'idleFolded', 'talkHands', 'listen'])
 const walks = (c: Clip) => WALKS.has(c), stands = (c: Clip) => STANDS.has(c)
 
 /** what can be seen in the hands: the things of the contract, and a phone */

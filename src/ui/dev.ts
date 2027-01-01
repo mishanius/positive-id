@@ -17,10 +17,10 @@ if (q.has('notch')) {
   ;['t', 'r', 'b', 'l'].forEach((side, i) => root.style.setProperty(`--n${side}`, `${inset[i]}px`))
 }
 if (!q.has('keep')) localStorage.removeItem('positive-id')
-if (q.has('played')) localStorage.setItem('positive-id', JSON.stringify({ best: { 1: 'A', 2: 'S', 3: 'B' }, steps: q.get('played') === 'all' ? ['look', 'zoom', 'film', 'lock', 'fire', 'area', 'fly', 'blocked'] : [] }))
+if (q.has('played')) localStorage.setItem('positive-id', JSON.stringify({ steps: ['look', 'zoom', 'film', 'lock', 'fire', 'area', 'fly', 'blocked'] }))
 
 const base = (): HudState => ({
-  mission: { number: 1, name: 'First light', brief: 'Three armed men walk somewhere in these streets. Take your time: look, be sure, then lock and fire.', timeLeft: 272 },
+  mission: { number: 1, name: 'First light', brief: 'Three armed men walk the streets. Find them, be sure, fire.', timeLeft: 272 },
   phase: 'playing', mode: 'day', zoom: 4.2, fov: 8.6,
   lock: { state: 'off', x: 0.5, y: 0.5, w: 0, h: 0, blockedFor: 0 },
   laser: { on: false, blocked: false },
@@ -39,15 +39,22 @@ const near = { zoom: 72, get fov() { return innerHeight > innerWidth ? 1.1 : 0.5
 /** the ground that the blast reaches, seen at 45 degrees */
 const ring = (unarmed: number): NonNullable<HudState['danger']> => { const t = target(); return { x: t.x, y: t.y + t.h * 0.3, w: t.w * 4.4, h: t.h * 3.2, unarmed } }
 const flight = (tgo: number): Partial<HudState> => ({ ...near, danger: ring(0), lock: { state: 'locked', ...target() }, laser: { on: true, blocked: false }, missiles: { left: 3, total: 8, inFlight: true, tgo } })
-const result = (o: Partial<NonNullable<HudState['result']>>): HudState['result'] => ({ shots: 4, hits: 3, armedKilled: 3, unarmedKilled: 0, seconds: 221, score: 2480, grade: 'A', ...o })
+const result = (o: Partial<NonNullable<HudState['result']>>): HudState['result'] => ({ shots: 4, hits: 3, armedKilled: 3, unarmedKilled: 0, seconds: 221, score: 2480, grade: 'A', stars: { won: true, clean: true, fast: false }, ...o })
+/** 20 levels and the watch without an end, the first `won` of them won */
+const levels = (won: number): HudState['levels'] => ['First light', 'Rush hour', 'Market day', 'Blackout', 'The white van', 'School is out', 'Long shadows', 'Roof by roof', 'Low sun', 'Two of a kind', 'Dust', 'Umbrella weather', 'The quiet block', 'Night shift', 'Black car at night',
+  'Last ferry', 'Under the trees', 'Nobody waits', 'White hot', 'The last chase', 'Endless watch'].map((name, i) => ({
+  number: i + 1, name, place: ['Villas', 'Old blocks', 'Old market', 'City park', 'Bus station', 'Towers by the lake', 'Promenade'][i % 7], light: (['morning', 'noon', 'afternoon', 'night', 'dust', 'dusk'] as const)[i % 6], clock: [410, 728, 940, 1397, 626, 1083][i % 6],
+  won: i < won, open: i <= won, stars: i < won ? 1 + (i * 2) % 3 : 0, of: i % 5 === 4 ? 4 : 3,
+}))
+const level = (number: number, name: string, brief: string): HudState['mission'] => ({ number, name, brief, timeLeft: 300 })
 
 const STATES: Record<string, () => Partial<HudState>> = {
   guide: () => ({ zoom: 12, fov: 3.4, footprint: [-190, 300, -150, 285, -138, 325, -180, 342] }),
-  menu: () => ({ phase: 'menu' }),
-  brief: () => ({ phase: 'brief' }),
   search: () => ({}),
-  /** as the first mission begins: near the first man, but he is still small */
+  /** as the first level begins: near the first man, but he is still small; `card` is the same with the card, all others stand without it */
   start: () => ({ zoom: 10, fov: 6.4 }),
+  card: () => ({ zoom: 10, fov: 6.4 }),
+  cardlong: () => ({ zoom: 10, fov: 6.4, mission: level(12, 'Umbrella weather', 'Two of them hide a rifle under a coat. Watch before you fire.') }),
   sure: () => ({ ...near, confirmed: true }),
   locked: () => ({ ...near, danger: ring(0), lock: { state: 'locked', ...target() }, confirmed: true, messages: say('LOCKED', 'good') }),
   close: () => ({ ...near, danger: ring(2), lock: { state: 'locked', ...target() }, confirmed: true }),
@@ -55,8 +62,8 @@ const STATES: Record<string, () => Partial<HudState>> = {
   steer: () => ({ ...flight(5.4), danger: ring(1), steer: true }),
   steered: () => ({ ...flight(3.8), lock: { state: 'off', x: 0.5, y: 0.5, w: 0, h: 0, blockedFor: 0 }, danger: ring(0), steered: true, messages: say('LASER MOVED. NOBODY GETS HURT.', 'good') }),
   nobody: () => ({ zoom: 26, fov: 2.2, footprint: [30, 120, 90, 110, 100, 170, 36, 182], nobody: true }),
-  market: () => ({ mission: { ...base().mission, number: 3, name: 'Market day' }, zoom: 24, fov: 2.4 }),
-  dust: () => ({ mission: { ...base().mission, number: 5, name: 'Dust' }, zoom: 10, fov: 6.4 }),
+  market: () => ({ mission: { ...level(3, 'Market day', ''), tip: 'radio' }, zoom: 24, fov: 2.4 }),
+  dust: () => ({ mission: { ...level(5, 'Dust', ''), tip: 'warm' }, zoom: 10, fov: 6.4 }),
   byhand: () => ({ ...near, laser: { on: true, blocked: false }, missiles: { left: 3, total: 8, inFlight: true, tgo: 6.4 } }),
   blocked: () => ({ ...near, lock: { state: 'blocked', ...target(), blockedFor: 0.9 }, messages: say('VIEW BLOCKED', 'warn') }),
   lost: () => ({ ...near, lock: { state: 'lost', ...target() }, messages: say('LOCK LOST', 'warn') }),
@@ -67,18 +74,23 @@ const STATES: Record<string, () => Partial<HudState>> = {
   late: () => ({ mode: 'whot', mission: { ...base().mission, timeLeft: 41 }, missiles: { left: 1, total: 8, inFlight: false, tgo: 0 }, armed: { left: 1, total: 3 }, unarmedKilled: 3, messages: say('1 ARMED MAN LEFT', 'info') }),
   report: () => ({ missiles: { left: 11, total: 16, inFlight: false, tgo: 0 }, messages: say('REPORT: ARMED MAN CLOSE TO YOUR CROSS', 'info') }),
   empty: () => ({ mode: 'bhot', missiles: { left: 0, total: 8, inFlight: false, tgo: 0 }, armed: { left: 1, total: 3 }, messages: say('MISSED', 'warn') }),
-  paused: () => ({ phase: 'paused' }),
-  won: () => ({ phase: 'won', armed: { left: 0, total: 3 }, result: result({}) }),
-  lostunarmed: () => ({ phase: 'lost', lostBecause: 'unarmed', unarmedKilled: 4, armed: { left: 1, total: 3 }, result: result({ armedKilled: 2, unarmedKilled: 4, grade: 'D', score: 310 }) }),
-  lostfuel: () => ({ phase: 'lost', lostBecause: 'fuel', armed: { left: 2, total: 3 }, result: result({ armedKilled: 1, hits: 1, grade: 'D', score: 420, seconds: 360 }) }),
+  paused: () => ({ phase: 'paused', levels: levels(0) }),
+  /** the same after eleven levels, for the list */
+  far: () => ({ phase: 'paused', levels: levels(11), mission: level(12, 'Umbrella weather', '') }),
+  won: () => ({ phase: 'won', armed: { left: 0, total: 3 }, levels: levels(1), result: result({ next: { number: 2, name: 'Rush hour' } }) }),
+  wonchase: () => ({ phase: 'won', mission: level(15, 'Black car at night', ''), armed: { left: 0, total: 8 }, levels: levels(15), result: result({ stars: { won: true, clean: false, fast: true, chase: true }, next: { number: 16, name: 'Last ferry' } }) }),
+  lostunarmed: () => ({ phase: 'lost', lostBecause: 'unarmed', unarmedKilled: 4, armed: { left: 1, total: 3 }, levels: levels(0), result: result({ armedKilled: 2, unarmedKilled: 4, stars: { won: false, clean: false, fast: false } }) }),
+  lostfuel: () => ({ phase: 'lost', lostBecause: 'fuel', armed: { left: 2, total: 3 }, levels: levels(0), result: result({ armedKilled: 1, hits: 1, stars: { won: false, clean: false, fast: false } }) }),
+  /** the watch without an end is over */
+  over: () => ({ phase: 'lost', lostBecause: 'missiles', mission: level(21, 'Endless watch', ''), levels: levels(20), result: result({ score: 14250, waves: 5, stars: { won: true, clean: true, fast: false } }) }),
 }
 
 let state = base()
-const live = q.has('live'), waits = q.has('waits')
+const live = q.has('live')
 const calls: string[] = []
 const log = (name: string) => (...a: unknown[]): void => { calls.push(`${name}(${a.map((v) => (typeof v === 'number' ? +v.toFixed(3) : v)).join(', ')})`) }
 const hud = new Hud(root, {
-  start: (n) => { log('start')(n); show('brief'); state.mission.number = n }, resume: () => { log('resume')(); show('search') }, restart: () => { log('restart')(); show('search') }, menu: () => { log('menu')(); show('menu') },
+  start: (n) => { log('start')(n); show('search') }, resume: () => { log('resume')(); show('search') }, restart: () => { log('restart')(); show('search') }, next: () => { log('next')(); show('card') },
   quality: log('quality'), sound: log('sound'), lock: log('lock'), twice: log('twice'), goto: log('goto'), steer: log('steer'), fire: log('fire'), mode: (m) => { log('mode')(m); state.mode = m }, circle: log('circle'), pan: log('pan'),
   zoom: (f, x, y) => { log('zoom')(f, x, y); state.zoom *= f; state.fov /= f }, pause: () => { log('pause')(); show('paused') },
 })
@@ -88,16 +100,17 @@ function show(name: string, still?: string): void {
   if (name === 'loading') { hud.loading(0.42, 'Building the city'); return }
   const [first, page] = name.split('-')
   state = { ...base(), ...STATES[first]() }
-  hud.update(state, waits ? 0 : 0.05)
+  hud.update(state, 0.05)
+  if (!name.startsWith('card')) hud['card']['left'] = 0
   if (page) [...root.querySelectorAll<HTMLButtonElement>('.menu button')].find((b) => b.textContent?.toLowerCase().includes(page))?.click()
 }
 Object.assign(window, { __hud: hud, __show: show, __calls: calls, __state: () => state, __set: (o: Partial<HudState>) => { Object.assign(state, o) } })
 
 if (q.get('map') !== '0') void fetch('world/city.json').then((r) => (r.ok ? r.json() : null)).then((c: CityData | null) => { if (c) hud.city({ ...c, names: [['City park', 30, 140, 90], ['Bus station', 118, 62, 60], ['Lake', -78, 236, 80], ['Old market', 60, 262, 60], ['Promenade', -430, 40, 200], ['Marina', -470, 420, 150]] }) }).catch(() => { /* no city yet */ })
-show(q.get('state') ?? 'menu', q.get('still') ?? 'bright')
+show(q.get('state') ?? 'card', q.get('still') ?? 'bright')
 
 const names = Object.keys(STATES)
-let at = Math.max(0, names.indexOf(q.get('state') ?? 'menu')), behind = 0
+let at = Math.max(0, names.indexOf(q.get('state') ?? 'card')), behind = 0
 addEventListener('keydown', (e) => {
   if (e.key === 'n' || e.key === 'p') { at = (at + (e.key === 'n' ? 1 : -1) + names.length) % names.length; show(names[at]) }
   if (e.key === 'b') { behind = (behind + 1) % 3; image.src = STILLS[Object.keys(STILLS)[behind]] }
@@ -107,8 +120,10 @@ let last = performance.now()
 const frame = (now: number): void => {
   const dt = Math.min(0.1, (now - last) / 1000)
   last = now
-  if (live && state.missiles.inFlight) state.missiles.tgo = state.missiles.tgo > dt ? state.missiles.tgo - dt : 10
-  if (q.get('state') !== 'loading' || state.phase !== 'playing') hud.update(state, waits ? 0 : dt)
   requestAnimationFrame(frame)
+  // as in the game: nobody looks, nothing happens
+  if (document.hidden) return
+  if (live && state.missiles.inFlight) state.missiles.tgo = state.missiles.tgo > dt ? state.missiles.tgo - dt : 10
+  if (q.get('state') !== 'loading' || state.phase !== 'playing') hud.update(state, dt)
 }
 requestAnimationFrame(frame)

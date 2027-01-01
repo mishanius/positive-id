@@ -13,7 +13,8 @@ import { gzipSync } from 'node:zlib'
  * [name, 3]: the page asks for it three times, and until then its bytes are kept.
  */
 export const FIRST = [
-  'sky/dusk.bin',
+  // the light of every hour: nobody knows with which level somebody begins
+  'sky/*.bin',
   // the game itself
   'world/centre.bin', ['people/people.json', 2], 'vehicles/vehicles.json',
   // houses and ground of the centre as the opening view shows them
@@ -28,7 +29,7 @@ export const FIRST = [
 export const MORE = [
   // the next mission takes place in all of the city
   'world/ring.bin',
-  'sky/morning.bin', 'sky/noon.bin', 'sky/afternoon.bin', 'sky/dust.bin', 'sky/night.bin', 'world/warm/*.webp',
+  'world/warm/*.webp',
   // the city from near by comes before everything else, or the ground stays coarse
   'city/ground.bin', 'city/skins.bin',
   'vehicles/cars.bin', 'vehicles/pictures.bin', 'trees/trees.bin', 'trees/leaves.bin', 'props/things.bin', 'props/landmarks.bin', 'props/atlas.bin',

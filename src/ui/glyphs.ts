@@ -1,15 +1,15 @@
+import type { TimeOfDay } from '../contracts.ts'
 import { draw } from './dom.ts'
-import type { MissionText } from './missions.ts'
 
-/** The way of the sun over the horizon, and where it stands when the mission begins: left is morning, right is evening. */
-export function sky(m: MissionText): SVGSVGElement {
-  const a = ((m.clock / 60 - 6) / 12) * Math.PI
+/** The way of the sun over the horizon, and where it stands when the level begins (`clock`: minutes of the day): left is morning, right is evening. */
+export function sky(light: TimeOfDay, clock: number): SVGSVGElement {
+  const a = ((clock / 60 - 6) / 12) * Math.PI
   const at = (angle: number): [string, string] => [(22 - 17 * Math.cos(angle)).toFixed(1), (22 - 17 * Math.sin(angle)).toFixed(1)]
-  const night = m.light === 'night', [x, y] = at(night ? 2.1 : a)
+  const night = light === 'night', [x, y] = at(night ? 2.1 : a)
   const body = night
     ? `<path d="M${x} ${y}m-1.2 -4.6a4.7 4.7 0 1 0 5.4 6.6a4.4 4.4 0 0 1 -5.4 -6.6z" fill="currentColor"/>`
     : `<g clip-path="inset(-30px -30px 0 -30px)"><path d="M0 -8H44V22H0z" fill="none"/><circle cx="${x}" cy="${y}" r="4.2" fill="currentColor"/></g>`
-  const haze = m.light === 'dust' ? '<path d="M5 9.5H31M9 13.5H39M3 17.5H27" stroke="currentColor" stroke-width="1.2"/>' : ''
+  const haze = light === 'dust' ? '<path d="M5 9.5H31M9 13.5H39M3 17.5H27" stroke="currentColor" stroke-width="1.2"/>' : ''
   return draw('0 0 44 26', `<path d="M5 22A17 17 0 0 1 39 22" fill="none" stroke="currentColor" stroke-width="1" opacity=".38"${night ? ' stroke-dasharray="1.6 3"' : ''}/>${body}${haze}<path d="M1 22.7H43" stroke="currentColor" stroke-width="1.4"/>`, 'sky')
 }
 
@@ -18,6 +18,12 @@ export const arrow = (way: -1 | 1): SVGSVGElement => {
   const d = way < 0 ? 'M9 3L3 10L9 17' : 'M3 3L9 10L3 17'
   return draw('0 0 12 20', `<path d="${d}" fill="none" stroke="#000" stroke-opacity=".7" stroke-width="5"/><path d="${d}" fill="none" stroke="currentColor" stroke-width="2.2"/>`)
 }
+
+/** A star that is won or not: its class decides. */
+export const star = (): SVGSVGElement => draw('0 0 24 24', '<path d="M12 2.2l2.9 6.5 7.1.7-5.3 4.8 1.5 7L12 17.6 5.8 21.2l1.5-7L2 9.4l7.1-.7z"/>', 'one')
+
+/** The four corners of the lock, as the frame of something chosen. */
+export const marks = (): SVGSVGElement[] => [0, 1, 2, 3].map((i) => draw('0 0 14 14', '<path d="M1 13V1H13"/>', `mark m${i}`))
 
 export const bars = (): SVGSVGElement => draw('0 0 24 24', '<path d="M8.5 4v16M15.5 4v16" stroke="#000" stroke-opacity=".75" stroke-width="5"/><path d="M8.5 5v14M15.5 5v14" stroke="currentColor" stroke-width="2.4"/>')
 export const tick = (): SVGSVGElement => draw('0 0 16 16', '<path d="M2.5 8.5l3.6 3.7L13.5 4" fill="none" stroke="#000" stroke-opacity=".75" stroke-width="4.4" stroke-linecap="square"/><path d="M2.5 8.5l3.6 3.7L13.5 4" fill="none" stroke="currentColor" stroke-width="2.2"/>', 'tick')

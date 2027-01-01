@@ -15,6 +15,8 @@ export class Hands {
   private pressed = 0
   /** the pointer was free on purpose: its end is no reason to pause */
   private expected = false
+  /** the browser does not let the page hold the pointer: then one drags */
+  private refused = false
 
   constructor(game: Game, canvas: HTMLCanvasElement, settings: { mouseSpeed: number; invertZoom: boolean }) {
     this.game = game; this.canvas = canvas; this.settings = settings
@@ -34,9 +36,9 @@ export class Hands {
 
   /** Call it inside a click. */
   capture(): void {
-    if (matchMedia('(pointer: coarse)').matches || !this.canvas.requestPointerLock) return
+    if (matchMedia('(pointer: coarse)').matches || !this.canvas.requestPointerLock) { this.refused = true; return }
     // the promise is missing in older browsers, and it fails when the player has just left with Escape: then he drags
-    try { void Promise.resolve(this.canvas.requestPointerLock()).catch(() => {}) } catch { /* the same */ }
+    try { void Promise.resolve(this.canvas.requestPointerLock()).catch(() => { this.refused = true }) } catch { this.refused = true }
   }
 
   free(): void { if (this.locked) { this.expected = true; document.exitPointerLock() } }
@@ -60,7 +62,9 @@ export class Hands {
   private press(e: MouseEvent): void {
     if (this.game.hud.phase !== 'playing' || e.button !== 0 || this.onButton(e)) return
     if (this.locked) this.game.control.lock = true
-    else { this.dragging = true; this.moved = 0; this.pressed = e.timeStamp }
+    // the game begins without a click: the first one takes the camera
+    else if (!this.refused && !this.dragging) this.capture()
+    if (!this.locked && this.refused) { this.dragging = true; this.moved = 0; this.pressed = e.timeStamp }
   }
 
   private lift(e: MouseEvent): void {

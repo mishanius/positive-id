@@ -16,11 +16,12 @@ from rig import BODY, CACHE, HOLD, ID, fold
 STILL, PER_SPEED = 0.0025, 0.0035
 LONGEST = 0.8  # seconds between two moments
 # who stands has slow feet and soft movements: a little further off is still only a pixel at the closest zoom. In a fast step it would show
-SOFT = {'idle2': 1.7, 'phone': 1.7, 'talk': 1.4, 'talkHands': 1.15, 'listen': 1.6, 'idleShift': 1.7, 'idlePockets': 1.7, 'idleFolded': 1.7, 'walk': 0.9, 'run': 0.7}
+SOFT = {'idle2': 1.7, 'phone': 1.7, 'talk': 1.4, 'talkHands': 1.15, 'listen': 1.6, 'idleShift': 1.7, 'idlePockets': 1.7, 'idleFolded': 1.7, 'enterCar': 1.6, 'hurry': 0.8, 'walk': 0.9, 'run': 0.7}
 # movements over the same recorded legs keep the same moments: then the legs are stored once when the file is packed
 GROUPS = [['walk', 'carry', 'walkShoulder', 'walkUmbrella', 'walkRifle'], ['run', 'runRifle'], ['idle', 'idleCarry', 'idleShoulder', 'idleUmbrella']]
-PLACE = np.array([[-0.9, -0.9, -1.75], [1.8, 3.0, 3.0]])  # lowest corner and size of the box, metres
+PLACE = np.array([[-0.9, -0.9, -1.75], [2.1, 3.0, 3.15]])  # lowest corner and size of the box, metres
 STEPS = np.array([1023, 2047, 2047])
+ONCE = ('fall', 'enterCar')  # these have an end
 
 
 def joints(rest):
@@ -150,7 +151,7 @@ def write(path, takes, men_only):
     names, index, rows, at = list(takes['m']), {}, [], 0
     feel = {g: feelers(next(iter(made.values())).rest, [c['source'] for c in cast(g)]) for g, made in takes.items()}
     for group in GROUPS + [[k] for k in names if not any(k in g for g in GROUPS)]:
-        loop = group != ['fall']
+        loop = group[0] not in ONCE
         for k in group:
             s = takes['m'][k]
             index[k] = dict(frames=len(s) - (0 if loop else 1), loop=loop, speed=s.speed, keys={}, rows={})

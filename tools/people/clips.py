@@ -16,16 +16,17 @@ from rig import BODY, ID, PARENT, about, basis, unit
 X, Y, Z = np.eye(3)
 RIFLE_FORE = 0.285  # from the grip to where the left hand holds
 WALK, STROLL, RUN, OLD = (1.15, 1.32), (1.3, 0.965), (0.75, 2.82), (1.4, 0.7)  # seconds of one cycle and speed over ground, for both genders
+HURRY, SPRINT = (0.9, 2.0), (0.56, 5.6)
 
 SOURCES = {
     'm': dict(walk='m_walk_neutral_02', walk2='m_walk_neutral_01', run='m_run_neutral_01', idle='m_idle_neutral_02', idle2='m_idle_waiting_02',
               talk='m_gestic_talk_self_assured_01', phone='m_cell_phone_talk_01', sit='m_sit_chair_idle_neutral_01', shift='m_idle_neutral_06',
               pockets='m_idle_neutral_07', folded='m_idle_waiting_01', hands='m_gestic_talk_excited_01', listen='m_gestic_listen_neutral_01',
-              thinking='m_gestic_thoughtful_01', old='m_walk_slow_01'),
+              thinking='m_gestic_thoughtful_01', old='m_walk_slow_01', hurry='m_walk_fast_02', sprint='m_run_fast_01', sitdown='m_sit_down_chair_right'),
     'f': dict(walk='f_walk_neutral', walk2='f_walk_slow_02', run='f_run_neutral_01', idle='f_idle_neutral_02', idle2='f_idle_waiting_01',
               talk='f_gestic_talk_self-assured_02', phone='f_cell_phone_talk_01', sit='f_sit_chair_idle_neutral_01', shift='f_idle_neutral_06',
               pockets='f_idle_neutral_05', folded='f_idle_waiting_02', hands='f_gestic_talk_excited_01', listen='f_gestic_listen_neutral_01',
-              thinking='f_gestic_thoughtful_01', old='f_walk_slow_01'),
+              thinking='f_gestic_thoughtful_01', old='f_walk_slow_01', hurry='f_walk_fast_02'),
 }
 # where the piece of a recording begins in which the hands speak, but stay in front of the body; and the one in which a hand is at the chin
 FROM = {'m': dict(talk=305, hands=499, thinking=(105, 255)), 'f': dict(talk=465, hands=241, thinking=(120, 170))}
@@ -415,6 +416,66 @@ def fall(rest, source):
     return s
 
 
+# ------------------------------------------------------------------------------------------------ into the car
+
+# the left front door of the sedan, seen from where he stands: to the left (the front of the car) and ahead (into it). That of the pickup differs by two centimetres
+DOOR = dict(hinge=(1.385, 0.575), handle=1.055, high=0.90, open=(0.40, 0.85), shut=(2.20, 2.60), angle=65)
+
+
+def door(t):
+    """where the handle is at every second, and how far the door is open"""
+    a = np.radians(DOOR['angle'] * (smooth((t - DOOR['open'][0]) / (DOOR['open'][1] - DOOR['open'][0])) - smooth((t - DOOR['shut'][0]) / (DOOR['shut'][1] - DOOR['shut'][0]))))
+    (x, z), r = DOOR['hinge'], DOOR['handle']
+    return np.stack([x - r * np.cos(a), np.full(len(t), DOOR['high']), z - 0.04 - r * np.sin(a)], 1), a
+
+
+def enter_car(rest, source):
+    """2.8 seconds: pulls the door open, steps in with the right foot, ducks, sits down, pulls the left foot in and the door shut.
+    He stands at the handle and faces the car, whose side is half a metre ahead; the front of the car is on his left."""
+    n = round(2.8 * mo.FPS) + 1
+    t = np.arange(n) / mo.FPS
+    o = mo.load(rest, source)
+    # trunk and hips turn and bend as somebody really did who sat down on a chair beside him, only quicker
+    s = mo.sample(o, np.clip(keys(t, (0, 0.5), (0.85, 0.9), (1.2, 1.45), (1.45, 1.85), (1.75, 2.3), (2.0, 2.9), (2.4, 3.6), (2.8, 3.9)) * o.fps, 0, len(o) - 1), False)
+    high, sole, floor = rest.P[0][1], rest.P[ID['L Foot']][1], 0.25 + rest.P[ID['L Foot']][1]
+    s.root = keys(t, (0, (0, high, 0)), (0.32, (0.05, high - 0.02, 0.11)), (0.72, (-0.08, high - 0.02, -0.05)), (0.9, (0, high - 0.03, 0)), (1.12, (0.24, high - 0.1, 0.17)), (1.3, (0.4, 0.67, 0.42)),
+                  (1.5, (0.45, 0.57, 0.74)), (1.72, (0.43, 0.54, 0.98)), (1.95, (0.40, 0.53, 1.03)), (2.1, (0.40, 0.53, 1.03)), (2.8, (0.40, 0.53, 1.03)))
+    side = s.since_rest('Pelvis') @ X
+    side = unit(side * [1, 0, 1])
+    lean = keys(t, (0, 0), (0.3, 15), (0.72, 0), (0.95, 12), (1.27, 52), (1.46, 46), (1.74, 16), (2.05, -6), (2.3, -4), (2.8, -12))
+    for bone, part in (('Spine', 0.3), ('Spine1', 0.3), ('Spine2', 0.25), ('Neck', 0.25)):
+        s.turn(bone, about(side, deg(lean * part)))
+    # he leans out to the door that he pulls shut
+    out = keys(t, (0, 0), (1.9, 0), (2.25, 30), (2.48, 12), (2.65, 0), (2.8, 0))
+    for bone in ('Spine', 'Spine1', 'Spine2'):
+        s.turn(bone, about(X, deg(-out / 3)))
+    way = {'R': keys(t, (0, (-0.12, sole, 0.02)), (0.8, (-0.12, sole, 0.02)), (0.86, (-0.12, sole, 0.02)), (1.02, (0.06, 0.34, 0.12)), (1.2, (0.42, 0.52, 0.48)),
+                     (1.38, (0.74, floor + 0.06, 0.86)), (1.52, (0.82, floor, 0.98)), (1.6, (0.82, floor, 0.98)), (2.8, (0.84, floor, 1.0))),
+           'L': keys(t, (0, (0.1, sole, 0)), (0.5, (0.1, sole, 0)), (0.86, (0.1, sole, 0)), (0.92, (0.1, sole, 0)), (1.06, (0.32, sole + 0.07, 0.18)), (1.2, (0.5, sole, 0.33)), (1.26, (0.5, sole, 0.33)),
+                     (1.86, (0.5, sole, 0.33)), (1.92, (0.5, sole, 0.33)), (2.06, (0.57, 0.44, 0.46)), (2.2, (0.76, 0.44, 0.74)), (2.34, (0.84, floor, 0.86)), (2.42, (0.84, floor, 0.86)), (2.8, (0.84, floor, 0.86)))}
+    turned = {'R': keys(t, (0, -8), (0.86, -8), (1.2, 40), (1.5, 82), (2.8, 84)), 'L': keys(t, (0, 8), (0.92, 8), (1.2, 50), (1.9, 52), (2.25, 84), (2.8, 84))}
+    for b, path in way.items():
+        q = about(Y, deg(turned[b]))
+        for bone in ('Foot', 'Toe'):
+            s.r[:, ID[f'{b} {bone}']] = q @ rest.R[ID[f'{b} {bone}']]
+        ahead = unit((s.since_rest('Pelvis') @ Z) * [1, 0, 1])
+        reach(s, b, 'leg', path, ahead + np.outer(smooth((t - 1.0) / 0.3), (0, 0.9, 0)))
+    # the left hand opens the door and lets go of it half way; from the seat it pulls the door shut. The right one goes to the wheel
+    handle, a = door(t)
+    x, z = DOOR['hinge']
+    pull = np.stack([x - 0.62 * np.cos(a) + 0.06 * np.sin(a), np.full(n, 0.84), z - 0.62 * np.sin(a) + 0.06 * np.cos(a)], 1)
+    wheel = np.broadcast_to((0.82, 0.94, 1.04), (n, 3))
+    loose = {b: fist(s, b) for b in 'LR'}
+    for b, w, at, v in (('L', smooth((t - 0.04) / 0.26) * (1 - smooth((t - 0.58) / 0.16)), handle, smooth((t - 2.06) / 0.28) * (1 - smooth((t - 2.56) / 0.2))), ('R', smooth((t - 1.2) / 0.4), wheel, 0 * t)):
+        m = np.maximum(w, v)[:, None]
+        goal = loose[b] * (1 - m) + np.where(v[:, None] > w[:, None], pull, at) * m
+        own = s.r[:, ID[f'{b} Hand']] @ rest.hand[b]['local']
+        to = unit(goal - s.places()[:, ID[f'{b} UpperArm']])
+        grip(s, b, goal, unit(own[:, :, 0] * (1 - m) + to * m), unit(own[:, :, 1] * (1 - m) + np.array([0.0, 1, 0]) * m), unit(np.array([0.5 if b == 'L' else -0.5, -1, -0.2])), close=55)
+        s.off = {**getattr(s, 'off', {}), b: np.linalg.norm(fist(s, b) - goal, axis=1)}
+    return carry_frames(s, 0.0)
+
+
 # ------------------------------------------------------------------------------------------------ the clips
 
 
@@ -463,6 +524,12 @@ def build(rest, gender):
     for bone, angle in (('Spine1', 3), ('Spine2', 9 if gender == 'm' else 5), ('Neck', 5), ('Head', -4)):
         s.turn(bone, about(X, deg(angle)))
     out['walkOld'] = carry_frames(s)
+
+    s = gait(rest, src['hurry'], *HURRY)
+    bend(s, lean=5)
+    out['hurry'] = carry_frames(s)
+    if gender == 'm':
+        out['enterCar'] = enter_car(rest, src['sitdown'])
 
     s = walk.copy()
     calm(s, TRUNK, 0.45)

@@ -70,6 +70,39 @@ what is online, and the bigger city must not cost anything. It is measured befor
 What must not be lost: the phone never holds much more than it needs. No piece of work longer than 50 ms at a stretch, memory of the raw data is given back at once, the record names each step. After a fall the next
 start is gentle again: one thing at a time, two programs in the air.
 
+## 0f. Straight into the game, twenty levels, and the chase
+
+The player said after the first night: good, but zoomed out the picture looks pixelated; the game must start at once for whoever enters; more levels that get harder, in which armed men blend in with civilians and
+move fast between the buildings; and a boss stage inside a level.
+
+### Straight in
+- Whoever opens the page is in the game: still picture, then the live one, and level 1 (later: the first level he has not won) runs. No menu, no Start, nothing to tap. A card of two lines lies over the lower part of the
+  picture for four seconds ("LEVEL 3: MARKET DAY" and what is asked), while one can already look around and lock. The clock of the level begins with the first touch, or after eight seconds.
+- Sound begins with the first touch (browsers want it so). The first steps teach themselves as before.
+- The menu (levels, settings, how to play, credits) is behind the pause button. After a level: a short card with the result, and after three seconds or one tap the next level runs. Lost: one tap, the same level again at once.
+
+### Twenty levels
+Four chapters of five; each level has a name, an hour, a part of the city (by its plain name), and one new idea. They start easy, and every chapter ends with the chase. Stars: one for winning, one for nobody unarmed hurt, one for
+time. What is won stays won (kept on the phone). Level 20 is followed by the endless watch.
+- **What gets harder:** more armed men; larger and fewer hint areas; more people around them; less time and fewer missiles; harder light; the radio tells less; more things that look like a rifle.
+- **They blend in.** From chapter 2 on an armed man walks like everybody: in the flow of people, in a pair with somebody unarmed, waiting at a bus stop, standing with a group. His weapon is not always seen: under a coat, in a long
+  bag, along the leg; now and then he shifts it, opens the bag, looks around: whoever watches him for some seconds sees it. Confirming him by watching is the skill. An unarmed person never does these things.
+- **They move fast between buildings.** From chapter 2 on he crosses open ground in a sprint, from door to door, corner to corner, under trees, along walls; waits in cover; goes into a house and comes out at another door after 8 to 20 s. In
+  chapters 3 and 4 two of them work together: one looks out, the other runs.
+- Nothing may be unfair: every armed man can be seen for at least a third of the time; every level can be won by somebody who has won the one before.
+
+### The chase (levels 5, 10, 15, 20, and shorter ones inside 3, 8, 13, 18)
+1. **ALERT.** In the middle of the level the radio breaks in: a wanted man leaves a house in seconds. A point on the map and an amber arrow with the distance. "GO!" A bar of 15 s (10 s in the last chapter) runs out. The player drags, flies
+   over the map, or taps the arrow.
+2. **THE DOOR.** When the cross is near the point in time, the man comes out of the door, **marked** (a thin red bracket with WANTED). He walks, then runs to a car that waits with its engine on, and gets in. Too late: he is already in the car,
+   and only the radio tells colour and kind of the car and where it goes.
+3. **THE CAR.** As soon as he is in, the **mark is gone**. The car drives off fast: through the streets, overtakes, turns at the last moment, takes side streets, hides for seconds under trees or behind a tower, mixes with cars of the same kind
+   and colour. The lock is not given in this phase: **the player follows by hand**, and the camera helps only a little (the ground under the cross slows with the car when it is near). A bar "FOLLOW" fills while the cross is near the car (12 s in
+   all, more later) and empties slowly when it is not. Lost for longer than 10 s: the radio gives one report (street, direction); lost again: he is away, and the level goes on without this star.
+4. **APPROVED.** When the bar is full, the radio says it: "Confirmed. You are cleared to engage." Lock and FIRE are free. Ten seconds of flight, the car still drives: the laser must stay on it, houses can come between, people can be near
+   (STEER AWAY as always; then he may fire again).
+5. **Hit:** a larger explosion, slow picture for a second, WANTED MAN STOPPED, and a star. Firing at a wrong car or before the approval is not possible in phase 3.
+
 ## 1. Rules of the game
 
 1. The player sees only through the camera: a wide view of the city down to a 15 m wide patch of street.

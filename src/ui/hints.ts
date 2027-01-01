@@ -8,12 +8,14 @@ type Line = [what: string, word: string, more: string]
 const PHONE: Line[] = [['zoom', 'PINCH OR TAP TWICE', 'Zoom in, people are small from up here.'], ['lock', 'TAP A PERSON', 'The camera holds on to him.'], ['fire', 'FIRE', 'The missile needs ten seconds.']]
 const PHONE_LATER: Line[] = [['area', 'AMBER AREAS ON THE MAP: LOOK THERE', 'Tap the map to go there.'], ['look', 'DRAG', 'Look around.']]
 const COMPUTER: Line[] = [['look', 'MOUSE', 'look around'], ['zoom', 'WHEEL', 'zoom in, people are small from up here'], ['lock', 'CLICK', 'lock the person in the middle'], ['fire', 'SPACE', 'fire'], ['film', '1 2 3', 'day, white hot, black hot']]
+/** the game begins without a click, and without one the browser keeps the mouse */
+const TAKE: Line = ['take', 'CLICK', 'take the camera']
 const COMPUTER_LATER: Line[] = [['area', 'AMBER AREAS ON THE MAP: LOOK THERE', 'TAB takes you to the next one.']]
 const FLY: Record<'touch' | 'keys', Line> = { touch: ['fly', 'FLY', 'Look from the other side.'], keys: ['fly', 'Q E', 'fly: look from the other side'] }
-/** What only one mission needs, once: where it stands in the list (after the line with this name, '' at the top), and the line */
-const SPECIAL: Record<number, { after: string; line: Line }> = {
-  3: { after: 'zoom', line: ['radio', 'HOLD THE CROSS ON HIM: THE RADIO TELLS YOU IF IT IS A WEAPON', ''] },
-  5: { after: '', line: ['warm', 'DUST: WARM PEOPLE SHINE IN WHITE HOT', ''] },
+/** What the first level of its kind needs, once: where it stands in the list (after the line with this name, '' at the top), and the line */
+const SPECIAL: Record<NonNullable<HudState['mission']['tip']>, { after: string; line: Line }> = {
+  radio: { after: 'zoom', line: ['radio', 'HOLD THE CROSS ON HIM: THE RADIO TELLS YOU IF IT IS A WEAPON', ''] },
+  warm: { after: '', line: ['warm', 'DUST: WARM PEOPLE SHINE IN WHITE HOT', ''] },
 }
 const NOBODY: Record<'touch' | 'keys', Line> = { touch: ['nobody', 'NOBODY? FLY ROUND, OR WAIT', ''], keys: ['nobody', 'NOBODY? FLY ROUND, OR WAIT', 'Q and E fly round.'] }
 /** lines that are whole sentences, not the name of a key */
@@ -39,17 +41,18 @@ export class Hints {
 
   constructor(private store: Store) {
     // the hand on the mouse is only seen here; the rest shows in the state
-    addEventListener('mousemove', (e) => { if (this.live) this.way += Math.abs(e.movementX) + Math.abs(e.movementY) })
+    addEventListener('mousemove', (e) => { if (this.live && (document.pointerLockElement || e.buttons)) this.way += Math.abs(e.movementX) + Math.abs(e.movementY) })
+    addEventListener('pointerdown', () => this.done('take', false), true)
     addEventListener('keydown', (e) => { if (this.live && (e.code === 'KeyQ' || e.code === 'KeyE')) this.done('fly') })
   }
 
-  /** A new mission: what has never been done comes back. */
-  begin(touch: boolean, armed: number, mission: number): void {
-    this.way = 0; this.mode = ''; this.touch = touch; this.armed = armed
+  /** A new level: what has never been done comes back. */
+  begin(touch: boolean, s: HudState): void {
+    this.way = 0; this.mode = ''; this.touch = touch; this.armed = s.armed.left
     this.lines = []
     this.root.replaceChildren()
     this.came = this.went = -99
-    const lines = touch ? [...PHONE] : [...COMPUTER], special = SPECIAL[mission]
+    const lines = touch ? [...PHONE] : document.pointerLockElement ? [...COMPUTER] : [TAKE, ...COMPUTER], special = s.mission.tip && SPECIAL[s.mission.tip]
     if (special) lines.splice(lines.findIndex(([what]) => what === special.after) + 1, 0, special.line)
     this.add(lines)
   }
@@ -88,10 +91,12 @@ export class Hints {
     setTimeout(() => e.remove(), 700)
   }
 
-  /** `tall`: how large a person is in the picture now, in CSS pixels. */
-  update(s: HudState, look: Outlook, tall: number): void {
+  /** `tall`: how large a person is in the picture now, in CSS pixels. `later`: something else is to be read first. */
+  update(s: HudState, look: Outlook, tall: number, later: boolean): void {
     this.live = s.phase === 'playing'
     if (!this.live) return
+    flag(this.root, 'later', later)
+    if (later) this.since = performance.now()
     if (this.armed && s.armed.left < this.armed) { this.armed = 0; this.add(this.touch ? PHONE_LATER : COMPUTER_LATER) }
     this.search(!!s.nobody)
     if (!this.lines.length) return

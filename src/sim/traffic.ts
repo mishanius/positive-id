@@ -1,9 +1,10 @@
 import { VEHICLES, type VehicleKind } from '../contracts.ts'
-import type { Crowd } from './crowd.ts'
+import type { Crowd, Person } from './crowd.ts'
 import type { Lanes } from './lanes.ts'
 import { clamp, ease, flat, type Rng, turn } from './math.ts'
 import type { Place, Sizes } from './sizes.ts'
 import type { World } from './world.ts'
+import type { Racer } from './racer.ts'
 
 export const KIND = Object.fromEntries(VEHICLES.map((name, i) => [name, i])) as Record<VehicleKind, number>
 
@@ -28,6 +29,8 @@ export interface Car {
   outer: boolean; slow: boolean
   /** stands until this time */
   halt: number
+  /** makes room until this time: somebody in a hurry comes; and how far to the right it can go */
+  yields: number; aside: number
   /** seconds it has been standing although it wants to go on */
   still: number
   /** the crossing where it stops for people, since when, and the one where it has done so for long enough */
@@ -49,6 +52,8 @@ const CELL = 10
 export const FAR = 900
 /** acceleration and braking that passengers like, m/s² */
 const PULL = 1.9, BRAKE = 2.3
+/** how quickly the one who flees changes his side, in metres per metre */
+export const SWERVE = 0.17
 /** the share of each kind on the road, and among parked cars */
 const DRIVEN: Record<VehicleKind, number> = { hatchback: 25, sedan: 25, suv: 21, van: 8, pickup: 4, taxi: 6, bus: 3, truck: 3, scooter: 5 }
 const PARKED: Record<VehicleKind, number> = { hatchback: 34, sedan: 28, suv: 24, van: 6, pickup: 4, taxi: 1, bus: 0, truck: 0, scooter: 3 }
@@ -59,11 +64,13 @@ const COLOURS: [number, number[], string][] = [
 /** what people on the radio call it */
 const NAMES: Partial<Record<VehicleKind, string>> = { hatchback: 'SMALL CAR', sedan: 'CAR', suv: 'BIG CAR' }
 
-/** A car in words: "WHITE VAN, GOING NORTH". The colour only when one can see it. */
-export function inWords(c: Car, colour: boolean): string {
+/** A car in words: "WHITE VAN". The colour only when one can see it. */
+export function paint(c: Car, colour: boolean): string {
   const paint = colour ? `${COLOURS.find(([, shades]) => shades.includes(c.colour))?.[2] ?? 'WHITE'} ` : '', kind = VEHICLES[c.kind]
-  return `${paint}${NAMES[kind] ?? kind.toUpperCase()}, ${c.speed < 1 ? 'STANDING' : `GOING ${['SOUTH', 'EAST', 'NORTH', 'WEST'][Math.round(c.heading / (Math.PI / 2)) & 3]}`}`
+  return `${paint}${NAMES[kind] ?? kind.toUpperCase()}`
 }
+/** and where it goes: "GOING NORTH" */
+export const course = (c: Car): string => (c.speed < 1 ? 'STANDING' : `GOING ${['SOUTH', 'EAST', 'NORTH', 'WEST'][Math.round(c.heading / (Math.PI / 2)) & 3]}`)
 
 /** All vehicles: they follow lanes, each other and the rules, stop for people, and now and then one of them parks or leaves. */
 export class Traffic {
@@ -82,10 +89,12 @@ export class Traffic {
   wanted = 0
   /** the part of the city the player looks at: x, z, radius */
   readonly watched: [x: number, z: number, r: number] = [0, 0, 0]
+  /** the one who flees, and drives by his own rules */
+  racer: Racer | null = null
   /** cars that have just been parked: their people get out */
   readonly arrived: Car[] = []
 
-  private world: World
+  readonly world: World
   private crowd: Crowd
   private rng: Rng
   private sizes: Sizes
@@ -97,7 +106,7 @@ export class Traffic {
   private gaps = new Map<number, { at: number; gap: number }>()
   private half: number; private cols: number; private head: Int32Array; private link = new Int32Array(0)
   // the point of `along`
-  private x = 0; private z = 0; private dx = 0; private dz = 1
+  x = 0; z = 0; dx = 0; dz = 1
   /** the lowest acceleration any reason asks for */
   private limit = 0
 
@@ -126,7 +135,7 @@ export class Traffic {
     const c: Car = {
       id: this.cars.length, kind, colour: this.colour(kind), length: size.length, width: size.width, height: size.height, front: size.front, rear: size.rear, radius: size.radius,
       x: 0, y: 0, z: 0, heading: 0, speed: 0, accel: 0, steer: 0, roll: rng.range(0, 6), heat: 0, braking: false, mode: 'parked',
-      lane: -1, s: 0, before: -1, route: [], side: 0, tail: 0, sideTo: 0, keen: clamp(1 + (rng.next() + rng.next() - 1) * 0.16, 0.86, 1.14), polite: rng.chance(0.78),
+      lane: -1, s: 0, before: -1, route: [], side: 0, tail: 0, sideTo: 0, yields: 0, aside: 0, keen: clamp(1 + (rng.next() + rng.next() - 1) * 0.16, 0.86, 1.14), polite: rng.chance(0.78),
       people: [], armed: false, outer: false, slow: false, halt: 0, still: 0, letting: -1, since: 0, tired: -1, booked: [], wants: [], bay: -1, stop: -1, waits: false, curve: null, u: 0, counted: 0,
     }
     this.cars.push(c)
@@ -181,6 +190,9 @@ export class Traffic {
     this.extend(c)
     this.pose(c, 0)
   }
+
+  /** The pose that belongs to a new place across the street. */
+  settle(c: Car): void { this.pose(c, 0) }
 
   private insert(c: Car): void {
     const list = this.on[c.lane]
@@ -294,7 +306,7 @@ export class Traffic {
       const turns = last.kind === 'roundabout' ? (w.kind === 'roundabout' ? 1 : 0.5 + round * 3) : w.bend < 0.5 ? 2.4 : w.bend < 2.2 ? 1.1 : 0.04
       // everybody keeps to his part of the city, so neither of them empties
       const home = after.inner === c.outer ? 0.06 : 1
-      const weight = (home * turns * after.speed ** (big ? 4 : 0.9)) / (1 + (queue * 60) / Math.max(after.length, 20)) ** 1.5
+      const weight = ((this.racer?.car === c ? this.racer.likes(w, after, turns) : home * turns * after.speed ** (big ? 4 : 0.9))) / (1 + (queue * 60) / Math.max(after.length, 20)) ** 1.5
       sum += weight
       if (this.rng.next() * sum < weight) best = n
     }
@@ -377,6 +389,7 @@ export class Traffic {
     this.lookForPeople(c)
     this.goRound(c)
     if (c.halt > this.time) this.limit = Math.min(this.limit, v > 0.2 ? -3.4 : -1)
+    if (c.yields > this.time && ways[c.lane].kind === 'lane') this.limit = Math.min(this.limit, v > 4 ? -2.4 : 0.3)
   }
 
   /** Somebody walks where this lane crosses, or is about to. */
@@ -429,7 +442,7 @@ export class Traffic {
       const s = right < 1.3 ? right : left
       if (at < near) { near = at; shift = s }
     }
-    if (near === Infinity) { c.sideTo = c.kind === KIND.bus && c.stop >= 0 ? 0.5 : 0; return }
+    if (near === Infinity) { c.sideTo = c.kind === KIND.bus && c.stop >= 0 ? 0.5 : c.yields > this.time && this.lanes.ways[c.lane].kind === 'lane' ? c.aside : 0; return }
     const gap = near - c.length / 2 - 4.5
     this.limit = Math.min(this.limit, c.speed > 4.5 ? -2 : PULL)
     const clear = Math.abs(c.side - shift) < 0.5 // the back follows the front
@@ -560,6 +573,31 @@ export class Traffic {
     return o.before === lane ? this.lanes.ways[lane].length + back > Math.min(to, this.lanes.ways[lane].length - 0.5) : true
   }
 
+  /** Somebody in a hurry comes: this car pulls over to the kerb for a moment. */
+  makeRoom(c: Car): void {
+    c.yields = this.time + 1.2
+    const s = Math.sin(c.heading), k = Math.cos(c.heading), edge = c.width / 2 + 0.2
+    let free = -c.side
+    while (free < 3 && this.world.ground.layer(c.x - k * (free + edge), c.z + s * (free + edge)) === 'asphalt') free += 0.4
+    c.aside = clamp(c.side + free - 0.4, 0, 3)
+  }
+
+  /** Everybody who is on the street within so many metres. */
+  walkers(x: number, z: number, reach: number): Person[] {
+    return this.crowd.list.filter((p) => p.alive && p.visible && p.car < 0 && (p.crossing || p.road) && Math.abs(p.x - x) < reach && Math.abs(p.z - z) < reach)
+  }
+
+  /** The one who flees takes the way through every junction ahead of him: nobody drives into it any more. */
+  claim(c: Car, reach: number): void {
+    let base = this.lanes.ways[c.lane].length - c.s
+    for (const id of c.route) {
+      if (base > reach) break
+      const w = this.lanes.ways[id]
+      if (w.kind !== 'lane' && !c.booked.includes(id)) { this.taken[id].push(c); c.booked.push(id) }
+      base += w.length
+    }
+  }
+
   private release(c: Car): void {
     for (let i = c.booked.length - 1; i >= 0; i--) {
       const id = c.booked[i]
@@ -573,7 +611,7 @@ export class Traffic {
   // ------------------------------------------------------------------------------------------ moving
 
   /** The point `s` metres from the start of the car's present lane, also when that lies on the lane before or after. */
-  private along(c: Car, s: number): void {
+  along(c: Car, s: number): void {
     const { lanes } = this, w = lanes.ways[c.lane]
     if (s < 0 && c.before >= 0) lanes.at(c.before, lanes.ways[c.before].length + s)
     else if (s <= w.length || !c.route.length) lanes.at(c.lane, s)
@@ -587,7 +625,8 @@ export class Traffic {
 
   /** Both axles on the lane, the body between them: the back cuts the corner as it does in life. */
   private pose(c: Car, moved: number): void {
-    c.side += clamp(c.sideTo - c.side, -0.32 * moved, 0.32 * moved)
+    const swerve = this.racer?.car === c ? SWERVE : 0.32
+    c.side += clamp(c.sideTo - c.side, -swerve * moved, swerve * moved)
     c.tail += (c.side - c.tail) * Math.min(1, moved / (c.front - c.rear))
     this.along(c, c.s + c.front)
     const fx = this.x - this.dz * c.side, fz = this.z + this.dx * c.side, ahead = Math.atan2(this.dx, this.dz)
@@ -662,7 +701,8 @@ export class Traffic {
 
   private go(c: Car, dt: number, thinks: boolean): void {
     if (c.mode === 'move') { this.manoeuvre(c, dt); return }
-    if (thinks) {
+    if (thinks && this.racer?.car === c) c.accel += clamp(this.racer.decide() - c.accel, -2.5, 1)
+    else if (thinks) {
       this.decide(c)
       const a = this.limit === Infinity ? 0 : this.limit
       // feet move pedals smoothly, except when somebody jumps in front of the car

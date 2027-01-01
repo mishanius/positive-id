@@ -1,7 +1,5 @@
 import type { Quality } from '../contracts.ts'
 
-export type Grade = 'S' | 'A' | 'B' | 'C' | 'D'
-
 export interface Settings {
   quality: Quality | 'auto'
   sound: boolean
@@ -15,13 +13,12 @@ export interface Settings {
 }
 
 const KEY = 'positive-id'
-const ORDER = 'DCBAS'
 
-interface Saved { settings: Settings; best: Record<string, Grade>; /** the first steps that have been taken once; a new name when they change, so that everybody sees the new ones */ steps: string[] }
+interface Saved { settings: Settings; /** the first steps that have been taken once; a new name when they change, so that everybody sees the new ones */ steps: string[] }
 
-const fresh = (): Saved => ({ settings: { quality: 'auto', sound: true, mouseSpeed: 1, invertZoom: false, fps: 30, fullScreen: true }, best: {}, steps: [] })
+const fresh = (): Saved => ({ settings: { quality: 'auto', sound: true, mouseSpeed: 1, invertZoom: false, fps: 30, fullScreen: true }, steps: [] })
 
-/** Settings and best grades, kept in the browser. Without storage (private window) they live as long as the page. */
+/** Settings and the first steps, kept in the browser. Without storage (private window) they live as long as the page. */
 export class Store {
   private data = fresh()
 
@@ -37,17 +34,6 @@ export class Store {
   /** what the player has done once and need not be told again */
   learned(what: string): boolean { return this.data.steps.includes(what) }
   learn(what: string): void { if (!this.learned(what)) { this.data.steps.push(what); this.save() } }
-
-  best(mission: number): Grade | undefined { return this.data.best[mission] }
-
-  /** true when the grade is better than the one kept */
-  record(mission: number, grade: Grade): boolean {
-    const old = this.data.best[mission]
-    if (old && ORDER.indexOf(old) >= ORDER.indexOf(grade)) return false
-    this.data.best[mission] = grade
-    this.save()
-    return true
-  }
 
   save(): void {
     try { localStorage.setItem(KEY, JSON.stringify(this.data)) } catch { /* storage full or forbidden */ }

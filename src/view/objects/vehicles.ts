@@ -20,12 +20,14 @@ const FROM = { none: [Infinity, Infinity, Infinity, Infinity], phone: [Infinity,
 const BUDGET = { phone: 120_000, computer: 260_000 }
 /** as many as the arrays in the shader hold; places in the files are parts of so many metres */
 const MODELS = 13, FAR = 4, METRES = 8
+/** so many steps has a door from shut to wide open (65 degrees) */
+const TURNS = 500
 
 /** vCar: heat, brakes + 2 * lamps, wheel (1 at the hub, 2 at the tread; -1: a box), picture. vSight: from the camera to this point, as the car sees it */
 const HEAD = 'varying vec4 vLook, vCar; varying vec3 vOwn, vSight; flat varying vec4 vRoof;'
 const vertexHead = /* glsl */ `
 attribute float aPart; attribute vec4 aPlace, aState, aLook;
-uniform vec4 uWheel[${MODELS * 4}], uRoof[${MODELS}], uSize[${MODELS}]; uniform float uLayer[${MODELS}];
+uniform vec4 uWheel[${MODELS * 4}], uRoof[${MODELS}], uSize[${MODELS}]; uniform vec2 uHinge[${MODELS}]; uniform float uLayer[${MODELS}];
 ${HEAD}
 void turnY(inout vec3 v, float a) { float c = cos(a), s = sin(a); v = vec3(v.x * c + v.z * s, v.y, v.z * c - v.x * s); }
 `
@@ -38,6 +40,9 @@ vCar = vec4(aState.z, float(code % 4), 0., uLayer[model]); vRoof = uRoof[model];
 if (part >= 100) { // two boxes, one metre large: body and cabin
   P *= size.xyz; if (part > 100) P.y = mix(P.y, P.y * .62 + size.y * .3, size.w);
   vCar.z = vRoof.w = -1.;
+} else if (part >= 80 && part < 90) { // the left front door, how far it is open comes in whole turns of the wheels; 81: its inner side, 82: what one sees behind it
+  if (part < 82) { vec3 hinge = vec3(uHinge[model].x, 0., uHinge[model].y); float a = -1.134 * floor(aState.y / 6.2831853) / ${TURNS}.; P -= hinge; turnY(P, a); turnY(N, a); P += hinge; }
+  if (part > 80) vCar.z = -2.; vRoof.w = -1.;
 } else if (part >= 90) { // bars for any roof: across it, above it, along it
   P = vec3(P.x * vRoof.z, P.y + vRoof.w, mix(vRoof.x, vRoof.y, P.z)); vCar.z = vRoof.w = -1.;
 } else if (part > 0) {
@@ -61,8 +66,9 @@ vec3 c = texture(tCar, vec3(vUv, vCar.w), -.3).rgb;
 #else
 vec3 c = texture(tCar, vUv).rgb;
 #endif
-if (vCar.z < -.5) c = mix(vec3(.02), vec3(.74), vColor.r);
-float paint = vColor.r, glass = vColor.g, up = max(vNormal.y, 0.), warm = max(vCar.x, 0.), id = vLook.a, brakes = mod(vCar.y, 2.), lights = floor(vCar.y * .5);
+// inside a car nothing has the colour of its paint
+bool inner = vCar.z < -1.5; if (inner) c = vColor.rrr; else if (vCar.z < -.5) c = mix(vec3(.02), vec3(.74), vColor.r);
+float paint = inner ? 0. : vColor.r, glass = vColor.g, up = max(vNormal.y, 0.), warm = max(vCar.x, 0.), id = vLook.a, brakes = mod(vCar.y, 2.), lights = floor(vCar.y * .5);
 // dust: almost every second car was washed lately, some stand for weeks and are dull and sandy on top
 float worn = fract(id * 7.3), dust = (warm > 0. ? .12 + .45 * worn * worn : .14 + .86 * pow(worn, 1.7)) * (.3 + .7 * up) * (.86 + .14 * sfNoise(vOwn * 1.7 + id * 50.) + .2 * smoothstep(.05, .015, sfPixel) * (sfNoise(vOwn.xz * vec2(31., 13.) + id * 90.) - .5));
 s.albedo = mix(c, c * vLook.rgb, paint);
@@ -201,7 +207,7 @@ export class Vehicles {
   /** the same for all models; on phones there is only one material, elsewhere one for each picture */
   private readonly numbers = {
     uWheel: { value: Array.from({ length: MODELS * 4 }, () => new THREE.Vector4()) }, uRoof: { value: Array.from({ length: MODELS }, () => new THREE.Vector4(0, 0, 0, -1)) },
-    uSize: { value: Array.from({ length: MODELS }, () => new THREE.Vector4(1, 1, 1, 0)) }, uLayer: { value: new Float32Array(MODELS) },
+    uSize: { value: Array.from({ length: MODELS }, () => new THREE.Vector4(1, 1, 1, 0)) }, uLayer: { value: new Float32Array(MODELS) }, /** x and z of the hinge of the left front door */ uHinge: { value: Array.from({ length: MODELS }, () => new THREE.Vector2()) },
   }
   private readonly picture: THREE.IUniform<THREE.Texture | null> = { value: null }
   private readonly wear: ReturnType<typeof surfaceMaterial>
@@ -212,6 +218,8 @@ export class Vehicles {
   private readonly kinds: Kind[] = []
   private far!: Batch
   private racks: Batch[] = []
+  /** by number of the model: the body whose left front door opens, for the car of the chase */
+  private readonly doors: (Batch | undefined)[] = []
   private readonly batches: Batch[] = []
   private burnt = new Float32Array(0)
   private readonly budget: Budget
@@ -243,13 +251,15 @@ export class Vehicles {
   readonly finish = once('cars from near by', () => this.near())
   private async near(): Promise<void> {
     const { base, options: { phone, blocks }, models, bodies, signs } = this
-    const [{ shapes }, finest, wear] = await Promise.all([
-      loadMeshes(`${base}vehicles/cars.bin`, METRES), blocks ? null : loadMeshes(`${base}vehicles/cars_near.bin`, METRES),
+    const [{ about: { hinges }, shapes }, finest, wear] = await Promise.all([
+      loadMeshes<{ hinges: Record<string, [number, number]> }>(`${base}vehicles/cars.bin`, METRES), blocks ? null : loadMeshes(`${base}vehicles/cars_near.bin`, METRES),
       blocks ? loadBlocks(`${base}vehicles/pictures.bin`, { anisotropy: 2 }).then((t) => { this.picture.value = t; return null })
         : Promise.all(models.map(async (m) => (m.on === undefined ? this.dress({ value: await loadPicture(base + m.picture, { size: phone ? 512 : 0 }) }) : null))),
     ])
     models.forEach(({ name, on }, id) => {
       const own = [0, 1, 2, 3].map((level) => (level ? shapes : finest?.shapes)?.[`${name}/${level}`]), dress = wear?.[on ?? id] ?? this.wear, make = (thrower?: THREE.BufferGeometry): Levels => own.map((shape, level) => (shape ? this.batch(shape, dress, level < 2 ? thrower : undefined) : null))
+      const hinge = hinges[name]
+      if (hinge) { this.doors[id] = this.batch(shapes[`${name}/open`]!, dress); this.numbers.uHinge.value[id]!.set(...hinge) }
       if (on === undefined) bodies[id] = make(own[2]); else { bodies[id] = bodies[on]!; signs[id] = make() }
     })
     for (const { models: [id], triangles: t } of this.kinds) for (let level = 0; level < FAR; level++) t[level] = (bodies[id!]![level]?.triangles ?? 0) + (signs[id!]?.[level]?.triangles ?? 0)
@@ -326,8 +336,9 @@ export class Vehicles {
       let level = seen === 1 ? 2 : 0
       while (level < FAR && scale < from[level]!) level++
       if (dark && lit < 128 && traffic.speed[i]! > 0.05 && !traffic.wrecked[i]) { const k = lit++ * 4; lamps[k] = traffic.x[i]!; lamps[k + 1] = traffic.y[i]!; lamps[k + 2] = traffic.z[i]!; lamps[k + 3] = traffic.heading[i]! }
-      const id = kind.models[level > 1 ? 0 : Math.floor(((i * 0.754877) % 1) * kind.models.length)]!, sign = this.signs[id]?.[level]
-      this.put(level === FAR ? this.far : this.bodies[id]![level]!, traffic, i, id, time)
+      // the car of the chase is always the first of its kind: that one has a door
+      const door = traffic.door?.[i] ?? -1, id = kind.models[level > 1 || door >= 0 ? 0 : Math.floor(((i * 0.754877) % 1) * kind.models.length)]!, sign = this.signs[id]?.[level]
+      this.put(level === FAR ? this.far : (door > 0 && this.doors[id]) || this.bodies[id]![level]!, traffic, i, id, time)
       if (day && level < 3 && feet < 512 && seen !== 1) { const k = feet++ * 4, [w, , l] = this.models[id]!.size; places[k] = traffic.x[i]!; places[k + 1] = traffic.y[i]!; places[k + 2] = traffic.z[i]!; places[k + 3] = traffic.heading[i]!; sizes[k / 2] = w / 2; sizes[k / 2 + 1] = l / 2 }
       if (sign) this.put(sign, traffic, i, id, time)
       const bars = (i * 0.5497) % 1, share = RACKS[this.models[id]!.kind] ?? 0
@@ -348,7 +359,7 @@ export class Vehicles {
     if (b.count >= b.data.aPlace.count) this.grow(b, b.data.aPlace.count * 2)
     const k = b.count++ * 4, place = b.data.aPlace.array, state = b.data.aState.array, look = b.data.aLook.array, colour = traffic.colour[i]!
     place[k] = traffic.x[i]!; place[k + 1] = traffic.y[i]!; place[k + 2] = traffic.z[i]!; place[k + 3] = traffic.heading[i]!
-    state[k] = traffic.steer[i]!; state[k + 1] = traffic.roll[i]! % 6.2831853; state[k + 2] = this.burnt[i]! < 0 ? traffic.heat[i]! : -1 - Math.exp((this.burnt[i]! - time) / 70)
+    state[k] = traffic.steer[i]!; state[k + 1] = (traffic.roll[i]! % 6.2831853) + Math.round(Math.max(traffic.door?.[i] ?? 0, 0) * TURNS) * 6.2831853; state[k + 2] = this.burnt[i]! < 0 ? traffic.heat[i]! : -1 - Math.exp((this.burnt[i]! - time) / 70)
     state[k + 3] = (traffic.braking[i] ? 1 : 0) + (traffic.speed[i]! > 0.05 || traffic.heat[i]! > 0.9 ? 2 : 0) + 4 * model
     look[k] = colour >> 16; look[k + 1] = (colour >> 8) & 255; look[k + 2] = colour & 255; look[k + 3] = ((i * 0.61803399) % 1) * 255
   }

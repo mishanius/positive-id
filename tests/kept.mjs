@@ -39,7 +39,7 @@ async function visit(name, wait = 0) {
   // the page itself knows best what it has asked for before the start button worked
   const before = await page.evaluate(() => ['index.html', ...performance.getEntriesByType('resource').filter((r) => r.startTime < window.guard.run.load.total * 1000).map((r) => new URL(r.name).pathname.replace('/game/', ''))])
   const seen = await page.evaluate(() => ({ line: document.querySelector('#quiet').textContent, version: document.documentElement.dataset.version ?? '', load: window.guard.run.load }))
-  // the worker of a new version takes over some seconds after the menu stands
+  // the worker of a new version takes over some seconds after the level has begun
   const names = () => page.evaluate(async () => (navigator.serviceWorker.controller ? caches.keys() : []))
   for (const end = Date.now() + wait; Date.now() < end; await page.waitForTimeout(500)) { const [name, more] = await names(); if (!more && name?.endsWith(version)) break }
   const kept = await page.evaluate(async () => { const out = {}; for (const k of await caches.keys()) out[k] = (await (await caches.open(k)).keys()).length; return out })

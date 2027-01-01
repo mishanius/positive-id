@@ -19,6 +19,8 @@ export interface Way {
   prev: number[]
   /** the speed that is comfortable here, every STEP metres: slower in curves */
   limit: Float32Array
+  /** how much the lane turns there, in radians per metre */
+  turns: Float32Array
   meets: Meet[]
   /** lanes that begin where this one does, and how long they stay together */
   forks: { lane: number; until: number }[]
@@ -79,7 +81,7 @@ export class Lanes {
     this.ways = city.lanes.map((l, id) => {
       const p = Float64Array.from(l.p), n = p.length / 2, s = new Float64Array(n)
       for (let i = 1; i < n; i++) s[i] = s[i - 1] + flat(p[i * 2] - p[i * 2 - 2], p[i * 2 + 1] - p[i * 2 - 1])
-      return { id, kind: l.kind, p, s, length: s[n - 1], bend: Math.abs(turn(Math.atan2(p[2] - p[0], p[3] - p[1]), Math.atan2(p[n * 2 - 2] - p[n * 2 - 4], p[n * 2 - 1] - p[n * 2 - 3]))), speed: l.speed, next: [...l.next], prev: [], limit: new Float32Array(0), meets: [], forks: [], zebras: [], stops: [], bays: [], ring: [], endless: true, inner: true, stays: true }
+      return { id, kind: l.kind, p, s, length: s[n - 1], bend: Math.abs(turn(Math.atan2(p[2] - p[0], p[3] - p[1]), Math.atan2(p[n * 2 - 2] - p[n * 2 - 4], p[n * 2 - 1] - p[n * 2 - 3]))), speed: l.speed, next: [...l.next], prev: [], limit: new Float32Array(0), turns: new Float32Array(0), meets: [], forks: [], zebras: [], stops: [], bays: [], ring: [], endless: true, inner: true, stays: true }
     })
     for (const w of this.ways) for (const n of w.next) this.ways[n].prev.push(w.id)
     for (const w of this.ways) w.limit = this.comfort(w)
@@ -162,6 +164,12 @@ export class Lanes {
     return limit[clamp(Math.round(s / STEP), 0, limit.length - 1)]
   }
 
+  /** How much the lane turns at this place, in radians per metre. */
+  turns(lane: number, s: number): number {
+    const { turns } = this.ways[lane]
+    return turns[clamp(Math.round(s / STEP), 0, turns.length - 1)]
+  }
+
   /** The nearest lane to a point; `side` is positive when the point lies to the right of the driver. */
   nearest(x: number, z: number, reach: number, ok?: (way: Way, s: number, side: number) => boolean): Place | null {
     let best: Place | null = null
@@ -183,12 +191,13 @@ export class Lanes {
 
   private comfort(w: Way): Float32Array {
     const out = new Float32Array(Math.ceil(w.length / STEP) + 1), reach = 3
+    w.turns = new Float32Array(out.length)
     for (let i = 0; i < out.length; i++) {
       const a = clamp(i * STEP - reach, 0, w.length), b = clamp(i * STEP + reach, 0, w.length)
       this.at(w.id, a)
       const h = Math.atan2(this.dx, this.dz)
       this.at(w.id, b)
-      const bend = Math.abs(turn(h, Math.atan2(this.dx, this.dz))) / Math.max(b - a, 1)
+      const bend = w.turns[i] = Math.abs(turn(h, Math.atan2(this.dx, this.dz))) / Math.max(b - a, 1)
       out[i] = Math.min(w.speed, bend > 0.004 ? Math.max(1.6, Math.sqrt(SIDEWAYS / bend)) : Infinity)
     }
     return out

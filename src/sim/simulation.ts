@@ -1,5 +1,6 @@
 import type { CityData, GameEvent, Vec3 } from '../contracts.ts'
 import { Armed, type Band } from './armed.ts'
+import type { Chase } from './chase.ts'
 import { CLIP, Crowd, type Person, TURNS_A_ROUND } from './crowd.ts'
 import { type Control, Drone, type Mark, type Prey } from './drone.ts'
 import { Ground } from './ground.ts'
@@ -38,6 +39,8 @@ export class Town {
 
 export interface Setup extends Mood, Band {
   seed: number; driving: number; parked: number
+  /** the middle of what happens; without it a lively place is chosen */
+  at?: readonly [x: number, z: number]
   /** life in the streets around the square, where the map has any */
   around?: { people: number; driving: number; parked: number }
 }
@@ -51,6 +54,8 @@ export class Simulation {
   readonly armed: Armed
   readonly drone: Drone
   readonly missile = new Missile()
+  /** the wanted man and his car, while there is a chase */
+  chase: Chase | null = null
   /** what has happened since the last picture */
   readonly events: GameEvent[] = []
   time = 0
@@ -62,7 +67,7 @@ export class Simulation {
   private found: Prey = { x: 0, y: 0, z: 0, vx: 0, vz: 0, alive: true, seen: true, dx: 0, dy: 0, dz: 0 }
   private corners: Vec3[] = [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]]
   /** size of the screen in CSS pixels: the reach of a finger and the size of a man on the screen are measured in them */
-  private lines = 1080
+  lines = 1080
   /** seconds the cross has rested on an armed man who can be recognised, and who he is */
   resting = 0
   suspect = -1
@@ -84,7 +89,7 @@ export class Simulation {
     this.life.populate(setup)
     if (around) this.life.around(around.people)
     for (const c of [...this.traffic.cars]) if (c.mode === 'drive') this.board(c, own)
-    const [x, z] = this.middle(own)
+    const [x, z] = setup.at ?? this.middle(own)
     this.armed.populate(setup, x, z)
     this.drone.place(x, z, own.range(0, TAU), 14)
     this.sort()
@@ -119,7 +124,7 @@ export class Simulation {
   // ------------------------------------------------------------------------------------------ time
 
   step(control: Control): void {
-    const dt = STEP, { crowd, traffic } = this, round = this.steps % TURNS_A_ROUND
+    const dt = STEP, { crowd, traffic, chase } = this, round = this.steps % TURNS_A_ROUND
     if (round === 0) this.sort()
     this.armed.eye = this.drone.position
     this.armed.hunted = this.missile.active && this.drone.mark?.kind === 'person' ? this.drone.mark.id : -1
@@ -128,16 +133,17 @@ export class Simulation {
       if (p.car >= 0 || !p.alive) { this.carry(p, dt); continue }
       if (p.slow && (p.id + this.steps) % 4) continue
       if (p.id % TURNS_A_ROUND === round) {
-        if (p.armed) this.armed.think(p); else this.life.think(p)
+        if (p === chase?.man) chase.think(); else if (p.armed) this.armed.think(p); else this.life.think(p)
         if (p.visible) { p.road = p.zebra < 0 && !p.outer && this.town.world.ground.layer(p.x, p.z) === 'asphalt'; crowd.steer(p) }
       }
-      if (p.visible && p.car < 0) crowd.move(p, p.slow ? dt * 4 : dt)
+      if (p.visible && p.car < 0 && !(p === chase?.man && chase.held)) crowd.move(p, p.slow ? dt * 4 : dt)
     }
     const { watched } = traffic, { drone } = this
     watched[0] = drone.target[0]; watched[1] = drone.target[2]; watched[2] = Math.min(260, drone.height * 1.6 + 25)
     traffic.step(dt, this.steps)
     this.life.step(dt)
     this.armed.step(dt)
+    chase?.step(dt)
     this.time += dt; this.steps++
 
     this.drone.steady = this.missile.active && this.armed.easy
@@ -218,16 +224,17 @@ export class Simulation {
    * parked car has to be 16 pixels long, or every tap from far away would find one of a thousand of them.
    */
   readonly nearest = (x: number, y: number, tap: boolean): Mark | null => {
-    const { drone, eyes: v } = this, tall = drone.height, pixel = tall / this.lines
+    const { drone, eyes: v, chase } = this, tall = drone.height, pixel = tall / this.lines
+    if (chase?.byHand) return null
     drone.ray(x, y, v)
     let best: Mark | null = null, near = tap ? Math.max(28 * pixel, 0.8) : Math.max(0.07 * tall, 4)
     for (const p of this.crowd.list) {
-      if (!p.alive || !p.visible || p.car >= 0) continue
+      if (!p.alive || !p.visible || p.car >= 0 || p === chase?.man) continue
       const d = this.offBody(p, v)
       if (d < near && this.inView(p.x, p.y, p.z, BODY)) { near = d; best = { kind: 'person', id: p.id } }
     }
     for (const c of this.traffic.cars) {
-      if (c.mode === 'wreck' || (c.mode === 'parked' && c.length < 16 * pixel)) continue
+      if (c.mode === 'wreck' || (c.mode === 'parked' && c.length < 16 * pixel) || (c === chase?.car && !chase.cleared)) continue
       // half a metre is for the people beside it: who stands at a car is easier to take than the car
       const d = Math.max(0, this.off(c.x, c.y + c.height / 2, c.z, v) - c.width / 2) + 0.5 + (c.mode === 'parked' && !c.armed ? 1.5 : 0)
       if (d < near && this.inView(c.x, c.y, c.z, this.hull(c))) { near = d; best = { kind: 'car', id: c.id } }

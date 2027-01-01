@@ -104,7 +104,7 @@ export type MarkKind = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7
 export const CLIPS = [
   'idle', 'idle2', 'walk', 'walk2', 'run', 'talk', 'phone', 'sit',
   'walkRifle', 'idleRifle', 'runRifle', 'aimRifle', 'walkShoulder', 'walkUmbrella', 'standBed', 'leanWindow', 'fall', 'lie',
-  'idleShift', 'idlePockets', 'idleFolded', 'talkHands', 'listen', 'walkOld',
+  'idleShift', 'idlePockets', 'idleFolded', 'talkHands', 'listen', 'walkOld', 'hurry', 'enterCar', 'leaveCar',
 ] as const
 export type Clip = (typeof CLIPS)[number]
 
@@ -197,6 +197,8 @@ export interface TrafficState {
   braking: Uint8Array
   /** 0 whole, 1 burning wreck */
   wrecked: Uint8Array
+  /** the car of the chase: how far its left front door is open, 0 to 1; -1: an ordinary car. Missing: all are ordinary */
+  door?: Float32Array
 }
 
 export interface CameraState {
@@ -258,8 +260,13 @@ export interface WorldQuery {
 // ---------------------------------------------------------------------------------------------- game → HUD
 
 export interface HudState {
-  mission: { number: number; name: string; brief: string; timeLeft: number }
+  /** `waits`: the clock stands, because nobody has touched anything yet (eight seconds at most); `tip`: this level is the first that needs this advice */
+  mission: { number: number; name: string; brief: string; timeLeft: number; waits?: boolean; tip?: 'radio' | 'warm' }
   phase: 'menu' | 'brief' | 'playing' | 'paused' | 'won' | 'lost'
+  /** all levels and what has been reached in them, filled while the game is paused or a level is over; `clock`: minutes of the day */
+  levels?: LevelState[]
+  /** the stage in the middle of a level: a wanted man, his car, and the order to stop it; missing when there is none */
+  chase?: ChaseState
   lostBecause?: 'unarmed' | 'fuel' | 'missiles'
   mode: SensorMode
   zoom: number
@@ -294,7 +301,33 @@ export interface HudState {
   /** the ground the camera sees, four corners x, z, for the small map */
   footprint: number[]
   messages: { text: string; tone: 'info' | 'good' | 'warn' | 'bad'; age: number }[]
-  result?: { shots: number; hits: number; armedKilled: number; unarmedKilled: number; seconds: number; score: number; grade: 'S' | 'A' | 'B' | 'C' | 'D' }
+  result?: {
+    shots: number; hits: number; armedKilled: number; unarmedKilled: number; seconds: number; score: number; grade: 'S' | 'A' | 'B' | 'C' | 'D'
+    /** won, nobody unarmed hurt, in time, and the wanted man stopped (only in levels that have one) */
+    stars: { won: boolean; clean: boolean; fast: boolean; chase?: boolean }
+    /** the level that follows; missing after a loss and after the last one */
+    next?: { number: number; name: string }
+    /** how many waves were held, only in the endless watch */
+    waves?: number
+  }
+}
+
+export interface LevelState { number: number; name: string; place: string; light: TimeOfDay; clock: number; won: boolean; open: boolean; stars: number; of: number }
+
+export interface ChaseState {
+  phase: 'alert' | 'door' | 'car' | 'lost' | 'approved' | 'stopped' | 'away'
+  /** the door, later the place of the last report */
+  x: number; z: number
+  /** seconds of the bar that runs out: until he comes out, or until he is away */
+  left: number; of: number
+  /** from the cross to the point */
+  metres: number
+  /** the marked man on the screen, 0..1 from the top left, only while he is marked */
+  mark?: { x: number; y: number; w: number; h: number }
+  /** how much of the order is there, 0..1; and whether the cross is near the car now */
+  follow: number; near: boolean
+  /** what the radio has told: "WHITE VAN", "GOING NORTH, TOWARDS THE LAKE" */
+  car?: string; report?: string
 }
 
 // ---------------------------------------------------------------------------------------------- for tests: window.__pid (only with ?debug=1)

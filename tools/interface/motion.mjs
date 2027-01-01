@@ -86,7 +86,9 @@ for (const [name, wait, way, want] of [['two quick taps', 120, 8, 'lock,twice'],
 const line = () => page.evaluate(() => { const p = [...document.querySelectorAll('.hints p')].find((e) => !e.classList.contains('done')); return p && getComputedStyle(p.parentElement).visibility !== 'hidden' ? p.querySelector('b').textContent : '' })
 const set = async (o) => { await page.evaluate((q) => window.__set(q), o); await page.waitForTimeout(900) }
 await page.evaluate(() => { localStorage.clear() }); await page.reload(); await page.waitForTimeout(800)
-await page.evaluate(() => window.__show('brief')); await page.waitForTimeout(100); await page.evaluate(() => window.__show('start')); await page.waitForTimeout(400)
+// a level begins after another screen; only the state `card` leaves the card standing
+const level = (state = 'start', o = {}) => page.evaluate(([s, q]) => { window.__show('lostfuel'); window.__show(s); window.__set(q) }, [state, o])
+await level(); await page.waitForTimeout(400)
 const steps = [await line()], fly = () => page.evaluate(() => getComputedStyle(document.querySelector('.turn')).visibility)
 await set({ fov: 1.6, zoom: 30 }); steps.push(await line())
 const held = { state: 'locked', x: 0.5, y: 0.5, w: 0.3, h: 0.14, blockedFor: 0 }
@@ -97,7 +99,7 @@ check(steps.join(' > ') === 'PINCH OR TAP TWICE > TAP A PERSON > FIRE >  > AMBER
 const hidden = await fly()
 await set({ lock: { ...held, state: 'blocked' } })
 check(hidden === 'hidden' && (await fly()) === 'visible' && (await line()) === 'FLY', `flight buttons: first ${hidden}, after a house in the way ${await fly()} with the line ${await line()}`)
-await set({ lock: { ...held, state: 'off' } }); await page.evaluate(() => window.__show('brief')); await page.evaluate(() => window.__show('start')); await page.waitForTimeout(300)
+await set({ lock: { ...held, state: 'off' } }); await level(); await page.waitForTimeout(300)
 check((await fly()) === 'visible', 'they stay')
 
 // a tap on the small map: the whole city from afar, the piece round the camera when it looks closely
@@ -121,7 +123,7 @@ check(buttons.join(' | ') === 'FIRE 8 LEFT: fire() | STEER AWAY: steer() | 6 SEC
 
 // nobody to be seen: a word and the flight buttons; it goes, and does not come back at once
 const lines = () => page.evaluate(() => [...document.querySelectorAll('.hints p')].filter((p) => !p.classList.contains('done')).map((p) => p.querySelector('b').textContent))
-const begin = async (o) => { await page.evaluate(() => window.__show('brief')); await page.waitForTimeout(60); await page.evaluate((q) => { window.__show('start'); window.__set({ fov: 1, zoom: 50, ...q }) }, o); await page.waitForTimeout(300) }
+const begin = async (o) => { await level('start', { fov: 1, zoom: 50, ...o }); await page.waitForTimeout(300) }
 await page.evaluate(() => { const s = JSON.parse(localStorage.getItem('positive-id')); s.steps = ['zoom', 'lock', 'fire', 'area', 'look']; localStorage.setItem('positive-id', JSON.stringify(s)) })
 await page.goto(page.url().replace(/&keep=1/, '') + '&keep=1'); await page.waitForTimeout(800)
 await begin({}); const quiet0 = [(await lines()).join(), await fly()]
@@ -130,10 +132,10 @@ await page.waitForTimeout(3600); await set({ nobody: false }); const gone = (awa
 check(quiet0.join() === ',hidden' && now0.join() === 'NOBODY? FLY ROUND, OR WAIT,visible' && gone === '' && again === '', `nobody in sight: before "${quiet0}", then "${now0}", later "${gone}", again at once "${again}"`)
 
 // once only: in the dust until the heat camera is chosen, on market day until the radio has confirmed a weapon
-const mission = (number) => ({ mission: { number, name: '', brief: '', timeLeft: 300 } })
-await begin(mission(5)); const dust = [(await lines())[0], await page.evaluate(() => getComputedStyle(document.querySelector('.film button:nth-child(2)')).outlineStyle)]; await set({ mode: 'whot' }); dust.push((await lines()).join()); await begin({ ...mission(5), mode: 'day' }); dust.push((await lines()).join())
+const mission = (number, tip) => ({ mission: { number, name: '', brief: '', timeLeft: 300, tip } })
+await begin(mission(5, 'warm')); const dust = [(await lines())[0], await page.evaluate(() => getComputedStyle(document.querySelector('.film button:nth-child(2)')).outlineStyle)]; await set({ mode: 'whot' }); dust.push((await lines()).join()); await begin({ ...mission(5, 'warm'), mode: 'day' }); dust.push((await lines()).join())
 check(dust.join('|') === 'DUST: WARM PEOPLE SHINE IN WHITE HOT|solid||', `dust: ${dust.join(' | ')}`)
-await begin(mission(3)); const market = [(await lines())[0]]; await set({ confirmed: true }); market.push((await lines()).join()); await begin(mission(3)); market.push((await lines()).join())
+await begin(mission(3, 'radio')); const market = [(await lines())[0]]; await set({ confirmed: true }); market.push((await lines()).join()); await begin(mission(3, 'radio')); market.push((await lines()).join())
 check(market.join('|') === 'HOLD THE CROSS ON HIM: THE RADIO TELLS YOU IF IT IS A WEAPON||', `market day: ${market.join(' | ')}`)
 
 // the name of the place under the cross, and nothing where there is none
@@ -156,19 +158,46 @@ await touch('touchStart', [[1, b.x + 20, b.y + 20]]); await page.waitForTimeout(
 check((await page.evaluate(() => window.__calls)).join() === 'circle(-1),circle(0)', `fly left: ${(await page.evaluate(() => window.__calls)).join()}`)
 
 // in full screen the browser sends the start of a touch as "cannot be cancelled": also then no click may follow
-await page.evaluate(() => window.__show('menu')); await page.waitForTimeout(200)
-await page.tap('.title .main'); await page.waitForTimeout(300); await page.tap('.brief .main'); await page.waitForTimeout(600)
+await page.evaluate(() => window.__show('paused')); await page.waitForTimeout(200)
+await page.tap('.paused .main'); await page.waitForTimeout(600)
 await page.evaluate(() => { window.__clicks = 0; for (const t of ['click', 'mousedown']) addEventListener(t, () => { window.__clicks++ }, true); window.__calls.length = 0 })
 const film = await page.locator('.film button').nth(1).boundingBox()
 for (const [x, y] of [[film.x + 20, film.y + 20], [200, 330]]) { await touch('touchStart', [[1, x, y]]); await page.waitForTimeout(60); await touch('touchEnd', []); await page.waitForTimeout(400) }
 check(await page.evaluate(() => window.__clicks === 0 && window.__calls.join() === 'mode(whot),lock(0.513, 0.391)'), `full screen ${await page.evaluate(() => !!document.fullscreenElement)}: ${(await page.evaluate(() => window.__calls)).join(' ')} and ${await page.evaluate(() => window.__clicks)} clicks`)
 await page.evaluate(() => document.fullscreenElement && document.exitFullscreen()); await page.waitForTimeout(300)
 
-// the list of missions scrolls under the thumb and does not start anything
-await page.setViewportSize({ width: 360, height: 520 }); await page.evaluate(() => { window.__show('menu'); window.__calls.length = 0 }); await page.waitForTimeout(300)
-const r = await page.locator('.rows').boundingBox()
-await touch('touchStart', [[1, 150, r.y + r.height - 20]]); for (let i = 1; i <= 10; i++) { await touch('touchMove', [[1, 150, r.y + r.height - 20 - i * 9]]); await page.waitForTimeout(16) } await touch('touchEnd', []); await page.waitForTimeout(400)
-const top = await page.evaluate(() => document.querySelector('.rows').scrollTop)
-check(top > 20 && !(await page.evaluate(() => window.__calls)).length, `the list scrolled by ${top} px and nothing was started`)
+// the card of a level: four seconds, fingers go through it, and the first steps wait until it has gone
+const tap = async (x, y) => { await touch('touchStart', [[1, x, y]]); await page.waitForTimeout(50); await touch('touchEnd', []) }
+const made = () => page.evaluate(() => window.__calls.join(' ')), clean = () => page.evaluate(() => { window.__calls.length = 0 })
+const look = () => page.evaluate(() => `${Math.round(getComputedStyle(document.querySelector('.card')).opacity * 10) / 10} ${getComputedStyle(document.querySelector('.hints')).visibility}`)
+await page.evaluate(() => { localStorage.clear() }); await page.goto(page.url().replace(/&keep=1/, '')); await page.waitForTimeout(600)
+await level('card'); await page.waitForTimeout(500)
+const plate = await page.locator('.card').boundingBox(), card = [await look()]
+await clean(); await tap(plate.x + plate.width / 2, plate.y + plate.height / 2); await page.waitForTimeout(100); const through = await made()
+await page.waitForTimeout(2900); card.push(await look()); await page.waitForTimeout(1000); card.push(await look())
+check(card.join() === '1 hidden,1 hidden,0 visible' && /^lock\(/.test(through), `the card after 0.5, 3.6 and 4.6 s: ${card.join(', ')}; a tap on it: ${through}`)
+
+// after a win the next level comes by itself after three seconds, or at once with a tap anywhere, but only once, and not while nobody looks
+const count = []
+await page.evaluate(() => window.__show('won')); await clean(); await page.waitForTimeout(2700); count.push(await made()); await page.waitForTimeout(700); count.push(await made())
+await page.evaluate(() => window.__show('won')); await clean(); await page.waitForTimeout(300); await tap(195, 220); await page.waitForTimeout(300); count.push(await made()); await page.waitForTimeout(3200); count.push(await made())
+check(count.join('|') === '|next()|next()|next()', `the next level, after 2.7 s, 3.4 s, a tap, and 3.2 s later: ${count.map((c) => c || 'nothing').join(', ')}`)
+const away = (hidden) => page.evaluate((h) => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => h }); document.dispatchEvent(new Event('visibilitychange')) }, hidden)
+await page.evaluate(() => window.__show('won')); await clean(); await page.waitForTimeout(1000); await away(true); await page.waitForTimeout(3500); const unseen = await made(); await away(false); await page.waitForTimeout(1500); const early = await made(); await page.waitForTimeout(900)
+check(!unseen && !early && (await made()) === 'next()', `in another tab for 3.5 s: ${unseen || 'nothing'}, 1.5 s after the return: ${early || 'nothing'}, 2.4 s: ${await made()}`)
+// lost: nothing by itself, one tap anywhere
+await page.evaluate(() => window.__show('lostfuel')); await clean(); await page.waitForTimeout(3600); const alone = await made(); await tap(195, 220); await page.waitForTimeout(300)
+check(!alone && (await made()) === 'restart()', `lost: by itself ${alone || 'nothing'}, a tap: ${await made()}`)
+
+// the list of levels begins at the present one, scrolls under the thumb without starting anything, and only what is open can be started
+await page.evaluate(() => document.fullscreenElement && document.exitFullscreen()); await page.waitForTimeout(400)
+await page.setViewportSize({ width: 360, height: 560 }); await page.evaluate(() => window.__show('far-levels')); await page.waitForTimeout(300)
+const r = await page.locator('.scroll').boundingBox(), now = await page.locator('.now').boundingBox(), from = await page.evaluate(() => document.querySelector('.scroll').scrollTop)
+await clean(); await touch('touchStart', [[1, 150, r.y + 40]]); for (let i = 1; i <= 12; i++) { await touch('touchMove', [[1, 150, r.y + 40 + i * 12]]); await page.waitForTimeout(16) } await touch('touchEnd', []); await page.waitForTimeout(700)
+const to = await page.evaluate(() => document.querySelector('.scroll').scrollTop)
+check(now.y > r.y && now.y + now.height < r.y + r.height && to < from - 60 && !(await made()), `the list stands at the present level, scrolled from ${from.toFixed(0)} to ${to.toFixed(0)}, started: ${(await made()) || 'nothing'}`)
+const row = async (n) => { await page.evaluate((i) => document.querySelectorAll('.level')[i - 1].scrollIntoView({ block: 'center' }), n); await page.waitForTimeout(150); const b = await page.locator('.level').nth(n - 1).boundingBox(); await tap(b.x + 90, b.y + b.height / 2); await page.waitForTimeout(250); return made() }
+const shut = await row(14), open = await row(3)
+check(!shut && open === 'start(3)', `level 14, not open yet: ${shut || 'nothing'}; level 3: ${open}`)
 await browser.close(); server.close()
 console.log(faults ? `${faults} faults` : 'all right'); process.exit(faults ? 1 : 0)

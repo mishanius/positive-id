@@ -9,7 +9,7 @@ import { models, town } from './town.ts'
 test('clumsy hands: tapping, dragging, zooming, locking and firing at random never break anything', () => {
   for (let mission = 1; mission <= MISSIONS.length; mission++) {
     const game = new Game(town, models), frames = new Frames(), rng = new Rng(mission * 77)
-    game.screen(390, 844); game.start(mission, mission + 100); game.resume()
+    game.screen(390, 844); game.start(mission, mission + 100)
     for (let i = 0; i < 60 * 100; i++) {
       const c = game.control
       if (rng.chance(0.05)) { c.tap = true; c.tapX = rng.range(-0.3, 0.3); c.tapY = rng.range(-0.6, 0.6) }
@@ -36,7 +36,7 @@ test('clumsy hands: tapping, dragging, zooming, locking and firing at random nev
         for (const p of game.sim.crowd.list) assert.ok(Number.isFinite(p.x + p.y + p.z + p.heading + p.phase), `person ${p.id} ${p.doing}`)
         for (const q of game.sim.traffic.cars) assert.ok(Number.isFinite(q.x + q.z + q.heading + q.speed + q.steer + q.roll), `car ${q.id} ${q.mode}`)
       }
-      if (game.hud.phase !== 'playing') { game.start(mission, i); game.resume() }
+      if (game.hud.phase !== 'playing') { game.start(mission, i) }
     }
   }
 })
