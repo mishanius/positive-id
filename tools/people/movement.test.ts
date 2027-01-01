@@ -16,7 +16,7 @@ test('a weapon is always shown, and always held in both hands while its man walk
   for (const clip of CLIPS) for (const thing of CARRIED.filter((_, i) => isWeapon(i))) {
     const to = movementOf(clip, thing)
     assert.equal(to.thing, thing)
-    if (['walk', 'walk2', 'run', 'idle', 'idle2', 'talk', 'phone'].includes(clip)) assert.match(to.clip, /Rifle$/)
+    if (/^(walk|walk2|walkOld|run|idle.*|talk.*|listen|phone)$/.test(clip)) assert.match(to.clip, /Rifle$/)
   }
 })
 

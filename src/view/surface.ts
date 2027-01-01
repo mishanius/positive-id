@@ -245,7 +245,7 @@ vec3 sfReflection(vec3 r, float rough) {
 float sfCloudShade(vec3 P) {
   if (sfClouds.x <= 0.) return 1.;
   vec2 p = (P.xz - sfSunDir.xz * (P.y / max(sfSunDir.y, .1)) + sfClouds.yz) * .0021;
-  return 1. - .72 * smoothstep(.86 - sfClouds.x * .55, 1.0 - sfClouds.x * .3, sfNoise(p) * .62 + sfNoise(p * 2.3 + 9.) * .27 + sfNoise(p * 5.1 + 4.) * .13);
+  return 1. - .25 * smoothstep(.86 - sfClouds.x * .55, 1.0 - sfClouds.x * .3, sfNoise(p) * .62 + sfNoise(p * 2.3 + 9.) * .27 + sfNoise(p * 5.1 + 4.) * .13);
 }
 
 #ifndef SF_MOVES
@@ -267,7 +267,8 @@ vec3 sfWeather(vec3 P, vec3 c) {
 }
 #endif
 
-vec3 sfVeil(vec3 V) { float t = max(dot(-V, sfSunDir), 0.); return sfAirColor * (1. + sfAir.w * t * t * t); }
+/* blue away from the sun, in the colour of the sun towards it */
+vec3 sfVeil(vec3 V) { float t = max(dot(-V, sfSunDir), 0.); return sfAirColor * (1. + sfAir.w * t * t * t) * mix(vec3(1.), sfSunColor / luminance(sfSunColor), .35 * t * t); }
 
 float sfPeak(float a2, float nh) { float d = nh * nh * (a2 - 1.) + 1.; return a2 / (d * d); }
 
@@ -278,8 +279,8 @@ vec4 sfDayLight(Surface s, vec3 V, float sun) {
   sun *= sfCloudShade(vWorld);
   vec3 paint = s.albedo * (1. - s.metal), f0 = mix(vec3(.04), s.albedo, s.metal);
 #ifdef SF_CROWN
-  // a crown is darker than its leaves, they shade each other: measured on the same trees in the real picture from above
-  paint *= vec3(.89, .87, .61);
+  // a crown is darker than its leaves, they shade each other, and as much brown as green: measured on real pictures from the air
+  paint *= vec3(.71, .57, .52);
 #endif
 
   // bumps finer than a pixel make a surface rougher, otherwise they glitter
@@ -299,7 +300,8 @@ vec4 sfDayLight(Surface s, vec3 V, float sun) {
     float vis = .5 / (nl * sqrt(nv * nv * (1. - a2) + a2) + nv * sqrt(nl * nl * (1. - a2) + a2));
     direct += shine * (f0 + (1. - f0) * fresnel) * min(sfPeak(a2, nh) * vis * nl, 60.);
   }
-  vec3 sky = paint * sfIrradiance(N) * s.ao;
+  // between houses the sun is thrown on from the street and from the walls across: what stands upright gets most of that, or its shade would be much too dark
+  vec3 sky = paint * (sfIrradiance(N) + sfSunColor * (max(L.y, 0.) * (1. - N.y * N.y)) * vec3(.055, .054, .052)) * s.ao;
 
   // the sky mirrored in the surface
   vec4 r = s.roughness * vec4(-1., -.0275, -.572, .022) + vec4(1., .0425, 1.04, -.04);

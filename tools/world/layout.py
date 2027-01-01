@@ -18,6 +18,7 @@ from geo import CLOSE, NEAR, RING, ROUND, areas, lines, polygons, sea, seed_of, 
 WORLD = box(-15000, -15000, 15000, 15000)
 FOOT = {'footway': 2.4, 'path': 2.0, 'pedestrian': 6.0, 'steps': 3.0, 'cycleway': 2.6, 'corridor': 2.4, 'track': 2.8}
 FAR_ROADS = 4100.0
+LAKE = Point(-290.0, -205.0)
 SPORT_WALK, SPORT_TRACK = 749919266, 749919271      # a walk and a red running track beside it, along the boulevard
 
 
@@ -37,6 +38,9 @@ class Layout:
         decks = union([w.shape.buffer(1.6, cap_style='flat') for w in ways('highways') if w['bridge'] == 'yes' and w['highway'] in FOOT] + [self.piers])
         self.lake = union([a.shape for a in areas('land') if a['natural'] == 'water']).buffer(0).difference(union([self.water, decks]))
         self.water = self.water.difference(decks)
+        # a paved walk of three metres follows the shore of the lake in the park all round
+        pond = min(polygons(union([a.shape for a in areas('land') if a['natural'] == 'water'])), key=lambda p: p.distance(LAKE))
+        self.shore, self.shore_walk = pond.buffer(3.2).difference(pond), LineString(pond.buffer(1.8).exterior.coords)
         self.far_roads = [r for r in roads.load(FAR_ROADS) if r.rank >= 2 or (r.line.length > 160 and not r.aisle)]
         near = [h for h in houses if h.near]
         self.walls = union([h.p for h in near])
@@ -182,20 +186,20 @@ class Layout:
 
     def near(self) -> list:
         thin = union([m for m in polygons(self.islands) if not self.is_green(m) and not survey.roundabout(m)])
-        bare = lambda kind: union([m.buffer(-0.45) for m in polygons(self.islands) if (survey.roundabout(m) or ('',))[0] == kind])
+        bare = lambda kind: union([m.buffer(-0.45) for m in polygons(self.islands.difference(thin)) if survey.ground_of(m) == kind])
         return [
             ('pavement', self.walls),
             ('plaza', self.piers),
             ('water', self.water),
             ('asphalt', self.asphalt),
             ('lake', self.lake),
+            ('path', self.shore),
             ('parking', union([self.strips, self.lots]).difference(self.tree_beds)),
             ('pavement', union([thin, self.refuges])),
             ('path', self.ring_path().intersection(self.islands)),
-            ('grass', self.coast.planted.intersection(self.islands).buffer(-0.3)),
             ('soil', bare('soil')),
-            ('sand', bare('sand')),
-            ('grass', self.islands.difference(thin).buffer(-0.45)),
+            ('plaza', bare('plaza')),
+            ('grass', bare('grass')),
             ('pavement', self.islands),
             ('court', union([self.court, self.track])),
             ('plaza', union([self.rim, self.seats])),

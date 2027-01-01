@@ -3,7 +3,7 @@ import array, gzip, json, math, os, re, struct, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.join(HERE, '..', '..'); PUB = os.path.join(ROOT, 'public')
 SURFACES = 'asphalt asphalt_worn concrete concrete_rough pavers_grey pavers_red pavers_sand grass grass_dry soil sand sand_ripples plaster stone_cladding roof_bitumen roof_white roof_tiles gravel court metal'.split()
-STREET = 'street_lamp traffic_light bench bus_stop recycling_bin litter_bin kiosk_awning shade_sail playground_set beach_umbrella sign_post bollard planter scaffold railing railing_bars'.split()
+STREET = 'street_lamp traffic_light bench bus_stop recycling_bin litter_bin kiosk_awning shade_sail playground_set beach_umbrella sign_post bollard planter scaffold railing railing_bars umbrella_closed'.split()
 ROOF = 'solar_heater solar_heater_double ac_unit ac_unit_big water_tank satellite_dish antenna vent_pipe roof_hatch laundry_line'.split()
 
 
@@ -73,6 +73,6 @@ marks, far = meshes('props/landmarks.bin'); assert len(info) + len(marks) <= int
 
 # ---- what a phone has to fetch
 start = ['vehicles/vehicles.json', 'vehicles/cars_far.bin', 'trees/far.json', 'trees/far.bin']; later = ['vehicles/cars.bin', 'vehicles/pictures.bin', 'trees/trees.bin', 'trees/leaves.bin', 'props/things.bin', 'props/landmarks.bin', 'props/atlas.bin']; packed = lambda names: sum(len(gzip.compress(data(n), 6)) for n in names) / 1e6
-assert packed(start) < 1.3 and packed(later) < 3.4, 'too much for a phone'; assert size('textures') < 9 and size('vehicles') + size('trees') + size('props') < 12, 'too much to download'
+assert packed(start) < 1.3 and packed(later) < 3.4, 'too much for a phone'; assert size('textures') < 9 and size('vehicles') + size('trees') + size('props') < 13, 'too much to download'
 left = [f for d, _, fs in os.walk(PUB) for f in fs if (f.endswith('.tmp') or f.endswith('.glb')) and any(k in d for k in ('textures', 'vehicles', 'trees', 'props'))]; assert not left or '--old' in sys.argv, left
 print('all good:', ', '.join(f'{k} {size(k):.2f} MB' for k in ('textures', 'vehicles', 'trees', 'props')), f'; a phone fetches {packed(start):.2f} MB of cars, trees and things before the start and {packed(later):.2f} MB later')

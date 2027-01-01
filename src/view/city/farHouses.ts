@@ -155,8 +155,8 @@ const SURFACE = /* glsl */ `
     else if (skin == 0) w = mix(w, vec3(.40, .385, .35), smoothstep(.70, .78, mid.r * .62 + mid.a * .38) * smoothstep(.35, .7, dirt * 1.4 + big.g * .55) * .55);
     if (skin == 0 || skin == 2) { float up = (q.y - .15) / 3.05; dirt += .34 * exp(-3.2 * (1. - fract(up))) * smoothstep(.45, .75, mid.r); T(s.heat += .55 * step(1., q.y) * (1. - smoothstep(.10, .16, abs(fract(up + .525) - .5) * 3.05));) }
     float streak = smoothstep(.40, .80, run.r * .65 + run.g * .35 + .12 * (mid.a - .5));
-    w *= mix(vec3(1.), vec3(.50, .465, .41), clamp((dirt * 1.25 + .05) * (.2 + streak), 0., 1.) * .82);
-    w *= mix(vec3(1.), vec3(.60, .54, .45), (1. - smoothstep(.0, .9, q.y - .15 + .45 * (mid.g - .5))) * .6);
+    w *= mix(vec3(1.), vec3(.46, .425, .37), clamp((dirt * 1.25 + .05) * (.2 + streak), 0., 1.) * .88);
+    w *= mix(vec3(1.), vec3(.52, .46, .375), (1. - smoothstep(.0, 1.25, q.y - .15 + .8 * (mid.g - .5))) * (.5 + .45 * big.b));
     s.albedo = w;
 
     // --- what is in the column

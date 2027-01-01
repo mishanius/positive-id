@@ -17,12 +17,14 @@ import { movementOf, type Shown } from './movement.ts'
 
 const PEOPLE = 512, ITEMS = 12288
 const SHOWN: Shown[] = [...CARRIED, 'phone']
-/** texels in the row of one person: place and size; turn, picture, metres a pixel; moment; last moment; upper, lower, hair, shoes, thing (colours); place and turn of the thing */
+/** texels in the row of one person: place, size (below 0: mirrored); turn, picture, metres a pixel; moment, head; last moment; upper, lower, hair, shoes, thing (colours); place and turn of the thing */
 const TEXELS = 11
 /** corners in one row of their table, four texels each: every chip has pictures of 2,048 */
 const CORNERS = 512
-/** seconds in which one movement melts into the next */
-const FADE = 0.28
+/** seconds in which one movement melts into the next: legs are quick, folded arms are not */
+const FADE = 0.28, HALT = 0.4, SETTLE = 0.75
+/** how far a head turns to see something, in radians, where it is not 0.9: who talks looks at the other one */
+const GLANCE: Record<string, number> = { run: 0.2, walkOld: 0.5, talk: 0.3, talkHands: 0.3, listen: 0.15, fall: 0, lie: 0 }
 /** height in real pixels from which a person gets the full and the middle mesh */
 const FINE = 80, MIDDLE = 24
 /** triangles for all people in one picture */
@@ -31,7 +33,7 @@ const BUDGET = { phone: 120_000, computer: 450_000 }
 /** first strip and number of strips */
 type Strips = [first: number, count: number]
 
-interface Move { start: number; frames: number; loop: boolean; speed: number; keys: number[]; rows: { f?: number; m: number } }
+interface Move { start: number; frames: number; loop: boolean; speed: number; keys: { f?: number[]; m: number[] }; rows: { f?: number; m: number } }
 
 /** people.json holds a little more than the contract asks for */
 interface Data extends PeopleData {
@@ -103,13 +105,21 @@ void bone(int b, vec4 when, vec4 before, out vec4 q, out vec3 p) {
     moment(b, before.x, r, s); moment(b, before.y, u, v); towards(r, s, u, v, before.z);
     towards(q, p, r, s, before.w);
   }
+  // neck and head look round on their own: a recording does not know what there is to see
+  if (when.w != 0. && (b == 4 || b == 5)) {
+    float a = when.w * (b == 5 ? .5 : .2), i = sin(a), k = cos(a);
+    q = vec4(k * q.x + i * q.z, k * q.y + i * q.w, k * q.z - i * q.x, k * q.w - i * q.y);
+  }
 }
+/* in the mirror left is right: bones 6 to 14 and 15 to 23 */
+int twin(int b) { return b < 6 || b > 23 ? b : b < 15 ? b + 9 : b - 9; }
 `
 
 const VERTEX = /* glsl */ `
 uvec4 c = corner();
 vec4 place = about(0), turn = about(1), when = about(2), before = about(3), colour = about(8), q;
 vec3 p, x, n = facingOf(c);
+float side = sign(place.w); place.w = abs(place.w);
 // a person of three pixels would fade into the pavement: a little wider and darker it stays a small dark figure
 float tiny = clamp((7. - 1.75 / turn.w) / 5., 0., 1.);
 if (float(stripOf()) < uThings) {
@@ -127,10 +137,13 @@ if (float(stripOf()) < uThings) {
   if (gear) { if (worn < .5) x = vec3(0., brow, 0.); }
   else if (worn != 0. && worn != 2. && x.y > brow - .01) x = mix(vec3(0., brow - .01, .004), x, .84); // a hat presses the hair down
   P = vec3(0.); N = vec3(0.);
+  // a mirrored person: the mirror image of this body in the movement, and then the mirror image of that
+  x.x *= side; n.x *= side;
   for (int i = 0; i < 3; i++) {
     if (weight[i] < .006) break;
-    bone(bones[i], when, before, q, p);
-    P += weight[i] * (spin(q, x - uJoint[bones[i] + int(lower.a + .5)]) + p); N += weight[i] * spin(q, n);
+    int b = side < 0. ? twin(bones[i]) : bones[i];
+    bone(b, when, before, q, p);
+    P += weight[i] * (spin(q, x - uJoint[b + int(lower.a + .5)]) + p); N += weight[i] * spin(q, n);
   }
   P *= vec3(place.w, place.w, 1.);
   vUpper = gear && worn != 2. ? colour.rgb : upper.rgb; vLower = lower.rgb;
@@ -147,7 +160,7 @@ if (float(stripOf()) < uThings) {
   // weapons are drawn a little larger when the person is small, and true to size close by; and a barrel is half a pixel wide when a person is
   // 45 pixels tall: every part swells by a share of a pixel, so the outline stays readable
   x = spin(how, vRest * fract(colour.a)* 2.) + at.xyz + n * min(turn.w * .42, .02);
-  P = spin(q, x) + p * vec3(place.w, place.w, 1.); N = spin(q, n);
+  P = spin(q, x) + p * vec3(place.w, place.w, 1.); N = spin(q, n) * side; // its triangles are turned inside out in the mirror
   vec3 paint = vec3(c.z & 255u, (c.z >> 8) & 255u, (c.z >> 16) & 255u) / 255.;
   vUpper = paint * paint * mix(vec3(1.), colour.rgb * 1.8, float(c.z >> 24) / 255.);
   // steel stays cold: a dark line on a warm body. Cloth, wood and plastic get as hot in the sun as the street; what is on the back lies
@@ -156,6 +169,7 @@ if (float(stripOf()) < uThings) {
   vOwn = vec4(vec2(c.w & 255u, (c.w >> 8) & 255u) / 255., kind < .5 ? 1.2 : kind < 1.5 ? 4.5 : 13., kind < .5 ? 0. : 2.6);
   vLower = vec3(0.); vWarm = vec4(0.); vCut = vec2(-1., 0.);
 }
+P.x *= side; N.x *= side;
 P.xz *= 1. + .9 * tiny;
 // taller people do not take longer steps than the simulation thinks: size leaves the way ahead alone, so feet do not slide
 P = vec3(P.x * turn.x + P.z * turn.y, P.y, P.z * turn.x - P.x * turn.y) + place.xyz;
@@ -250,10 +264,10 @@ export class Crowd {
   private readonly blocks: boolean
   private readonly uniforms: Record<'tCorner' | 'tMove' | 'tWho' | 'tColour' | 'tMask' | 'tRelief' | 'uJoint' | 'uBox' | 'uThings', THREE.IUniform>
   private data: Data | null = null
-  /** the movements by number, those of the contract first */
-  private loops = new Uint8Array(0); private frames = new Int32Array(0); private keys: number[][] = []
-  /** which kept moment comes before each picture of a movement; and the first row for women and men */
-  private stretch: Uint8Array[] = []; private rows = new Int32Array(0)
+  /** the movements by number, those of the contract first; `still`: on the spot and without an end */
+  private loops = new Uint8Array(0); private frames = new Int32Array(0); private still = new Uint8Array(0); private glance = new Float32Array(0)
+  /** for women and men: the kept moments, which of them comes before each picture, and the first row */
+  private keys: number[][] = []; private stretch: Uint8Array[] = []; private rows = new Int32Array(0)
   /** first strip and number of strips: 3 levels a person, one a thing */
   private levels = new Int32Array(0); private readonly loads = new Int32Array(SHOWN.length * 2)
   /** for every pair of clip and thing: the movement, its share of the speed, the thing that is shown */
@@ -262,7 +276,9 @@ export class Crowd {
   private pose = new Float32Array(0); private readonly socket = new Float32Array(SHOWN.length)
   // what was drawn last (two rows, the share between them), to melt movements into each other and to let the dead grow cold
   private readonly lastClip = new Int16Array(PEOPLE).fill(-1); private readonly last = new Float32Array(PEOPLE * 3)
-  private readonly fadeFrom = new Float32Array(PEOPLE * 3); private readonly fadeStart = new Float64Array(PEOPLE).fill(-1e9)
+  private readonly fadeFrom = new Float32Array(PEOPLE * 3); private readonly fadeStart = new Float64Array(PEOPLE).fill(-1e9); private readonly fadeTime = new Float32Array(PEOPLE)
+  /** where the head looks, and where it is going to look */
+  private readonly gaze = new Float32Array(PEOPLE * 2); private then = 0
   private readonly lastX = new Float32Array(PEOPLE); private readonly lastZ = new Float32Array(PEOPLE)
   private readonly dressed = new Float64Array(PEOPLE).fill(-1); private readonly died = new Float64Array(PEOPLE).fill(Infinity)
   private readonly tall = new Float32Array(PEOPLE); private readonly look = new Uint8Array(PEOPLE); private readonly body = new Uint8Array(PEOPLE)
@@ -317,9 +333,10 @@ export class Crowd {
     u.uJoint.value = Float32Array.from([...data.joints.f, ...data.joints.m]); u.uBox.value = Float32Array.from(data.box); u.uThings.value = b.things
 
     const names = Object.keys(data.clips), clips = Object.values<Move>(data.clips)
-    this.loops = Uint8Array.from(clips, (c) => +c.loop); this.frames = Int32Array.from(clips, (c) => c.frames); this.keys = clips.map((c) => c.keys)
-    this.rows = Int32Array.from(clips.flatMap((c) => [c.rows.f ?? c.rows.m, c.rows.m]))
-    this.stretch = clips.map((c) => { let k = 0; return Uint8Array.from({ length: c.frames + 1 }, (_, f) => { while (k + 1 < c.keys.length && c.keys[k + 1]! <= f) k++; return k }) })
+    this.loops = Uint8Array.from(clips, (c) => +c.loop); this.frames = Int32Array.from(clips, (c) => c.frames)
+    this.still = Uint8Array.from(clips, (c) => +(c.loop && !c.speed)); this.glance = Float32Array.from(names, (name) => GLANCE[name] ?? 0.9)
+    this.keys = clips.flatMap((c) => [c.keys.f ?? c.keys.m, c.keys.m]); this.rows = Int32Array.from(clips.flatMap((c) => [c.rows.f ?? c.rows.m, c.rows.m]))
+    this.stretch = this.keys.map((keys, i) => { let k = 0; return Uint8Array.from({ length: this.frames[i >> 1]! + 1 }, (_, f) => { while (k + 1 < keys.length && keys[k + 1]! <= f) k++; return k }) })
     this.levels = Int32Array.from(avatars.flatMap((a) => a.levels.flat()))
     this.plain = avatars.flatMap((a, i) => (a.gender === 'm' && !a.rig ? [i] : []))
     CLIPS.forEach((clip, c) => CARRIED.forEach((carried, p) => {
@@ -340,9 +357,10 @@ export class Crowd {
   }
 
   update(crowd: CrowdState, camera: THREE.PerspectiveCamera, pixelsPerMetre: (distance: number) => number): void {
-    const { data, who, tall, look, body, levels, last } = this
+    const { data, who, tall, look, body, levels, last, gaze, still } = this
     if (!data) return
-    const now = shared.sfTime.value, eye = camera.position, count = Math.min(crowd.count, PEOPLE)
+    const now = shared.sfTime.value, eye = camera.position, count = Math.min(crowd.count, PEOPLE), ease = 1 - Math.exp(-Math.min(Math.max(now - this.then, 0), 0.2) / 0.16)
+    this.then = now
     for (let i = 0; i < count; i++) {
       const x = crowd.x[i]!, y = crowd.y[i]!, z = crowd.z[i]!
       const wanted = crowd.avatar[i]!
@@ -362,17 +380,21 @@ export class Crowd {
     let n = 0
     for (let i = 0; i < count; i++) {
       if (!crowd.visible[i]) { this.lastClip[i] = -1; continue }
-      const x = crowd.x[i]!, z = crowd.z[i]!, avatar = body[i]!, kind = data.avatars[avatar]!, man = kind.gender === 'm'
-      const pair = crowd.clip[i]! * CARRIED.length + crowd.prop[i]!, clip = this.instead[pair]!, thing = this.shown[pair]!
+      const x = crowd.x[i]!, z = crowd.z[i]!, avatar = body[i]!, kind = data.avatars[avatar]!, man = kind.gender === 'm', seed = crowd.seed[i]!, armed = isWeapon(crowd.prop[i]!)
+      const pair = crowd.clip[i]! * CARRIED.length + crowd.prop[i]!, clip = this.instead[pair]!, thing = this.shown[pair]!, own = clip * 2 + (man ? 1 : 0)
       // the moment: the two kept ones around it, and how far between them
-      const keys = this.keys[clip]!, frames = this.frames[clip]!, loop = this.loops[clip]!, first = this.rows[clip * 2 + (man ? 1 : 0)]!
+      const keys = this.keys[own]!, frames = this.frames[clip]!, loop = this.loops[clip]!, first = this.rows[own]!
       let f = crowd.phase[i]! * data.fps * this.pace[pair]!
+      // no two who stand beside each other move alike: everybody has his own pace and begins somewhere else
+      if (still[clip]) f = f * (0.85 + 0.3 * ((seed * 43.7) % 1)) + seed * 7 * frames
       f = loop ? ((f % frames) + frames) % frames : Math.min(Math.max(f, 0), frames)
-      const k = this.stretch[clip]![Math.floor(f)]!, end = k + 1 === keys.length, from = keys[k]!, to = end ? (loop ? frames : from) : keys[k + 1]!
+      const k = this.stretch[own]![Math.floor(f)]!, end = k + 1 === keys.length, from = keys[k]!, to = end ? (loop ? frames : from) : keys[k + 1]!
       const a = first + k, b = first + (end ? (loop ? 0 : k) : k + 1), between = to > from ? (f - from) / (to - from) : 0
-      if (clip !== this.lastClip[i]) {
+      const before = this.lastClip[i]!, wish = armed || !crowd.alive[i] ? 0 : glance(seed, now) * this.glance[clip]!
+      gaze[i * 2 + 1]! += (wish - gaze[i * 2 + 1]!) * (before < 0 ? 1 : ease); gaze[i * 2]! += (gaze[i * 2 + 1]! - gaze[i * 2]!) * (before < 0 ? 1 : ease)
+      if (clip !== before) {
         const jumped = Math.abs(x - this.lastX[i]!) + Math.abs(z - this.lastZ[i]!) > 2
-        this.fadeStart[i] = this.lastClip[i]! < 0 || jumped ? -1e9 : now
+        this.fadeStart[i] = before < 0 || jumped ? -1e9 : now; this.fadeTime[i] = !still[clip] ? FADE : still[before] ? SETTLE : HALT
         for (let j = 0; j < 3; j++) this.fadeFrom[i * 3 + j] = last[i * 3 + j]!
         this.lastClip[i] = clip
       }
@@ -381,13 +403,14 @@ export class Crowd {
       else if (this.died[i]! > now) this.died[i] = now
       if (!look[i]) continue
 
-      const o = i * TEXELS * 4, h = crowd.heading[i]!, seed = crowd.seed[i]!, px = tall[i]!, level = this.level(i, fine, middle)
+      const o = i * TEXELS * 4, h = crowd.heading[i]!, px = tall[i]!, level = this.level(i, fine, middle)
       if (this.dressed[i] !== seed + avatar) { this.dressed[i] = seed + avatar; clothes(kind.wardrobe, seed, who, o + 16) }
-      const late = (now - this.fadeStart[i]!) / FADE
-      who[o] = x; who[o + 1] = crowd.y[i]!; who[o + 2] = z; who[o + 3] = 0.94 + 0.12 * ((seed * 57.31) % 1)
+      const late = (now - this.fadeStart[i]!) / this.fadeTime[i]!
+      // every second person is a mirror image; a weapon is always in the right hand
+      who[o] = x; who[o + 1] = crowd.y[i]!; who[o + 2] = z; who[o + 3] = (0.94 + 0.12 * ((seed * 57.31) % 1)) * (!armed && (seed * 63.3) % 1 > 0.5 ? -1 : 1)
       who[o + 4] = Math.cos(h); who[o + 5] = Math.sin(h); who[o + 6] = avatar + 32 * (kind.rig ? 2 : (seed * 77.7) % 1 > 0.42 ? 0 : man ? 1 : 3); who[o + 7] = 1.75 / px
       // at the lowest level nobody sees the steps between two moments
-      who[o + 8] = level < 2 || between < 0.5 ? a : b; who[o + 9] = b; who[o + 10] = level < 2 ? between : 0
+      who[o + 8] = level < 2 || between < 0.5 ? a : b; who[o + 9] = b; who[o + 10] = level < 2 ? between : 0; who[o + 11] = gaze[i * 2]!
       who[o + 12] = this.fadeFrom[i * 3]!; who[o + 13] = this.fadeFrom[i * 3 + 1]!; who[o + 14] = this.fadeFrom[i * 3 + 2]!; who[o + 15] = late < 1 && late >= 0 ? 1 - late * late * (3 - 2 * late) : 0
       who[o + 19] = 2 * ((seed * 91.7) % 1) - 1 - (this.died[i]! < now ? Math.min((now - this.died[i]!) / 40, 14) : 0)
       who[o + 23] = man ? 27 : 0
@@ -419,6 +442,12 @@ export class Crowd {
     const px = this.tall[i]!
     return Math.min((px > fine ? 0 : px > middle ? 1 : 2) + (this.look[i] === 1 ? 1 : 0), 2)
   }
+}
+
+/** Every few seconds something else is worth a look, or nothing at all: -1 to 1, always the same for the same person and second. */
+function glance(seed: number, time: number): number {
+  const turn = Math.floor(time / (2 + 2.5 * ((seed * 31.7) % 1)) + seed * 97), r = Math.abs(Math.sin(turn * 12.9898 + seed * 78.233) * 43758.5453) % 1
+  return r < 0.45 ? 0 : (r - 0.725) / 0.275
 }
 
 /** asks a small picture of its own, which is given back at once */

@@ -7,9 +7,10 @@ Each number is a factor times 100 in linear light, red, green, blue, row by row 
 gives to the kind of ground that lies there. PLAN is a folder with the drawing's own view of the square from above, without light and shade: q0.png to q3.png,
 north-west, north-east, south-west, south-east, 700 x 700 m each; without it the middle of the real colours takes its place. Houses with their shadows, crowns
 with theirs, and cars are left out; gaps are filled from the neighbours, and where nobody can know it is 100.
+
+`scrub`, only for the square: how many per cent of the open ground are covered by low dark plants that the map does not have as bushes of their own.
 """
 import json
-import math
 import pathlib
 import sys
 
@@ -19,6 +20,7 @@ from scipy.ndimage import binary_dilation, gaussian_filter
 
 from geo import HERE
 from pack import LAYERS, Triangles, raster
+from things import CROWN
 
 SHIFT = (-0.5, 1.8)         # metres: where the ground of the map lies in the pictures, east and south
 LEAN = (0.0, -0.305)        # a roof lies so much farther east and south for every metre of its height
@@ -92,6 +94,22 @@ def measure(light: np.ndarray, kinds: np.ndarray, hidden: np.ndarray, middle: di
     return np.clip(np.exp(out), np.clip(0.8 * np.exp(wide), DARK, LEAST), MOST)
 
 
+def scrub(inner, city: dict, ground: Triangles) -> np.ndarray:
+    """Spots on bare earth, sand and grass that are darker than the ground around them, where the map has no crown: per cent for every 8 m; what one cannot see
+    is like the cells beside it."""
+    light, cell = shrink(inner, 690.0, 692.0, 0.25), 0.25
+    kinds = np.repeat(np.repeat(raster(ground, 692.0, 0.5), 2, 0), 2, 1)
+    crowns = [(t[0], t[1], t[3] * CROWN.get(city['species'][t[2]], 2.4) / 1.4) for t in city['trees'] if max(abs(t[0]), abs(t[1])) < 720]
+    free = (np.isin(kinds, [LAYERS.index(k) for k in ('soil', 'sand', 'grass')]) & ~covered(city, crowns, 692.0, cell) & np.isfinite(light[..., 0])).astype(np.float32)
+    grey = np.nan_to_num(light @ np.array([0.2126, 0.7152, 0.0722], np.float32))
+    blur = lambda a, metres: gaussian_filter(a, metres / cell, truncate=2.5)
+    dark = (blur(grey, 0.3) < 0.72 * blur(grey * free, 5.0) / np.maximum(blur(free, 5.0), 1e-3)) * free
+    n = len(light) // 32
+    part = lambda a: a.reshape(n, 32, n, 32).mean((1, 3))
+    seen, spots = part(free), part(dark)
+    return 100 * gaussian_filter(spots, 0.6) / np.maximum(gaussian_filter(seen, 0.6), 0.02)
+
+
 def drawn(folder: pathlib.Path) -> np.ndarray:
     """The view of the square that the drawing makes, as light, one number for every half metre within 692 m."""
     q = [np.asarray(Image.open(folder / f'q{i}.png').convert('RGB')) for i in range(4)]
@@ -130,7 +148,8 @@ def main(folder: pathlib.Path, plan: pathlib.Path | None = None) -> None:
     hidden = covered(city, near_trees + far_trees, 1600.0, 1.0) | ~np.isfinite(wide[..., 0])
     far = measure(wide / gain, kinds, hidden, middle, 16)
     pack_up = lambda f: [int(v) for v in np.rint(f * 100).ravel()]
-    out = {'stamp': city['stamp'], 'near': {'cell': 8, 'x0': -692, 'z0': -692, 'n': len(near), 'rgb': pack_up(near)}, 'far': {'cell': 16, 'x0': -1600, 'z0': -1600, 'n': len(far), 'rgb': pack_up(far)}}
+    low = scrub(inner, city, ground)
+    out = {'stamp': city['stamp'], 'near': {'cell': 8, 'x0': -692, 'z0': -692, 'n': len(near), 'rgb': pack_up(near), 'scrub': [int(v) for v in np.rint(low).ravel()]}, 'far': {'cell': 16, 'x0': -1600, 'z0': -1600, 'n': len(far), 'rgb': pack_up(far)}}
     part = folder / 'tint.part'
     part.write_text(json.dumps(out, separators=(',', ':')))
     part.rename(folder / 'tint.json')

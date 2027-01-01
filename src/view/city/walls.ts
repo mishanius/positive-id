@@ -46,10 +46,10 @@ void cWall(inout Surface s, int skin, vec3 paint, vec2 q, float dirt) {
     if (skin == 2) { c *= .86 + .28 * mid.r; c *= 1. - .16 * cLines(q.y, 1.22, .015, cPx.y); }
     else {
       // paint that has come off in flakes, grey plaster under it
-      float flake = smoothstep(.70, .78, mid.r * .62 + mid.a * .38) * smoothstep(.35, .7, dirt * 1.4 + big.g * .55); c = mix(c, vec3(.40, .385, .35), flake * .55);
+      float flake = smoothstep(.66, .74, mid.r * .62 + mid.a * .38) * smoothstep(.34, .68, dirt * 1.4 + big.g * .55); c = mix(c, vec3(.40, .385, .35), flake * .7);
       // where somebody has filled a crack and painted over it with what was left in the tin
       vec2 cell = q / vec2(4.3, 3.7) + id * .37, k = floor(cell); vec4 h = cParts(cHash(uint(int(k.x) + 4096), uint(int(k.y) + 4096) + cSeed));
-      if (h.x < .34) { vec2 f = fract(cell) * vec2(4.3, 3.7), m = .4 + h.yz * vec2(2.2, 1.8); c *= 1. + (h.w - .45) * .24 * cBox(f, vec4(m, m + .35 + h.wy * vec2(1.3, 1.1))); }
+      if (h.x < .36) { vec2 f = fract(cell) * vec2(4.3, 3.7), m = .4 + h.yz * vec2(2.2, 1.8); float in_ = cBox(f, vec4(m, m + .35 + h.wy * vec2(1.3, 1.1))); c = h.w > .78 ? mix(c, vec3(.43, .415, .375), in_ * .75) : c * (1. + (h.w - .42) * .42 * in_); }
     }
     // the edge of every floor shows as a fine line, and as a warmer one at night: there the concrete lies close behind the plaster
     float up = (q.y - .15) / 3.05, band = 1. - smoothstep(.10, .16, abs(fract(up + .525) - .5) * 3.05);
@@ -62,15 +62,20 @@ void cWall(inout Surface s, int skin, vec3 paint, vec2 q, float dirt) {
   }
   // rain: streaks under sills and edges, and what splashes up from the street
   float streak = smoothstep(.40, .80, run.r * .65 + run.g * .35 + .12 * (mid.a - .5)), wet = clamp((dirt * 1.25 + .05) * (.2 + streak), 0., 1.);
-  c *= mix(vec3(1.), vec3(.50, .465, .41), wet * .82);
+  c *= mix(vec3(1.), vec3(.46, .425, .37), wet * .88);
+  // single runs of water from sills, slabs and machines, some with rust in them
+  if (sfPixel < .11) {
+    float near = 1. - smoothstep(.04, .11, sfPixel), old = smoothstep(.02, .45, dirt + .14 * mid.r); vec4 drip = cNoise(vec2(q.x / 4.7, q.y / 97.) + id * .19);
+    c *= 1. - .46 * near * smoothstep(.54, .76, drip.r * .6 + drip.a * .4) * old;
+    c = mix(c, vec3(.36, .205, .105), .55 * near * smoothstep(.70, .84, drip.g * .7 + drip.a * .3) * smoothstep(.12, .5, dirt));
+  }
 #ifndef C_PHONE
   if (sfPixel < .06) {
-    float near = 1. - smoothstep(.02, .06, sfPixel); vec4 drip = cNoise(vec2(q.x / 4.7, q.y / 97.) + id * .19);
-    c *= 1. - .34 * near * smoothstep(.56, .80, drip.r * .6 + drip.a * .4) * smoothstep(.03, .5, dirt + .12 * mid.r);
+    float near = 1. - smoothstep(.02, .06, sfPixel);
     if (skin == 0) { float n = abs(cNoise(q / 41. + id * .3).g - .5) * .5; c *= 1. - .30 * near * (1. - smoothstep(.0, .0022 + sfPixel * .035, n)) * smoothstep(.55, .75, mid.g); }
   }
 #endif
-  float foot = q.y - .15; c *= mix(vec3(1.), vec3(.60, .54, .45), (1. - smoothstep(.0, .9, foot + .45 * (mid.g - .5))) * .6);
+  float foot = q.y - .15; c *= mix(vec3(1.), vec3(.52, .46, .375), (1. - smoothstep(.0, 1.25, foot + .8 * (mid.g - .5))) * (.5 + .45 * big.b));
   s.albedo = c;
   T(s.heat += .7 * (big.g - .5);)
 }

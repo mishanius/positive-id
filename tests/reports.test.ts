@@ -124,12 +124,13 @@ test('in the first three missions armed men are in the open most of the time', (
 
 test('whoever searches an area for long gets closer reports, and hears that nobody is in sight', () => {
   const game = begin(3, 4), { sim } = game, { drone } = sim, p = sim.armed.men.find((q) => q.car < 0)!, { reports: r } = game as unknown as { reports: { about(p: object): Area | null } }
-  const look = (seconds: number): void => { for (let i = 0; i < seconds * 60; i++) { const a = r.about(p)!; drone.pose({ x: a.x, z: a.z, short: 3 }); Object.assign(p, { doing: 'look', until: 1e9, want: 0 }); game.step() } }
+  // high over the roofs nothing can hide him, wherever he stands
+  const look = (seconds: number, high = false): void => { for (let i = 0; i < seconds * 60; i++) { const a = r.about(p)!; drone.pose({ x: a.x, z: a.z, short: 3 }); Object.assign(p, { doing: 'look', until: 1e9, want: 0 }); if (high) p.y = 200; game.step() } }
   assert.equal(r.about(p)!.r, MISSIONS[2].hint)
   // he stands where no drone sees him: under a roof, so to say
   p.visible = false; for (const q of sim.armed.men) if (q !== p) Object.assign(q, { visible: false })
   look(7); assert.ok(!game.hud.nobody); look(2); assert.ok(game.hud.nobody)
-  p.visible = true; Object.assign(p, { y: 60 }); look(0.3); assert.ok(!game.hud.nobody, 'there he is')
+  p.visible = true; look(0.5, true); assert.ok(!game.hud.nobody, 'there he is')
   look(33); assert.equal(r.about(p)!.r, 60); look(41); assert.equal(r.about(p)!.r, 40); look(41); assert.equal(r.about(p)!.r, 40)
   drone.pose({ x: -500, z: 500, short: 3 }); game.step(); assert.ok(!game.hud.nobody)
 })

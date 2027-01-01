@@ -17,13 +17,13 @@ WIDER = 1.4         # the circles of the survey lie inside the crowns; so much w
 
 # What people see on the roundabouts: x, y (north) of the middle, the ground, then kinds of plants: how many, how far from the middle (1: the kerb), how large
 ROUNDABOUTS = [
-    (-21, 115, 'grass', [('bougainvillea', 11, 0.6, 0.45)]),        # low red and pink flowers
-    (-235, 60, 'soil', [('bush', 6, 0.55, 0.6)]),
-    (121, 192, 'grass', [('olive', 4, 0.5, 0.6), ('bush', 7, 0.78, 0.6)]),
-    (481, 568, 'grass', [('ficus', 1, 0.0, 1.1), ('bougainvillea', 6, 0.7, 0.45)]),
+    (-21, 115, 'plaza', []),        # a spiral of light paving
+    (-235, 60, 'soil', [('bush', 9, 0.55, 0.7)]),
+    (121, 192, 'soil', [('bush', 5, 0.7, 0.6)]),
+    (481, 568, 'soil', [('bush', 6, 0.7, 0.7)]),
     (164, -516, 'soil', []),
-    (-601, -319, 'grass', [('date_palm', 6, 0.6, 1.1), ('bush', 12, 0.84, 0.8)]),
-    (-460, -188, 'sand', [('washington_palm', 5, 0.45, 0.45)]),
+    (-601, -319, 'soil', [('date_palm', 6, 0.6, 1.1), ('bush', 12, 0.84, 0.8)]),
+    (-460, -188, 'soil', [('washington_palm', 5, 0.45, 0.45)]),
 ]
 
 
@@ -69,6 +69,19 @@ def bushes() -> list[tuple]:
     return [(x, -z, w, 'bush', five_bits(colour)) for x, z, w, colour in sorted(facts()['ring']['bushes'], key=lambda t: math.hypot(t[0], t[1])) if w >= 1.4]
 
 
+def ground_of(isle) -> str:
+    """What one walks on in a green strip or on a roundabout today: 'grass', 'soil', or paving of one kind or another."""
+    known = roundabout(isle)
+    if known:
+        return known[0]
+    lines, seen = _strips()[0], {}
+    for s in facts().get('flights', {}).get('strips', []):
+        if lines[s['strip']].distance(isle) < 3:
+            kind = 'grass' if 'lawn' in s['now'] else 'soil' if 'soil' in s['now'] else 'pavement'
+            seen[kind] = seen.get(kind, 0) + lines[s['strip']].intersection(isle.buffer(3.0)).length
+    return max(seen, key=seen.get) if seen and max(seen.values()) > 4 else 'grass'
+
+
 def sea_palms(beds) -> list[tuple]:
     """Palms in the lawn and the planted beds by the sea. The survey is not sure of each one from above, but people on the walk see them."""
     return [(x, -z) for x, z, w, kind, colour, sure in facts()['trees'] if kind == 'palm' and 0.4 <= sure < 0.6 and beds.contains(Point(x, -z))]
@@ -109,9 +122,9 @@ def _sides() -> tuple:
     return own, shapely.STRtree([line for line, _ in own])
 
 
-def parked(p, d, side: int) -> tuple[str, float] | None:
+def parked(p, d, side: int) -> tuple[str, float, tuple, float] | None:
     """How cars stand beside a street at this place of its middle line: 'along', 'slanted', 'across' or 'none', and the share of the kerb that they
-    take; None where nobody has looked. `d`: the way the line runs, `side`: 1 on its right, -1 on its left."""
+    take, a name for this kerb, and its length; None where nobody has looked. `d`: the way the line runs, `side`: 1 on its right, -1 on its left."""
     own, tree = _sides()
     k = tree.query_nearest(p, max_distance=3.0)
     if not len(k):
@@ -120,7 +133,9 @@ def parked(p, d, side: int) -> tuple[str, float] | None:
     at = line.project(p)
     a, b = line.interpolate(max(at - 1, 0)), line.interpolate(min(at + 1, line.length))
     same = (b.x - a.x) * d[0] + (b.y - a.y) * d[1] > 0
-    return s.get(('right' if same == (side > 0) else 'left') + '_parked')
+    way = 'right' if same == (side > 0) else 'left'
+    seen = s.get(way + '_parked')
+    return (*seen, (int(k[0]), way), line.length) if seen else None
 
 
 def railings() -> list[tuple]:
@@ -169,11 +184,12 @@ def court(x: float, y: float) -> int | None:
 
 
 def sails() -> list[tuple]:
-    """Shade sails and tents over playgrounds and yards: x, y (north) and heading."""
+    """Tents over playgrounds and yards: name of the model, x, y (north) and heading. The three large fields of sails are in places.py, one tent is with the beach."""
     out = []
     for s in facts().get('sails', []):
-        (x0, z0), (x1, z1) = s['panels'][0]['p'][:2]
-        out.append((s['x'], -s['z'], round(math.atan2(x1 - x0, z1 - z0), 3)))
+        if 'tent' in s['what'] and math.hypot(s['x'] + 446, s['z'] + 71) > 5:
+            (x0, z0), (x1, z1) = s['panels'][0]['p'][:2]
+            out.append(('tent_' + s['what'].split()[0], s['x'], -s['z'], round(math.atan2(x1 - x0, z1 - z0), 3)))
     return out
 
 

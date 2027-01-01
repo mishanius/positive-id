@@ -50,13 +50,16 @@ def number(text) -> float | None:
 
 class House:
     def __init__(self, p, tags, near):
-        self.p = shapely.geometry.polygon.orient(p, 1.0)
         self.tags, self.near = tags, near
         self.seed = round(seed_of(p.centroid.x, p.centroid.y), 4)
         self.tiles = False
-        self.L, self.D, self.fill = shape_of(p)
+        self.stand(p)
         self.kind, self.floors, self.h, self.roof, self.colour, self.known = 'slab', 4, 0.0, 'flat', 0, False
         self.fact = {}      # what the survey knows about it
+
+    def stand(self, p: Polygon) -> None:
+        self.p = shapely.geometry.polygon.orient(p, 1.0)
+        self.L, self.D, self.fill = shape_of(p)
 
     @property
     def centre(self):
@@ -79,6 +82,11 @@ def zones() -> dict:
 
 # the stage house of the open-air theatre, measured in the picture from above (x, y north)
 STAGE = shapely.geometry.polygon.orient(Polygon([(-126.0, 51.0), (-167.0, 36.0), (-158.0, 7.0), (-115.0, 22.0)]), 1.0)
+# the open map has the tallest tower and its shopping floor as one outline; where the tower stands on it was read from its walls and its shadow in the picture
+TALLEST, ITS_BASE = 33, (27, 35)
+TALLEST_FOOT = Polygon([(236.0, -563.0), (260.7, -541.1), (240.8, -518.6), (216.1, -540.5)])
+# two low white houses beside the seats of the theatre that the open map does not have, 3 m high, flat pale roofs
+HUTS = [Polygon([(-124.7, -55.5), (-143.7, -56.5), (-143.3, -64.5), (-124.3, -63.5)]), Polygon([(-84.3, -27.5), (-97.2, -41.4), (-91.7, -46.5), (-78.8, -32.6)])]
 # the quarter of small houses behind the beach: x, y (north) from and to; tiled roofs come in clusters there
 VILLAS = (-20.0, -60.0, 205.0, 690.0)
 CHOICE = {'tower': [0, 5, 0, 3, 0, 4], 'slab': [1, 2, 1, 4, 3, 1, 6, 2, 0, 4], 'villa': [0, 1, 1, 2, 6], 'public': [1, 0, 2, 3],
@@ -257,6 +265,15 @@ def load() -> list[House]:
     in_order = sorted(out, key=lambda h: (not h.near, round(place(h).y), place(h).x))
     for i, h in enumerate(in_order):
         h.fact = survey.house(i, place(h))
+    whole = union([in_order[i].p for i in (TALLEST, *ITS_BASE)]).buffer(0.06, join_style='mitre').buffer(-0.06, join_style='mitre')
+    in_order[TALLEST].stand(TALLEST_FOOT)
+    rest = [q for part in polygons(whole.difference(TALLEST_FOOT.buffer(0.02, join_style='mitre'), grid_size=0.01)) for q in polygons(split(part, LineString([(236.0, -700.0), (236.0, -400.0)]))) if q.area > 40]
+    for i, q in zip(ITS_BASE, sorted(rest, key=lambda q: -q.area)):
+        in_order[i].stand(q)
+    # houses that came later stand behind the last near one; the far ones whose numbers they take go to the very end, all others keep theirs
+    huts, first = [House(p, {'building': 'public', 'building:levels': '1', 'height': '3.2'}, True) for p in HUTS], sum(h.near for h in in_order)
+    in_order = in_order[:first] + huts + in_order[first + len(huts):] + in_order[first:first + len(huts)]
+    out += huts
     for h in out:
         decide(h, zone)
     alike(out)
@@ -264,5 +281,5 @@ def load() -> list[House]:
         if not h.h:
             h.h = round(h.floors * TALL.get(h.kind, FLOOR) + (1.0 if h.kind != 'kiosk' else 0.0), 2)
         if h.kind not in ('slab', 'tower', 'villa'):
-            h.colour = CHOICE[h.kind][int(seed_of(h.centre.x, h.centre.y, 7) * 997) % len(CHOICE[h.kind])]
+            h.colour = CHOICE[h.kind][int(seed_of(h.centre.x, h.centre.y, 7) * 997) % len(CHOICE[h.kind])] if h not in huts else 0
     return in_order

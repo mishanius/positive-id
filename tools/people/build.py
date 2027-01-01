@@ -21,7 +21,7 @@ from things import POSES, THINGS
 
 OUT = os.environ.get('OUT') or os.path.abspath(os.path.join(os.path.dirname(__file__), '../../public/people'))
 CONTRACT = ['idle', 'idle2', 'walk', 'walk2', 'run', 'talk', 'phone', 'sit', 'walkRifle', 'idleRifle', 'runRifle', 'aimRifle', 'walkShoulder',
-            'walkUmbrella', 'standBed', 'leanWindow', 'fall', 'lie']
+            'walkUmbrella', 'standBed', 'leanWindow', 'fall', 'lie', 'idleShift', 'idlePockets', 'idleFolded', 'talkHands', 'listen', 'walkOld']
 # only men carry weapons
 MEN_ONLY = ('walkRifle', 'idleRifle', 'runRifle', 'aimRifle', 'standBed', 'leanWindow')
 

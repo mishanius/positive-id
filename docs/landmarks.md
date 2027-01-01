@@ -23,7 +23,7 @@ Order: by how much one recognises the place by it.
 
 ## 2. The lake (-351..-226, 127..285)
 - **Measured:** 9,124 m², a figure of eight, waist in the north. Water dark green (`#3b5836`), calm. Surface near street level, no surf.
-- **Bridge, measured:** from (-316, 183) to (-275, 200), 44 m long. *Judged:* a steel truss 3 m wide and 2.5 m high, **purple**; the railings along the lake are purple, too.
+- **Bridge, measured:** from (-316, 183) to (-275, 200), 44 m long. *Judged:* a steel truss 3 m wide and 2.5 m high, **pale cyan** (`#c3eff3`) in the newest view from above; until 2021 it was violet, like the railings along the lake.
 - **From the air:** two round lobes, the larger one in the south; a walk of 3 m in reddish-violet pavers follows the whole shore; white floats mark a playing field in the southern lobe; white three-cornered shade sails on the
   lawn in the east, a low white house on the west shore.
 - **Edge:** on the west and north side broad steps of red-brown brick go down to the water, above them a plaza of grey cobbles, benches of wood, dark lamp posts; elsewhere grass.
@@ -66,9 +66,11 @@ All numbers, place by place, are in `tools/survey/facts.json`: `beach`, `beach_k
 | Marina tower 49 | (-282, 481) | 22, 67 m | **the white one with waves:** white (`#d8d6d2`), wide balconies all round with solid curved rails, each slab shifted a little sideways, so that the sides run in waves; solar panels and a glass house on the roof |
 | Marina tower 66 | (-319, 386) | 22, 67 m | cream (`#d3d0ce`), slim; a balcony over the full width on every floor, slanting edges that step from floor to floor, charcoal glass behind; flat roof with machines |
 | Marina tower 85 | (-356, 283) | 22, 67 m | light and mid grey (`#b6b6b8`, `#747a86`), dark blue-grey glass in upright bands, flat slabs, leans out a little towards the top; wider foot |
-| Marina tower 112 | (-392, 183) | 22, 67 m | pale grey to off-white, straight, narrow balconies with solid rails along the two long sides, a small box on the roof |
+| Marina tower 112 | (-392, 183) | 22, 67 m | pale grey to off-white, straight, narrow balconies with solid rails along the two long sides, a small box and a pool of 9.5 x 5 m on the roof |
 - **Shopping mall** (245, 476): 169 x 84 m, 12 m high, cream stone, round arches along the ground floor, few windows, flat roof `#c3c2bb` with a grid of skylights and machines, a round ramp for
-  cars, a square of brick pavers. **Second mall** (155, 676): 131 x 74 m, 18 m, cream stone above, dark mirror glass from floor to ceiling below, square columns.
+  cars, a square of brick pavers. *Measured:* arches every 4.2 m along (200, 494) - (181, 523) - (181, 540) and along the street (246, 409) - (257, 450) - (219, 460), openings 2.8 m wide and 4 m high, the wing 7 m. **Second mall** (155, 676): 131 x 74 m, 18 m, cream stone above, dark mirror glass from floor to ceiling below, square columns.
+- **Arts centre** (17, 744), just outside the square: a low house with a turquoise **glass pyramid**, 25 x 21 m, 18 m high, seen well from the air.
+- **Pools:** on the roofs of towers 20 and 112; on the ground at the south-west corners of houses 43 (-417, 536) and 32 (-403, 575); a large one with lanes, 26 x 13 m, on the two floors of house 27 (224, 584).
 
 ## 6. The boulevard along the coast (from (77, -657) to (-45, 461))
 - Two carriageways of 7.2 m, green strip of 4 to 5 m with lawn (`#8b9d80` from above), one row of **palms** 9 to 10 m apart in the southern half, leafy trees and few palms in the north, clipped bushes at the ends.
@@ -77,15 +79,16 @@ All numbers, place by place, are in `tools/survey/facts.json`: `beach`, `beach_k
 ## 7. Roundabouts
 | Middle | Radius | In the middle |
 |---|---|---|
-| (-21, -115) | 16 | oval island, low red and pink flowers, no sculpture; date palms of 10 to 12 m around it |
+| (-21, -115) | 16 | oval island, beige with a spiral of light grey and white paving in the newest view, low red and pink flowers in older pictures, no sculpture; date palms of 10 to 12 m around it |
 | (-235, -60) | 25 | large, sandy, sparse weeds, black and white kerb; beside it, at (-156, -128), two sculptures of silver steel, splinters of 4 to 5 m on a low base |
-| (121, -192) | 8 | 3 to 4 small olive trees, low shrubs |
-| (481, -568) | 10 | one broad tree of 8 m, lawn, sandstone boulders, flowers |
+| (121, -192) | 8 | 3 to 4 small olive trees, low shrubs, bare grey-brown soil |
+| (481, -568) | 10 | one broad tree of 8 m, sandstone boulders, flowers; the grass is dry scrub in the newest view |
 | (-292, 684) | 45 | **Square of the sails**, measured from above and from three sides: 4 to 5 sails of pierced steel, silver to bronze, 11 to 14 m high, each 2 to 3 m wide and bent like a crescent, standing close together, 11 m across; round dark bed of 16 m, lawn to 32 m, light path of 3 m, lawn, a ring of red and pink flowers at the kerb; no water, no trees |
-| (164, 516) | 11 | bare soil, light kerb |
-| (254, 359) | 17 | long bed of red, white and violet flowers, dark bar fence, black and white kerb |
-| (-601, 319) | 18 | 6 palms of 8 to 12 m, low dark green shrubs, red and white kerb |
+| (164, 516) | 11 | bare soil, light kerb; in 2021 dark shrubs in red-brown soil |
+| (-601, 319) | 18 | 6 palms of 8 to 12 m, low dark green shrubs on sandy soil, red and white kerb |
 | (-460, 188) | 13 to 21 | 5 fan palms of 4 to 6 m on sand, low white wall as a bench |
+
+Only the square of the sails has a lawn today. (254, 359) is **no roundabout** but a crossing with traffic lights; in the strip beside it a long bed of red, white and violet flowers, dark bar fence, black and white kerb.
 
 ## 8. Memorials and art
 - **Memorial for two ships** (-70, -173): twisted plates of dark green-black metal like a sinking hull, 3 m high, 1.5 m wide, on a base of 0.5 m, in a lawn with benches beside the walking path.

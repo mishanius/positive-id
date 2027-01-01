@@ -104,6 +104,7 @@ export type MarkKind = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7
 export const CLIPS = [
   'idle', 'idle2', 'walk', 'walk2', 'run', 'talk', 'phone', 'sit',
   'walkRifle', 'idleRifle', 'runRifle', 'aimRifle', 'walkShoulder', 'walkUmbrella', 'standBed', 'leanWindow', 'fall', 'lie',
+  'idleShift', 'idlePockets', 'idleFolded', 'talkHands', 'listen', 'walkOld',
 ] as const
 export type Clip = (typeof CLIPS)[number]
 

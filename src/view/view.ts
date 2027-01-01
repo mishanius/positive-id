@@ -281,7 +281,7 @@ export class GameView implements View {
     this.near = this.pixelsPerMetre(this.camera.position.distanceTo(this.spot)) > 10
     this.shadow.draw(r, this.scene, this.collect())
 
-    const veil = shared.sfAirColor.value
+    const veil = this.sky.horizon
     r.setRenderTarget(this.light)
     r.setClearColor(new THREE.Color().setRGB(thermal ? -8 : veil.x, thermal ? 0 : veil.y, thermal ? 0 : veil.z, THREE.LinearSRGBColorSpace), 1)
     r.clear()

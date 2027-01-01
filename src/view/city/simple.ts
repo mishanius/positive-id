@@ -134,7 +134,7 @@ function extras(f: Frame, d: Design, c: Column, k: number): void {
 export function wide(w: MeshWriter, d: Design): void {
   const s = d.style, floors = d.b.floors, tiled = d.tiled
   w.grime = s.grime
-  if (d.tower) { drawTower(w, d, 0, floors, false); pool(w, d.tower, d.deck) }
+  if (d.tower) { drawTower(w, d, 0, floors, true); pool(w, d.tower, d.deck) }
   if (!d.tower?.glass) for (const wall of d.walls) {
     const f = new Frame(w, wall.ox, wall.oz, wall.tx, wall.tz), L = wall.length
     w.dirt = 0; w.ao = 1; w.warm = 0; w.e2 = 0; w.e3 = 0
@@ -294,7 +294,7 @@ function slant(f: Frame, u0: number, u1: number, d0: number, v0: number, d1: num
   w.quad(i)
 }
 
-const FAR: RGB[] = [[0.86, 0.85, 0.82], [0.84, 0.8, 0.71], [0.78, 0.7, 0.57], [0.77, 0.76, 0.75], [0.83, 0.79, 0.7], [0.85, 0.85, 0.83], [0.84, 0.75, 0.66], [0.62, 0.6, 0.57]]
+const FAR: RGB[] = [[0.9, 0.89, 0.87], [0.89, 0.86, 0.8], [0.84, 0.78, 0.68], [0.82, 0.81, 0.8], [0.88, 0.85, 0.79], [0.9, 0.9, 0.88], [0.89, 0.82, 0.75], [0.66, 0.64, 0.61]]
 
 /** A house on the horizon: its outline, pulled up; windows and balconies are thrown by the shader, as in outer.ts. */
 export function distant(w: MeshWriter, b: Building): void {

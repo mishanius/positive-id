@@ -60,7 +60,7 @@ async function main(): Promise<void> {
     if (options.blocks) for (const [name, part] of [['cars', cars], ['trees', wood], ['things', things]] as const) await still(`${name} from near by`, work, () => part.finish())
     things.placeOnRoofs(roof.map((name, i) => ({ name, x: i * ROWS.roof!.step, y: 0, z: ROWS.roof!.z, heading: 0.5 })))
     const grey = surfaceMaterial({ name: 'floor', surface: 's.albedo = vec3(.15, .145, .13) * (.86 + .2 * sfFbm(vWorld.xz * .8) + .14 * sfNoise(vWorld.xz * 23.) * smoothstep(.06, .02, sfPixel)); s.roughness = .92; s.sunWarm = 14.;' })
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(6000, 6000).rotateX(-Math.PI / 2), grey.material); floor.customDepthMaterial = grey.depth
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(12000, 12000).rotateX(-Math.PI / 2), grey.material); floor.customDepthMaterial = grey.depth
     return { objects: [floor, cars.object, wood.object, things.object], update: (s: FrameState, c: THREE.PerspectiveCamera, k: (d: number) => number) => { cars.update(s.traffic, c, k, s.time); wood.update(c, k, s.time); things.update(c, k, s.time) } }
   })
   view.still = true

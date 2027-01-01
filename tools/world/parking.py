@@ -1,4 +1,5 @@
 """Parking bays: parallel ones cut into the pavement along quiet streets, rows across in the car parks."""
+import collections
 import math
 
 import numpy as np
@@ -7,6 +8,7 @@ from shapely.geometry import LineString, Point, Polygon
 
 import survey
 from geo import CLOSE, points, polygons, seed_of, tangent, union
+from places import LANDMARKS
 
 ALONG, DEEP = 5.6, 2.2       # parallel
 WIDE, LONG = 2.5, 5.0        # in rows
@@ -14,11 +16,11 @@ SLANT = math.sin(math.radians(60)), math.cos(math.radians(60))      # slanted pl
 
 
 class Bay:
-    __slots__ = ('x', 'y', 'dx', 'dy', 'rect', 'street', 'long', 'share', 'ground')
+    __slots__ = ('x', 'y', 'dx', 'dy', 'rect', 'street', 'long', 'share', 'ground', 'kerb')
 
     def __init__(self, x, y, dx, dy, length, width, street, share=None):
-        """(dx, dy): where the front of the car points. `share`: how much of this stretch of street is taken in reality, where somebody has looked."""
-        self.x, self.y, self.dx, self.dy, self.street, self.long, self.share = x, y, dx, dy, street, length, share
+        """(dx, dy): where the front of the car points. `share`: how many of the places on this kerb are taken."""
+        self.x, self.y, self.dx, self.dy, self.street, self.long, self.share, self.kerb = x, y, dx, dy, street, length, share, None
         a, s = np.array([dx, dy]) * length / 2, np.array([-dy, dx]) * width / 2
         c = np.array([x, y])
         self.rect = self.ground = Polygon([c - a - s, c + a - s, c + a + s, c - a + s])        # where the car stands, and what is cut out of the pavement
@@ -44,7 +46,7 @@ def by_importance(bays: list[Bay], most: int, near=None) -> list[tuple[int, Bay]
             return seed_of(b.x, b.y, 13) < 0.12
         f = 1 if (b.dx, b.dy) > (0, 0) else -1
         k = math.floor((b.x * b.dx + b.y * b.dy) * f / (2 * ALONG)) if b.long == ALONG else 0
-        return (seed_of(b.x // 40 * 3 + k * 7, b.y // 40 * 5 - k * 3, 13) if b.long == ALONG else seed_of(b.x, b.y, 13)) > min(0.9, b.share * 1.1)
+        return (seed_of(b.x // 40 * 3 + k * 7, b.y // 40 * 5 - k * 3, 13) if b.long == ALONG else seed_of(b.x, b.y, 13)) > b.share
     first, rest = [b for b in best if not free(b)], [b for b in best if free(b)]
     if not near:
         first.sort(key=lambda b: not b.street)
@@ -68,11 +70,12 @@ def for_buses(places: list[tuple], ground, way, walls) -> list[Bay]:
 
 def on_streets(net, street, drives_line, walls, crossings, islands) -> list[Bay]:
     stops = [p.shape for p in points() if p['highway'] == 'bus_stop' and CLOSE.contains(p.shape)]
-    forbidden = union([c.line.buffer(9 if c.paint else 4) for c in crossings] + [s.buffer(13) for s in stops] + [islands.buffer(0.3)])
+    forbidden = union([c.line.buffer(9 if c.paint else 3) for c in crossings] + [s.buffer(13) for s in stops] + [islands.buffer(0.3)]
+                      + [Point(x, -z).buffer(1.6) for name, x, z, *_ in LANDMARKS if name.startswith('lattice')])
     for s in (street, forbidden, drives_line, walls):
         shapely.prepare(s)
     out: list[Bay] = []
-    taken = []
+    taken, cars = [], {}        # for every kerb: how many cars stand there in reality
     for a in net.arms:
         r = a.road
         if not a.forward or r.ring or r.rank not in (2, 3, 5, 7) or a.line.length < 24:
@@ -85,7 +88,7 @@ def on_streets(net, street, drives_line, walls, crossings, islands) -> list[Bay]
             limit = 3 + int(seed_of(*a.pts[-1], side + 9) * 2)
             s = 6.0
             while s < a.line.length - 6.0:
-                kind, share = survey.parked(a.line.interpolate(s + ALONG / 2), tangent(a.line, s + ALONG / 2), side) or (guess, 0.33)
+                kind, share, kerb, length = survey.parked(a.line.interpolate(s + ALONG / 2), tangent(a.line, s + ALONG / 2), side) or (guess, 0.33, (a.id, side), a.line.length)
                 if row >= limit * (1 if kind == 'along' else 2) or kind == 'none':
                     row, s = 0, s + 2.0      # room for a tree
                     continue
@@ -109,6 +112,8 @@ def on_streets(net, street, drives_line, walls, crossings, islands) -> list[Bay]
                     bent = abs(np.cross((*d, 0), (*tangent(a.line, s), 0))[2]) > 0.1
                     if not (bent or inner.intersects(street) or bay.ground.intersects(forbidden) or bay.ground.distance(drives_line) < 3.4
                             or bay.ground.distance(walls) < 1.9):
+                        bay.kerb = kerb
+                        cars[kerb] = share * max(length - 12, 6) / step
                         out.append(bay)
                         taken.append(bay.ground)
                         row += 1
@@ -125,6 +130,10 @@ def on_streets(net, street, drives_line, walls, crossings, islands) -> list[Bay]
             dead.add(i)
         else:
             keep.append(bay)
+    # crossings, stops and ways in leave room for fewer places than there are metres: so more of these are taken
+    size = collections.Counter(b.kerb for b in keep)
+    for b in keep:
+        b.share = min(0.95, cars[b.kerb] / size[b.kerb])
     return keep
 
 

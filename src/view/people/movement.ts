@@ -7,8 +7,8 @@ import { isWeapon, CARRIED, type Carried, type Clip } from '../../contracts.ts'
 /** movements that people.json has beyond the contract */
 export type Movement = Clip | 'carry' | 'idleUmbrella' | 'idleShoulder' | 'idleCarry'
 
-const walks = (c: Clip) => c === 'walk' || c === 'walk2'
-const stands = (c: Clip) => c === 'idle' || c === 'idle2' || c === 'talk' || c === 'phone'
+const WALKS = new Set<Clip>(['walk', 'walk2', 'walkOld']), STANDS = new Set<Clip>(['idle', 'idle2', 'talk', 'phone', 'idleShift', 'idlePockets', 'idleFolded', 'talkHands', 'listen'])
+const walks = (c: Clip) => WALKS.has(c), stands = (c: Clip) => STANDS.has(c)
 
 /** what can be seen in the hands: the things of the contract, and a phone */
 export type Shown = Carried | 'phone'
@@ -41,7 +41,8 @@ export function movementOf(clip: Clip, thing: Carried): { clip: Movement; thing:
     case 'none':
       return as(clip, clip === 'phone' ? 'phone' : 'none')
     case 'umbrellaClosed':
-      return clip === 'talk' || clip === 'phone' ? as('idle2') : as(clip === 'walkUmbrella' || clip === 'walkShoulder' ? 'walk' : clip)
+      // the hand that holds it hangs
+      return stands(clip) ? as('idle2') : as(clip === 'walkUmbrella' || clip === 'walkShoulder' ? 'walk' : clip)
     default:
       return as(clip)
   }

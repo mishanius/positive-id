@@ -22,8 +22,10 @@ export interface Tower {
 
 const DARK: RGB = [0.385, 0.415, 0.475], CHARCOAL: RGB = [0.27, 0.28, 0.33], WHITE: RGB = [0.83, 0.82, 0.8], CREAM: RGB = [0.8, 0.79, 0.765], PALE: RGB = [0.76, 0.76, 0.765], GREY: RGB = [0.55, 0.58, 0.63]
 
-export function towerOf(front: Look['front'], p: number[], base: number, rise: number, floors: number): Tower | null {
-  if (front !== 'glass' && front !== 'turn' && front !== 'waves' && front !== 'steps' && front !== 'lean') return null
+const OURS: Look['front'][] = ['glass', 'turn', 'waves', 'steps', 'lean', 'level', 'round']
+
+export function towerOf(front: Look['front'], p: number[], base: number, rise: number, floors: number, wall: RGB): Tower | null {
+  if (!OURS.includes(front)) return null
   if (front === 'glass') return { glass: { p, paint: DARK, every: 13 }, slabs: [], ribs: [], top: p, pool: null }
   const axis = mainAxis(p), o = boxAround(p, axis), along = o.a >= o.b, t0 = along ? axis : axis + Math.PI / 2, A = Math.max(o.a, o.b), B = Math.min(o.a, o.b)
   /** from the tower's own axes, turned by `turn` and moved by du, dv */
@@ -39,19 +41,21 @@ export function towerOf(front: Look['front'], p: number[], base: number, rise: n
     const c = Math.cos(t), s = Math.sin(t), rx = 0.6 * A, rz = 0.97 * B, e = 0.4 * A, a = (c / rx) ** 2 + (s / rz) ** 2
     return Math.max(...[e, -e].map((m) => { const b = (-2 * m * c) / rx ** 2, q = (m / rx) ** 2 - 1, d = b * b - 4 * a * q; return d < 0 ? 0 : (-b + Math.sqrt(d)) / (2 * a) }))
   }
-  const soft = (t: number): number => (Math.abs(Math.cos(t) / A) ** 4 + Math.abs(Math.sin(t) / B) ** 4) ** -0.25
+  const soft = (t: number, e = 4): number => (Math.abs(Math.cos(t) / A) ** e + Math.abs(Math.sin(t) / B) ** e) ** (-1 / e), thin = (paint: RGB): Slab['edges'] => [{ from: -0.26, to: 0.14, paint }, { from: 0.14, to: 1, paint: GREY }]
   const slabs: Slab[] = [], at = (k: number): number => base + k * rise, rail = (paint: RGB): Slab['edges'] => [{ from: -0.28, to: 1, paint }]
   for (let k = 1; k <= floors; k++) {
     const y = at(k)
     if (front === 'turn') { const s = 1 + 0.03 * Math.max(0, k - floors + 4); slabs.push({ p: place(round(32, eight).map(([u, v]) => [u * 0.96 * s, v * 0.96 * s]), (k - floors / 2) * 0.022), y, edges: rail(CHARCOAL) }) }
     else if (front === 'waves') slabs.push({ p: place(round(32, (t) => soft(t) * (0.94 + 0.045 * Math.sin(3 * t + k * 0.55))), 0, 0.055 * A * Math.sin(k * 0.5), 0.05 * B * Math.sin(k * 0.38 + 1)), y, edges: rail(WHITE) })
+    else if (front === 'level') slabs.push({ p: place([[-A, -B], [A, -B], [A, B], [-A, B]]), y, edges: rail(wall) })
+    else if (front === 'round') slabs.push({ p: place(round(28, (t) => soft(t, 6) * 0.99)), y, edges: thin(wall) })
     else if (front === 'steps') {
       // the edge over the full width is slanting; from floor to floor the slant goes to and fro
       const e = 1.7 * (0.5 + 0.5 * Math.sin((k * 2 * Math.PI) / 7)), f = 1.7 - e
       slabs.push({ p: place([[-A, -B + e], [A, -B + f], [A, B - e], [-A, B - f]]), y, edges: rail(CREAM) })
-    } else { const s = 0.94 + (0.06 * k) / floors, q = 1.6; slabs.push({ p: place([[-A * s + q, -B * s], [A * s - q, -B * s], [A * s, -B * s + q], [A * s, B * s - q], [A * s - q, B * s], [-A * s + q, B * s], [-A * s, B * s - q], [-A * s, -B * s + q]]), y, edges: [{ from: -0.26, to: 0.14, paint: PALE }, { from: 0.14, to: 1, paint: GREY }] }) }
+    } else { const s = 0.94 + (0.06 * k) / floors, q = 1.6; slabs.push({ p: place([[-A * s + q, -B * s], [A * s - q, -B * s], [A * s, -B * s + q], [A * s, B * s - q], [A * s - q, B * s], [-A * s + q, B * s], [-A * s, B * s - q], [-A * s, -B * s + q]]), y, edges: thin(PALE) }) }
   }
-  const core = front === 'turn' ? place(round(28, eight).map(([u, v]) => [u * 0.8, v * 0.78])) : front === 'waves' ? place(round(24, (t) => soft(t) * 0.8)) : front === 'steps' ? place([[-A + 0.9, -B + 2.5], [A - 0.9, -B + 2.5], [A - 0.9, B - 2.5], [-A + 0.9, B - 2.5]]) : place([[-A * 0.87, -B * 0.87], [A * 0.87, -B * 0.87], [A * 0.87, B * 0.87], [-A * 0.87, B * 0.87]])
+  const core = front === 'turn' ? place(round(28, eight).map(([u, v]) => [u * 0.8, v * 0.78])) : front === 'waves' ? place(round(24, (t) => soft(t) * 0.8)) : front === 'round' ? place(round(24, (t) => soft(t, 6) * 0.86)) : front === 'steps' ? place([[-A + 0.9, -B + 2.5], [A - 0.9, -B + 2.5], [A - 0.9, B - 2.5], [-A + 0.9, B - 2.5]]) : place([[-A * 0.87, -B * 0.87], [A * 0.87, -B * 0.87], [A * 0.87, B * 0.87], [-A * 0.87, B * 0.87]])
   const ribs: Rib[] = []
   // upright bands of glass: pale piers stand between them
   if (front === 'lean') for (let i = 0; i < core.length; i += 2) {
@@ -67,8 +71,8 @@ export function ribsOf(walls: { ox: number; oz: number; tx: number; tz: number; 
   return walls.flatMap((w) => (w.hidden || w.length < 3 ? [] : Array.from({ length: w.up.length + 1 }, (_, c) => ({ x: w.ox + (w.tx * w.length * c) / w.up.length, z: w.oz + (w.tz * w.length * c) / w.up.length, tx: w.tx, tz: w.tz, half: 0.42, out: 0.75, paint }))))
 }
 
-/** Everything but the roof, for the floors `from` to `to`. `shadow`: only what throws one. */
-export function drawTower(w: MeshWriter, d: Design, from: number, to: number, shadow: boolean): void {
+/** Everything but the roof, for the floors `from` to `to`. `rough`: for the far form and the shadow, without what is thinner than a hand. */
+export function drawTower(w: MeshWriter, d: Design, from: number, to: number, rough: boolean): void {
   const t = d.tower!, { base, rise } = d, seed = d.seed & 0xffff, y0 = from ? base + from * rise : -0.3, y1 = base + to * rise
   w.calm(); w.dirt = 0
   if (t.glass) {
@@ -93,12 +97,12 @@ export function drawTower(w: MeshWriter, d: Design, from: number, to: number, sh
       w.paint(MAT.plaster, e.paint, 1, seed); w.dirt = 0.12
       for (let i = 0; i < n; i += 2) {
         const j = (i + 2) % n, l = Math.hypot(p[j]! - p[i]!, p[j + 1]! - p[i + 1]!), f = new Frame(w, p[i]!, p[i + 1]!, (p[j]! - p[i]!) / l, (p[j + 1]! - p[i + 1]!) / l, y)
-        f.front(0, e.from, l, roof ? Math.min(e.to, d.b.h - d.deck - 0.1) : e.to, 0); if (!shadow && !roof) { f.back(0, 0, l, e.to, -0.14); f.top(0, l, -0.14, 0, e.to) }
+        f.front(0, e.from, l, roof ? Math.min(e.to, d.b.h - d.deck - 0.1) : e.to, 0); if (!rough && !roof) { f.back(0, 0, l, e.to, -0.14); f.top(0, l, -0.14, 0, e.to) }
       }
     }
     if (roof) continue
     // the floor of the balconies; these outlines are all convex or nearly so, a fan from the middle will do
-    w.paint(MAT.floor, [0.74, 0.72, 0.68], 0, seed); w.dirt = 0.2; w.ao = shadow ? 1 : 0.8
+    w.paint(MAT.floor, [0.74, 0.72, 0.68], 0, seed); w.dirt = 0.2; w.ao = 0.8
     let cx = 0, cz = 0; for (let i = 0; i < n; i += 2) { cx += (2 * p[i]!) / n; cz += (2 * p[i + 1]!) / n }
     const c = w.add(cx, y, cz, 0, 1, 0, 0, 0); for (let i = 0; i < n; i += 2) w.add(p[i]!, y, p[i + 1]!, 0, 1, 0, p[i]! - cx, p[i + 1]! - cz)
     for (let i = 0; i < n / 2; i++) w.tri(c, c + 1 + i, c + 1 + ((i + 1) % (n / 2)))

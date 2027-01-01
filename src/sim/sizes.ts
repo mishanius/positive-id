@@ -13,7 +13,7 @@ export interface Sizes {
   vehicles: VehicleSize[]
 }
 
-const CLIP_SPEED: Partial<Record<Clip, number>> = { walk: 1.35, walk2: 1.25, run: 3.4, walkRifle: 1.25, runRifle: 3.3, walkShoulder: 1.25, walkUmbrella: 1.25 }
+const CLIP_SPEED: Partial<Record<Clip, number>> = { walk: 1.35, walk2: 1.25, walkOld: 0.7, run: 3.4, walkRifle: 1.25, runRifle: 3.3, walkShoulder: 1.25, walkUmbrella: 1.25 }
 
 const box = (length: number, width: number, height: number, base: number, radius: number, places: Place[] = []): VehicleSize =>
   ({ length, width, height, front: base / 2, rear: -base / 2, radius, places })

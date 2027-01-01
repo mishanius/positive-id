@@ -99,7 +99,7 @@ test('a bay for a bus holds a bus from the start, and it stays there', () => {
 })
 
 test('a missile whose circle gets somebody can be steered away with one tap, and nobody dies', () => {
-  const game = begin(town, 1, 3), { sim } = game, { drone, crowd } = sim
+  const game = begin(small, 1, 3), { sim } = game, { drone, crowd } = sim
   game.resume(); run(game, 0.5)
   const p = sim.armed.men[0], q = crowd.list.find((o) => !o.armed && o.visible && o.car < 0 && o.doing === 'walk')!
   for (const o of crowd.list) if (o !== p && o !== q && !o.armed && Math.hypot(o.x - p.x, o.z - p.z) < 60) o.visible = false
@@ -114,7 +114,7 @@ test('a missile whose circle gets somebody can be steered away with one tap, and
 })
 
 test('who drags the laser away himself has done the same', () => {
-  const game = begin(town, 1, 5), { sim } = game, { drone, crowd } = sim
+  const game = begin(small, 1, 5), { sim } = game, { drone, crowd } = sim
   game.resume(); run(game, 0.5)
   const p = sim.armed.men[0], q = crowd.list.find((o) => !o.armed && o.visible && o.car < 0 && o.doing === 'walk')!
   for (const o of crowd.list) if (o !== p && o !== q && !o.armed && Math.hypot(o.x - p.x, o.z - p.z) < 60) o.visible = false

@@ -12,7 +12,7 @@ from shapely.geometry import LineString, Point
 
 import survey
 from geo import SQUARE, areas, heading, lines, points, polygons, seed_of, tangent, union
-from places import LANDMARKS, READY
+from places import LANDMARKS, READY, basins
 
 SPECIES = ['date_palm', 'washington_palm', 'ficus', 'broadleaf', 'cypress', 'olive', 'bush', 'hedge', 'eucalyptus', 'sycamore', 'pine', 'bougainvillea']
 SPACE = {'date_palm': 6.0, 'washington_palm': 4.5, 'ficus': 6.0, 'broadleaf': 5.5, 'cypress': 2.6, 'olive': 4.6, 'bush': 1.5, 'hedge': 1.6,
@@ -67,7 +67,7 @@ class Things:
         nodes = walks.nodes
         self.paths = union([LineString([nodes[a], nodes[b]]) for a, b, _ in walks.edges])
         self.doors = shapely.multipoints([(d[0], d[1]) for d in walks.doors])
-        self.hard = union([layout.market, layout.court, layout.skate, layout.playground, layout.track, layout.seats, layout.refuges.buffer(0.4), layout.water.buffer(6), layout.lake.buffer(0.8)])
+        self.hard = union([layout.market, layout.court, layout.skate, layout.playground, layout.track, layout.seats, layout.refuges.buffer(0.4), layout.water.buffer(6), layout.lake.buffer(0.8), layout.shore.buffer(0.3), *(b.buffer(0.3) for b in basins())])
         self.lawn = union([layout.park, layout.garden, layout.islands]).difference(union([self.low, layout.walls, self.hard]))
         for s in (self.low, self.street, layout.beds, self.paths, self.doors, self.hard, layout.walls, layout.pavement, layout.islands, layout.plaza,
                   layout.path, self.lawn, layout.beach, layout.promenade, layout.park):
@@ -398,8 +398,8 @@ class Things:
             d = (rect[1][0] - rect[0][0], rect[1][1] - rect[0][1])
             self.props.append(('playground_set', round(c.x, 2), round(c.y, 2), round(heading(*d), 3)))
             self.places.put(c.x, c.y, 8)
-        for x, y, turn in survey.sails():
-            self.props.append(('shade_sail', round(x, 2), round(y, 2), turn))
+        for name, x, y, turn in survey.sails():
+            self.props.append((name if name in READY else 'shade_sail', round(x, 2), round(y, 2), turn))
         # ---- shops: awnings, planters
         for h in l.houses:
             if not h.near or h.kind not in ('commercial', 'kiosk') or not SQUARE.contains(h.centre):

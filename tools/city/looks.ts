@@ -25,9 +25,17 @@ const paint = (hex: string, k: number, most = 0.7): RGB => {
   const c = [1, 3, 5].map((i) => light(parseInt(hex.slice(i, i + 2), 16) / 255) * k), m = Math.max(...c)
   return c.map((v) => dark(m > most ? (v * most) / m : v)) as unknown as RGB
 }
+/**
+ * The paint of a wall. In drone pictures of the place white and cream houses in the sun are nearly white, whatever the street pictures say: those are
+ * darker, and yellowed by the ground before the house. `grey`: how much of the colour is taken out.
+ */
+const wallPaint = (hex: string, grey = 0.35): RGB => {
+  const c = [1, 3, 5].map((i) => light(parseInt(hex.slice(i, i + 2), 16) / 255) * 1.14), l = 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!, v = c.map((q) => q + (l - q) * grey), m = Math.max(...v)
+  return v.map((q) => dark(m > 0.8 ? (q * 0.8) / m : q)) as unknown as RGB
+}
 /** the survey's notes on single houses; gates and single arched windows do not count */
 const FRONTS: [RegExp, NonNullable<Look['front']>][] = [
-  [/arched windows/i, 'arches'], [/arcade|arched (storefronts|ground)/i, 'arcade'], [/dark glass from foot to top/i, 'glass'], [/floors turn/i, 'turn'], [/run in waves/i, 'waves'], [/step from floor to floor/i, 'steps'], [/leans out/i, 'lean'], [/upright ribs|dome crown|stepped crown/i, 'ribs'], [/straight, small box/i, 'sides'],
+  [/arched windows/i, 'arches'], [/arcade|arched (storefronts|ground)/i, 'arcade'], [/dark glass from foot to top/i, 'glass'], [/floors turn/i, 'turn'], [/run in waves/i, 'waves'], [/step from floor to floor/i, 'steps'], [/leans out/i, 'lean'], [/level bands of balconies/i, 'level'], [/rounded corner tower with curved/i, 'round'], [/upright ribs|dome crown|stepped crown/i, 'ribs'], [/straight, small box/i, 'sides'],
 ]
 const nearest = (hex: string): number => { const c = paint(hex, 1, 1), d = SHUTTERS.map((s) => Math.hypot(s[0] - c[0], s[1] - c[1], s[2] - c[2])); return d.indexOf(Math.min(...d)) }
 const word = <T extends string>(v: string | undefined, ...known: T[]): T | undefined => known.find((k) => k === v)
@@ -42,10 +50,10 @@ export function looksOf(data: CityData, facts: Facts, reach: number): (Look | nu
     if (Math.hypot(x - f.at[0], z - f.at[1]) > 25 || (f.sure_looks ?? 0) < 0.4 || !f.wall) continue
     const l: Look = {
       // only seen in the shade: half of the difference to a common wall is a guess
-      wall: f.wall_lit ? paint(f.wall, 0.84) : paint(f.wall, 0.84).map((v, q) => v * 0.6 + [0.8, 0.77, 0.69][q]! * 0.4) as unknown as RGB,
+      wall: f.wall_lit ? wallPaint(f.wall) : wallPaint(f.wall).map((v, q) => v * 0.6 + [0.88, 0.87, 0.84][q]! * 0.4) as unknown as RGB,
       balconies: word(f.balconies, 'none', 'full', 'middle', 'sides'), rail: word(f.rail, 'glass', 'solid', 'bars'), closed: word(f.closed, 'none', 'some', 'most'), frames: word(f.frames, 'white', 'brown', 'dark', 'silver'), ground: word(f.ground, 'wall', 'lobby', 'shops', 'flats', 'columns'),
     }
-    if (f.second) l.second = paint(f.second, 0.84)
+    if (f.second) l.second = wallPaint(f.second, 0.15)
     const front = b.kind === 'villa' ? undefined : FRONTS.find(([words]) => words.test(f.special ?? ''))?.[1]
     if (front) l.front = front
     if (f.stone !== undefined) l.stone = f.stone
@@ -65,7 +73,7 @@ export function looksOf(data: CityData, facts: Facts, reach: number): (Look | nu
     if (!l) {
       const r = new Rand(hash(i, 2027)), same = lend.filter((q) => q.b.kind === b.kind), from = (same.length > 4 ? same : lend).slice().sort((p, q) => Math.abs(p.b.floors - b.floors) - Math.abs(q.b.floors - b.floors)).slice(0, 14)
       const k = r.range(0.95, 1.04), o = from.length ? r.pick(from).l : {}
-      l = { ...o, ...(o.wall ? { wall: o.wall.map((v) => Math.min(0.9, v * k)) as unknown as RGB } : {}) }
+      l = { ...o, ...(o.wall ? { wall: o.wall.map((v) => Math.min(0.92, v * k)) as unknown as RGB } : {}) }
     }
     const top = roof(i, b)
     return top ? { ...l, roof: top } : l

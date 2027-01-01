@@ -160,9 +160,9 @@ export class DayCamera {
     if (measured) this.probe.look(renderer, picture.texture, still); else [this.stops, this.veil] = hour.start
     if (this.probe.fresh) {
       let sum = 0, n = 0
-      const v = this.probe.values, dark = 2 ** this.probe.at(0.006), out = dark * 2 ** (this.stops ?? hour.start[0])
-      // By day the darkest things come out as dark as on photographs from up there, however thick the air is towards the sun; a dust storm stays one
-      const share = THREE.MathUtils.lerp(hour.haze > 1 ? 0.39 : THREE.MathUtils.clamp(1 - 0.075 / out, 0.3, 0.7), 0.48, late), veil = Math.min(dark * share, 2 ** this.probe.at(0.5) * 0.5)
+      const v = this.probe.values, dark = 2 ** this.probe.at(0.006)
+      // By day the picture stays as it is, with the breath of blue over what is far: taken off everywhere alike, near shade would turn brown. In dust and in the evening the electronics take a part of the veil off
+      const share = hour.haze > 1 ? 0.39 : 0.48 * late, veil = Math.min(dark * share, 2 ** this.probe.at(0.5) * 0.5)
       for (let i = Math.floor(v.length * 0.08); i < v.length * 0.95; i++) { sum += Math.log2(Math.max(2 ** v[i]! - veil, 1e-7)); n++ }
       // the middle of the picture goes to a video grey, but bright walls and sand must keep their drawing
       const middle = Math.log2(key) - sum / n, top = Math.log2(1.02) - Math.log2(2 ** this.probe.at(0.985) - veil)

@@ -15,14 +15,20 @@ from rig import BODY, ID, PARENT, about, basis, unit
 
 X, Y, Z = np.eye(3)
 RIFLE_FORE = 0.285  # from the grip to where the left hand holds
-WALK, STROLL, RUN = (1.15, 1.32), (1.3, 0.965), (0.75, 2.82)  # seconds of one cycle and speed over ground, for both genders
+WALK, STROLL, RUN, OLD = (1.15, 1.32), (1.3, 0.965), (0.75, 2.82), (1.4, 0.7)  # seconds of one cycle and speed over ground, for both genders
 
 SOURCES = {
     'm': dict(walk='m_walk_neutral_02', walk2='m_walk_neutral_01', run='m_run_neutral_01', idle='m_idle_neutral_02', idle2='m_idle_waiting_02',
-              talk='m_gestic_talk_neutral_01', phone='m_cell_phone_talk_01', sit='m_sit_chair_idle_neutral_01'),
+              talk='m_gestic_talk_self_assured_01', phone='m_cell_phone_talk_01', sit='m_sit_chair_idle_neutral_01', shift='m_idle_neutral_06',
+              pockets='m_idle_neutral_07', folded='m_idle_waiting_01', hands='m_gestic_talk_excited_01', listen='m_gestic_listen_neutral_01',
+              thinking='m_gestic_thoughtful_01', old='m_walk_slow_01'),
     'f': dict(walk='f_walk_neutral', walk2='f_walk_slow_02', run='f_run_neutral_01', idle='f_idle_neutral_02', idle2='f_idle_waiting_01',
-              talk='f_gestic_talk_neutral_01', phone='f_cell_phone_talk_01', sit='f_sit_chair_idle_neutral_01'),
+              talk='f_gestic_talk_self-assured_02', phone='f_cell_phone_talk_01', sit='f_sit_chair_idle_neutral_01', shift='f_idle_neutral_06',
+              pockets='f_idle_neutral_05', folded='f_idle_waiting_02', hands='f_gestic_talk_excited_01', listen='f_gestic_listen_neutral_01',
+              thinking='f_gestic_thoughtful_01', old='f_walk_slow_01'),
 }
+# where the piece of a recording begins in which the hands speak, but stay in front of the body; and the one in which a hand is at the chin
+FROM = {'m': dict(talk=305, hands=499, thinking=(105, 255)), 'f': dict(talk=465, hands=241, thinking=(120, 170))}
 
 
 def deg(a):
@@ -102,6 +108,88 @@ def back(s):
     s.hold['holdBack'] = (s.since_rest('Spine2'), chest(s, (0, 1.32 if man else 1.27, -0.135 if man else -0.125)))
 
 
+# ------------------------------------------------------------------------------------------------ how people stand
+# The library lets everybody stand with parallel feet and hanging arms. Real people stand on one leg more than on the other, and their
+# hands are somewhere. Trunk and head stay as they were recorded.
+
+
+def stance(s, w, left, right, sink=0.014):
+    """w: the leg that carries, -1 right to 1 left. The pelvis lies over it and is higher there, the shoulder lower, the other knee bends.
+    Feet: metres to the side and ahead, degrees turned out."""
+    w, k = np.broadcast_to(np.asarray(w, float), len(s)), scale(s)
+    s.root += np.stack([0.05 * w, np.full(len(s), -sink), 0 * w], 1)
+    s.turn('Pelvis', about(Z, deg(5.5 * w)))
+    bend(s, side=8.5 * w)
+    for side, m, (x, z, out) in (('L', 1, left), ('R', -1, right)):
+        plant(s, side, m * x * k, z, m * out)
+    return s
+
+
+RIGHT_LEG = dict(w=-1, left=(0.15, 0.09, 30), right=(0.10, -0.03, 13))
+LEFT_LEG = dict(w=1, left=(0.09, -0.02, 12), right=(0.15, 0.10, 32))
+BOTH = dict(left=(0.13, 0.05, 24), right=(0.13, -0.03, 20))
+
+
+def rest_hand(s, side, bone, at, f, k, pole, close):
+    """A hand lies at a place of the body and moves with it. All is given in the rest pose for the left hand; the right one is its mirror image.
+    f: from the wrist to the knuckles, k: from the little finger to the index finger, pole: where the elbow points."""
+    m, q = np.array([1 if side == 'L' else -1, 1, 1.0]), s.since_rest(bone)
+    grip(s, side, s.point(bone, m * at), q @ (m * f), q @ (m * k), q @ (m * pole), close)
+
+
+def hips(s):
+    return s.rest.P[ID['Pelvis']]
+
+
+def pocket(s, side):
+    """the hand is gone in the cloth, over all bodies"""
+    rest_hand(s, side, 'Pelvis', hips(s) + [0.11, -0.033, 0.05 if scale(s) > 0.98 else 0.027], (-0.22, -0.945, 0.24), (0, 0.1, 1), (1, 0, -0.25), 25)
+
+
+def on_hip(s, side):
+    at, f = ((0.157, 0.152, 0.097), (-0.24, -0.63, 0.74)) if scale(s) > 0.98 else ((0.137, 0.09, 0.079), (-0.23, -0.68, 0.7))
+    rest_hand(s, side, 'Pelvis', hips(s) + at, f, (0, 1, 0.3), (0.9, 0, -0.45), 42)
+
+
+def front(s):
+    """how far the belly reaches ahead"""
+    return 0.15 if scale(s) > 0.98 else 0.112
+
+
+def clasped(s):
+    """in front of the body one hand holds the other"""
+    z = front(s) + 0.035
+    rest_hand(s, 'L', 'Pelvis', hips(s) + [0.015, 0.045, z], (-0.62, -0.72, 0.2), (0.1, 0.25, 1), (1, 0.1, -0.5), 40)
+    rest_hand(s, 'R', 'Pelvis', hips(s) + [0.005, 0.07, z + 0.035], (-0.72, -0.6, 0.1), (0.1, 0.3, 1), (1, 0.1, -0.5), 55)
+    return s
+
+
+def folded(s):
+    """the right forearm over the left one, each hand at the other arm"""
+    k, z = scale(s), front(s)
+    rest_hand(s, 'L', 'Spine2', np.array([-0.115 * k, 1.14 * k, z + 0.012]), (-0.95, 0.06, -0.25), (0, 1, 0), (0.6, -1, 0), 25)
+    rest_hand(s, 'R', 'Spine2', np.array([-0.15 * k, 1.205 * k, z + 0.035]), (-0.93, 0.12, -0.3), (0, 1, 0), (0.6, -1, 0), 50)
+    return s
+
+
+def borrow_arms(s, other, first, last):
+    """the arms of another recording, back and forth between two of its pictures"""
+    o = mo.load(s.rest, other)
+    at = first + (last - first) * (0.5 - 0.5 * np.cos(2 * np.pi * np.arange(len(s)) / len(s)))
+    o = mo.sample(o, at, False)
+    for side in 'LR':
+        for b in ('Clavicle', 'UpperArm', 'Forearm', 'Hand', 'Fingers'):
+            i = ID[f'{side} {b}']
+            s.r[:, i] = s.r[:, ID['Spine2']] @ np.swapaxes(o.r[:, ID['Spine2']], 1, 2) @ o.r[:, i]
+    return s
+
+
+def nod(s, *pulses):
+    """(second, degrees): the head goes down and up again"""
+    t = np.arange(len(s)) / mo.FPS
+    look(s, 0, sum(a * np.exp(-((t - at) / 0.14) ** 2) for at, a in pulses))
+
+
 # ------------------------------------------------------------------------------------------------ weapons
 
 
@@ -138,7 +226,8 @@ def low_ready(s, pitch=-10, high=1.285):
 # ------------------------------------------------------------------------------------------------ other loads and places
 
 TRUNK = ('Spine', 'Spine1', 'Spine2', 'L Clavicle', 'R Clavicle')
-ARMS = tuple(f'{side} {b}' for side in 'LR' for b in ('UpperArm', 'Forearm', 'Hand'))
+LEFT_ARM, RIGHT_ARM = (tuple(f'{side} {b}' for b in ('UpperArm', 'Forearm', 'Hand')) for side in 'LR')
+ARMS = LEFT_ARM + RIGHT_ARM
 
 
 def on_shoulder(s):
@@ -161,9 +250,10 @@ def under_umbrella(s):
     return s
 
 
-def loaded(s):
-    """bags or something bulky in the hands: the arms hang a little away from the body and hardly swing"""
-    calm(s, ARMS, 0.22)
+def loaded(s, free=0.22):
+    """bags or something bulky in the hands: the arms hang a little away from the body and hardly swing. free: how much of its swing the left one keeps"""
+    calm(s, RIGHT_ARM, 0.22)
+    calm(s, LEFT_ARM, free)
     for side, out in (('L', 6), ('R', -6)):
         s.turn(f'{side} UpperArm', about(Z, deg(out)))
         fingers(s, side, 78)
@@ -329,19 +419,50 @@ def fall(rest, source):
 
 
 def build(rest, gender):
-    src = SOURCES[gender]
+    src, at = SOURCES[gender], FROM[gender]
     walk = gait(rest, src['walk'], *WALK)
     run = gait(rest, src['run'], *RUN)
+    stand = stance(loop(rest, src['idle'], 5), **RIGHT_LEG)
+    waits = stance(loop(rest, src['idle2'], 6), **LEFT_LEG)
+    pocket(waits, 'L')
+    talk, phone = stance(loop(rest, src['talk'], 7, at['talk']), **LEFT_LEG), stance(loop(rest, src['phone'], 5), **RIGHT_LEG)
+    pocket(phone, 'L')
     out = {
-        'idle': carry_frames(loop(rest, src['idle'], 5)),
-        'idle2': carry_frames(loop(rest, src['idle2'], 6)),
+        'idle': carry_frames(clasped(stand.copy())),
+        'idle2': carry_frames(waits),
         'walk': carry_frames(walk.copy()),
         'walk2': carry_frames(gait(rest, src['walk2'], *STROLL)),
         'run': carry_frames(run.copy()),
-        'talk': carry_frames(loop(rest, src['talk'], 7)),
-        'phone': carry_frames(loop(rest, src['phone'], 5)),
+        'talk': carry_frames(talk),
+        'phone': carry_frames(phone),
         'sit': carry_frames(loop(rest, src['sit'], 5)),
     }
+
+    # the weight goes from one leg to the other and back
+    s = loop(rest, src['shift'], 10)
+    t = np.arange(len(s)) / mo.FPS
+    stance(s, 2 * (smooth((t - 3.9) / 1.1) - smooth((t - 8.9) / 1.1)) - 1, **BOTH)
+    on_hip(s, 'L')
+    out['idleShift'] = carry_frames(s)
+
+    s = stance(loop(rest, src['pockets'], 7), **dict(BOTH, w=-0.6))
+    for side in 'LR':
+        pocket(s, side)
+    out['idlePockets'] = carry_frames(s)
+
+    out['idleFolded'] = carry_frames(folded(stance(loop(rest, src['folded'], 6), **LEFT_LEG)))
+    out['talkHands'] = carry_frames(stance(loop(rest, src['hands'], 7, at['hands']), **RIGHT_LEG))
+
+    s = borrow_arms(stance(loop(rest, src['listen'], 7), **LEFT_LEG), src['thinking'], *at['thinking'])
+    nod(s, (1.2, 12), (1.65, 8), (4.6, 11))
+    out['listen'] = carry_frames(s)
+
+    # the upper back is round, the eyes are on the ground
+    s = gait(rest, src['old'], *OLD)
+    calm(s, ARMS, 0.6)
+    for bone, angle in (('Spine1', 3), ('Spine2', 9 if gender == 'm' else 5), ('Neck', 5), ('Head', -4)):
+        s.turn(bone, about(X, deg(angle)))
+    out['walkOld'] = carry_frames(s)
 
     s = walk.copy()
     calm(s, TRUNK, 0.45)
@@ -353,7 +474,7 @@ def build(rest, gender):
     bend(s, lean=5)
     out['runRifle'] = low_ready(s, pitch=-5, high=1.27)
 
-    s = loop(rest, src['idle'], 6)
+    s = stance(loop(rest, src['idle'], 6), **dict(BOTH, w=-0.5))
     calm(s, ('L Clavicle', 'R Clavicle'), 0.3)
     scan = 34 * wave(len(s)) + 14 * wave(len(s), 2, 0.2)
     bend(s, lean=2, yaw=0.22 * scan)
@@ -366,16 +487,16 @@ def build(rest, gender):
     out['fall'] = fall(rest, src['idle'])
     out['lie'] = motion_end(out['fall'])
 
-    for name, base in (('walkShoulder', walk), ('idleShoulder', out['idle'])):
+    for name, base in (('walkShoulder', walk), ('idleShoulder', stand)):
         s = base.copy()
         calm(s, TRUNK, 0.6)
         out[name] = on_shoulder(s)
-    for name, base in (('walkUmbrella', walk), ('idleUmbrella', out['idle'])):
+    for name, base in (('walkUmbrella', walk), ('idleUmbrella', stand)):
         s = base.copy()
         calm(s, TRUNK, 0.7)
         out[name] = under_umbrella(s)
-    out['carry'] = loaded(walk.copy())
-    out['idleCarry'] = loaded(out['idle'].copy())
+    out['carry'] = loaded(walk.copy(), 0.7)
+    out['idleCarry'] = loaded(stand.copy())
     return out
 
 

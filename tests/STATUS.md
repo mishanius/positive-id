@@ -15,15 +15,17 @@ at least 34 of the first 40 seconds in mission 1. In missions 1 and 2 the drone 
 touches needs 13 to 15 s for the first man, 20 to 27 s from one hit to the next, and kills nobody unarmed (01:35).
 
 **Only the armed (03:21, `src/game/danger.ts`, `tests/first.test.ts`):** the ring asks who will be inside at the hit, ten seconds ahead, cars that come past included. While a missile flies and
-somebody will be in it, FIRE becomes STEER AWAY (or Space, or dragging): the laser goes to the nearest ground without people, away from the street. Careful shots that kill somebody
-unarmed: Market day 20% before, 2% now; Blackout 13 and 0; Dust 15 and 0; Endless watch 15 and 0. In missions 3 and 4 passers-by stop before they walk into it.
+somebody will be in it, FIRE becomes STEER AWAY from six seconds before the hit (or Space, or dragging): the laser goes to the nearest ground without people, away from the street. Shots
+fired into a calm ring that kill somebody unarmed, 65 a mission: Market day 20% before, 5% now if nobody touches the button and 0 with it; Blackout 13, 3, 0; Dust 15, 2, 0; Endless watch
+15, 8, 0. The button is offered in 8 to 12% of them. In missions 3 and 4 passers-by stop before they walk into it. Armed men leave a crowd after 12 seconds: in Market day one waits for a
+calm ring longer than 42 s in one of ten cases.
 **Searching (`src/game/reports.ts`):** 8 s over an area without an armed man in sight: NOBODY; after 40 s the area becomes smaller (60 m, then 40); about a car the radio says after 30 s which
 one it is and where it goes. All missions begin close (x8 to x10). 10 minutes in missions 1 to 4, 12 in Dust, 8 in the endless watch.
 **Two taps:** every tap within 0.7 s after a lock belongs to the one that took it; `tests/play.mjs pairs` tries it with real touches.
 **What the phone really does:** `src/game/diary.ts` keeps pictures a second, the slowest tenth and the size of the picture for the last twelve missions; `last.html` shows three.
 
 **The city around the square is alive (`tests/around.test.ts`):** the cross goes out to `reach`, the last 80 m get heavier and nobody ends outside; the drone follows. 55 more
-cars drive in the outer streets, 60 more people walk there up to 900 m from the middle, 2,200 more cars are parked. The map brings their walkways. Everybody keeps to his part of the city; armed men and their cars never leave the square. What is more than
+cars drive in the outer streets, 60 more people walk there up to 900 m from the middle, 1,800 more cars are parked. The map brings their walkways. Everybody keeps to his part of the city; armed men and their cars never leave the square. What is more than
 900 m from the cross moves in every fourth step. Together 0.12 ms more a picture here, about 0.4 ms on a phone. Without `reach` in the map everything is as before.
 **Fairness:** in missions 1 and 2 a man who is locked while the missile flies stops at the corner when he would otherwise be behind a house at the end: 6 instead of 9 of 100
 locked shots miss on this map. The others cannot be saved by stopping, because the house slides in front of him while the drone flies on; there the rule stays.

@@ -190,21 +190,21 @@ def boat_sail(s, l):
             for t in np.linspace(-.9, .8, 5): s.tube([(q * wide(t) * .96, edge(t) - .05, t * 5.75), (q * wide(t) * .96, edge(t) + .6, t * 5.75)], .014, 3, 'zinc', steel, cap=False, shade=1)
 
 
-# ------------------------------------------------------------------------------------------------ the purple bridge over the waist of the lake, zero on its deck
+# ------------------------------------------------------------------------------------------------ the bridge of lights over the waist of the lake, zero on its deck
 
 def lake_bridge(s, l):
     """Two trusses, 44 m long and 2.5 m high with the chord under the deck, and rails of tube on top; posts stand in the water."""
-    violet, half, x = (.2, .09, .35), 22.0, 1.68; n = 16; zs = np.linspace(-half, half, n + 1); low, top = -.35, 1.45
+    pale, half, x = (.66, .94, .98), 22.0, 1.68; n = 16; zs = np.linspace(-half, half, n + 1); low, top = -.35, 1.45
     for q in (-1, 1):
         a = q * x
-        if l: s.quad((a, low, -half * q), (a, low, half * q), (a, top, half * q), (a, top, -half * q), 'paint', (.25, .14, .38), .8, both=True); continue
-        for y, w in ((low, .22), (top, .16)): s.box((a - w / 2, y - w / 2, -half), (a + w / 2, y + w / 2, half), 'paint', violet, skip='', shade=1)
-        for i, z in enumerate(zs): bar(s, (a, low, z), (a, top, z), .13, 'paint', violet)
-        for i, (z0, z1) in enumerate(zip(zs, zs[1:])): bar(s, (a, low if i % 2 else top, z0), (a, top if i % 2 else low, z1), .1, 'paint', violet)
-        for y in (.45, .95): s.tube([(a - q * .1, y, -half), (a - q * .1, y, half)], .03, 4, 'paint', violet, cap=False, shade=1)
+        if l: s.quad((a, low, -half * q), (a, low, half * q), (a, top, half * q), (a, top, -half * q), 'paint', (.6, .84, .88), .8, both=True); continue
+        for y, w in ((low, .22), (top, .16)): s.box((a - w / 2, y - w / 2, -half), (a + w / 2, y + w / 2, half), 'paint', pale, skip='', shade=1)
+        for i, z in enumerate(zs): bar(s, (a, low, z), (a, top, z), .13, 'paint', pale)
+        for i, (z0, z1) in enumerate(zip(zs, zs[1:])): bar(s, (a, low if i % 2 else top, z0), (a, top if i % 2 else low, z1), .1, 'paint', pale)
+        for y in (.45, .95): s.tube([(a - q * .1, y, -half), (a - q * .1, y, half)], .03, 4, 'paint', pale, cap=False, shade=1)
     for z in (-14.6, 0, 14.6):
-        for q in (-1, 1): s.tube([(q * 1.45, -2.2, z), (q * 1.45, low, z)], .16, 6 if l == 0 else 3, 'paint', violet, cap=False, shade=.8)
-        if l == 0: bar(s, (-1.5, low - .1, z), (1.5, low - .1, z), .18, 'paint', violet)
+        for q in (-1, 1): s.tube([(q * 1.45, -2.2, z), (q * 1.45, low, z)], .16, 6 if l == 0 else 3, 'paint', pale, cap=False, shade=.8)
+        if l == 0: bar(s, (-1.5, low - .1, z), (1.5, low - .1, z), .18, 'paint', pale)
 
 
 # ------------------------------------------------------------------------------------------------ the tops of the two towers by the hall, zero on their roof, in the axes of the map
@@ -254,7 +254,7 @@ def tower_dome(s, l): tower_top(s, l, DOME)
 
 def sheet(s, a, b, c, d, tint):
     """cloth that lies flat in the sun: its lower side is a little under the upper one, or it would throw a shadow on itself"""
-    low = lambda p: (p[0], p[1] - .06, p[2]); s.quad(a, b, c, d, 'cloth', tint, 1); s.quad(low(d), low(c), low(b), low(a), 'cloth', tint, .8)
+    low = lambda p: (p[0], p[1] - .06, p[2]); s.quad(a, b, c, d, 'cloth', tint, 1); s.quad(low(b), low(a), low(d), low(c), 'cloth', tint, .8)
 
 
 def shade_roof(s, l):
@@ -345,27 +345,27 @@ def mast_wires(span, turn0, turn1):
 
 def hexagon_shade(s, l):
     """a sail with six corners over the playground, 11 m wide, hollow edges, a mast in the middle"""
-    tint = (.34, .39, .5); rim, n = 5.5, 4 if l == 0 else 2; post = [(rim * math.sin(i * math.pi / 3), rim * math.cos(i * math.pi / 3)) for i in range(6)]
+    tint = (.27, .34, .46); rim, n = 5.5, 4 if l == 0 else 2; post = [(rim * math.sin(i * math.pi / 3), rim * math.cos(i * math.pi / 3)) for i in range(6)]
     def at(i, f, r):
         """f: from corner i to the next one, r: from the mast to the edge; the edge swings in between two corners"""
         (x0, z0), (x1, z1) = post[i], post[(i + 1) % 6]; k = r * (1 - .5 * f * (1 - f)); return ((x0 + (x1 - x0) * f) * k, 4.5 - 1.5 * r ** .8 - .35 * r * 4 * f * (1 - f) * .6, (z0 + (z1 - z0) * f) * k)
     for i in range(6):
         for a in range(n):
-            for b in range(n): f0, f1, r0, r1 = a / n, (a + 1) / n, b / n, (b + 1) / n; sheet(s, at(i, f0, r1), at(i, f1, r1), at(i, f1, max(r0, .02)), at(i, f0, max(r0, .02)), tint)
+            for b in range(n): f0, f1, r0, r1 = a / n, (a + 1) / n, b / n, (b + 1) / n; sheet(s, at(i, f0, r1), at(i, f1, r1), at(i, f1, r0), at(i, f0, r0), tint)
         x, z = post[i]; s.tube([(x * 1.04, 0, z * 1.04), (x, 3.05, z)], .08, 6 if l == 0 else 3, 'paint', (.5, .52, .54), cap=False, shade=1)
     s.tube([(0, 0, 0), (0, 4.6, 0)], .1, 6 if l == 0 else 3, 'paint', (.5, .52, .54), cap=False, shade=1)
 
 
-def sails(index):
+def sails(index, things='sails'):
     """a group of sails as the survey has measured them from above: each panel with its corners and its colour (tools/survey/facts.json, `sails`)"""
-    group = json.load(open(os.path.join(HERE, '..', 'survey', 'facts.json')))['sails'][index]
+    group = json.load(open(os.path.join(HERE, '..', 'survey', 'facts.json')))[things]; group = group[index] if things == 'sails' else next(q for q in group['things'] if 'sails' in q['what'] and q.get('panels'))
     def draw(s, l):
         posts = set()
         for k, panel in enumerate(group['panels']):
             p = np.array(panel['p'], float) - (group['x'], group['z']); p = p if sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(p, np.roll(p, -1, 0))) < 0 else p[::-1]
             tint = tuple(min(1, 1.05 * (int(panel['colour'][i:i + 2], 16) / 255) ** 2.2) for i in (1, 3, 5))
             # every second corner is tied down lower, so the cloth is bent like a saddle; a sail with three corners hangs from one
-            high = [group['h'] + (.5 if (i + k) % 2 else -1.1) + .25 * math.sin(k * 2.4 + i) for i in range(len(p))]; c = np.column_stack([p[:, 0], high, p[:, 1]]); c = c if len(c) == 4 else np.vstack([c, c[:1] * .001 + c[2:] * .999]); n = 4 if l == 0 else 1
+            high = [group.get('h', 4.5) + (.5 if (i + k) % 2 else -1.1) + .25 * math.sin(k * 2.4 + i) for i in range(len(p))]; c = np.column_stack([p[:, 0], high, p[:, 1]]); c = c if len(c) == 4 else np.vstack([c, c[:1] * .001 + c[2:] * .999]); n = 4 if l == 0 else 1
             # edges swing in, the more the longer they are
             def at(u, v): q = (1 - v) * ((1 - u) * c[0] + u * c[1]) + v * ((1 - u) * c[3] + u * c[2]); mid = c.mean(0); return q + (mid - q) * .28 * (4 * u * (1 - u) * (2 * v - 1) ** 2 + 4 * v * (1 - v) * (2 * u - 1) ** 2)
             for i in range(n):
@@ -383,7 +383,7 @@ def tent(corners, across, tint):
         def at(i, f, r): (x0, z0), (x1, z1) = rim[i], rim[(i + 1) % corners]; k = r * (1 - .32 * f * (1 - f)); return ((x0 + (x1 - x0) * f) * k, 4.9 - 2.1 * r ** .7, (z0 + (z1 - z0) * f) * k)
         for i in range(corners):
             for a in range(n):
-                for b in range(n): f0, f1, r0, r1 = a / n, (a + 1) / n, b / n, (b + 1) / n; sheet(s, at(i, f0, r1), at(i, f1, r1), at(i, f1, max(r0, .02)), at(i, f0, max(r0, .02)), tint)
+                for b in range(n): f0, f1, r0, r1 = a / n, (a + 1) / n, b / n, (b + 1) / n; sheet(s, at(i, f0, r1), at(i, f1, r1), at(i, f1, r0), at(i, f0, r0), tint)
             x, z = rim[i]; s.tube([(x * 1.03, 0, z * 1.03), (x, 2.85, z)], .07, 6 if l == 0 else 3, 'paint', (.6, .61, .6), cap=False, shade=1)
     return draw
 
@@ -413,11 +413,119 @@ def painted_block(s, l):
                     m = np.mean(q, 0); wave = m[1] + .16 * math.sin(m[0] * 5 + m[2] * 4); s.quad(*(q if sign > 0 else q[::-1]), 'concrete' if wave < .25 else 'paint', PALE if wave < .25 else sea if wave < .72 else white if wave < .95 else sky, .6 + .4 * min(m[1], 1))
 
 
+def pool(length, width, lanes=0):
+    """a basin: a pale rim, and water a hand's breadth lower; x along it. With lanes: dark lines on the floor, floats between them"""
+    def draw(s, l):
+        x, z, rim, top, low = length / 2, width / 2, .5, .1, .05; water = (.1, .52, .6)
+        for (x0, z0), (x1, z1) in (((-x - rim, z), (x + rim, z + rim)), ((-x - rim, -z - rim), (x + rim, -z)), ((-x - rim, -z), (-x, z)), ((x, -z), (x + rim, z))): s.box((x0, 0, z0), (x1, top, z1), 'concrete', PALE, skip='y', shade=1)
+        n = (8 if lanes else 4) if l == 0 else 1; g = np.linspace(-x, x, n + 1)
+        # the floor falls away to one end, so the water is deeper in colour there
+        for a, b in zip(g, g[1:]): k = .78 + .22 * (a + x) / length; s.quad((a, low, z), (b, low, z), (b, low, -z), (a, low, -z), 'paint', tuple(k * np.array(water)), 1)
+        for i in range(1, lanes):
+            q = -z + width * i / lanes; s.quad((-x, low + .02, q + .05), (x, low + .02, q + .05), (x, low + .02, q - .05), (-x, low + .02, q - .05), 'plastic', (.75, .12, .08) if i % 2 else WHITE, 1)
+        for i in range(lanes if l == 0 else 0): q = -z + width * (i + .5) / lanes; s.quad((-x + 1.5, low + .01, q + .12), (x - 1.5, low + .01, q + .12), (x - 1.5, low + .01, q - .12), (-x + 1.5, low + .01, q - .12), 'paint', (.02, .1, .25), 1)
+    return draw
+
+
+# ------------------------------------------------------------------------------------------------ what stands on the horizon: few corners, strong outlines
+
+RED, ORANGE = (.62, .1, .05), (.82, .22, .03)
+
+
+def harbour_crane(s, l):
+    """A gantry for containers: two frames of legs on rails along x, the long boom over the water to +z, held by rods from a mast 60 m high."""
+    steel = lambda a, b, w: bar(s, a, b, w, 'paint', RED, 4 if l == 0 else 3); x = 9
+    for q in (-x, x):
+        for z in (-11, 11): steel((q, 0, z), (q * .9, 40, z * .9), 1.7)
+        steel((q, 13, -11), (q, 13, 11), 1.5); steel((q * .9, 39, -24), (q * .5, 39, 11), 2.1); steel((q * .5, 39, 11), (q * .4, 39.5, 58), 1.9); steel((q * .9, 40, 9), (q * .2, 60, 6), 1.3); steel((q * .9, 40, -9.5), (q * .2, 60, 6), 1.1)
+        for z in (34, 56) if l == 0 else (50,): steel((q * .2, 60, 6), (q * .42, 40, z), .45)
+        steel((q * .2, 60, 6), (q * .8, 40, -23), .5); steel((q, 2, -11), (q * .95, 26, 11), .8) if l == 0 else None
+    for z in (-11, 11): steel((-x, 38, z * .9), (x, 38, z * .9), 1.8); steel((-x, 3, z), (x, 3, z), 1.6)
+    for z in (25, 40, 57) if l == 0 else (57,): steel((-3.8, 39.3, z), (3.8, 39.3, z), 1)
+    s.box((-5, 40.5, -22), (5, 46, -10), 'paint', (.7, .7, .68), skip='y'); s.box((-1.4, 33.5, 17), (1.4, 36.5, 20.5), 'paint', WHITE, shade=1)
+
+
+def stack(high, foot, head):
+    """a chimney of pale concrete, red and white bands on its upper third"""
+    def draw(s, l):
+        k = 14 if l == 0 else 7; wide = lambda y: foot + (head - foot) * (y / high) ** .8; red = (.62, .07, .05); cuts = [0, .34, .7, .76, .82, .88, .94, 1]
+        for i, (a, b) in enumerate(zip(cuts, cuts[1:])): matter, tint = ('concrete', (1, .97, .92)) if i < 2 else ('paint', WHITE if i % 2 else red); s.turned([(wide(a * high), a * high), (wide(b * high), b * high)], k, matter, tint, shade=1)
+        s.turned([(head, high), (.01, high - 1)], k, 'rubber', shade=1)
+        for y in (high * .69, high * .93) if l == 0 else (): s.turned([(wide(y) + 1.3, y - .5), (wide(y) + 1.3, y + .6)], k, 'zinc', shade=1); s.turned([(wide(y) + 1.3, y + .6), (wide(y), y + .6)], k, 'zinc', shade=1)
+    return draw
+
+
+def round_tank(s, l):
+    k = 24 if l == 0 else 12; white = (.95, .95, .92); s.turned([(15.5, 0), (15.5, 13)], k, 'paint', white, shade=.95); s.turned([(15.7, 12.6), (15.7, 13.1)], k, 'paint', (.7, .7, .68), shade=1); s.turned([(15.7, 13.1), (.01, 14.4)], k, 'paint', white, shade=1)
+    if l == 0:
+        t = np.linspace(.2, 1.9, 9)
+        for a, b in zip(t, t[1:]): p = [(r * math.sin(q), 13 * (q - .2) / 1.7 + h, r * math.cos(q)) for q, r, h in ((a, 15.55, 0), (a, 16.5, 0), (b, 16.5, 0), (b, 15.55, 0))]; s.quad(*p, 'zinc', shade=1, both=True)
+
+
+def lighthouse(s, l):
+    k = 14 if l == 0 else 8; wide = lambda y: 2.7 - .8 * y / 15.
+    for y0, y1, tint in ((0, 4, WHITE), (4, 7.5, (.05, .05, .055)), (7.5, 11, WHITE), (11, 14.5, (.05, .05, .055)), (14.5, 15.5, WHITE)): s.turned([(wide(y0), y0), (wide(y1), y1)], k, 'paint', tint, shade=1)
+    s.turned([(1.9, 15.5), (3, 15.9), (3, 16.2)], k, 'paint', WHITE, shade=1); s.turned([(3, 16.2), (.01, 16.2)], k, 'paint', (.7, .7, .68), shade=1); s.turned([(1.35, 16.2), (1.35, 18.6)], k, 'glass', shade=1); s.turned([(1.75, 18.6), (1.2, 19.4), (.01, 20)], k, 'paint', (.62, .07, .05), shade=1)
+    if l == 0: s.turned([(2.95, 17.15), (2.95, 17.25)], k, 'zinc', shade=1)
+
+
+def cargo_ship(s, l):
+    """160 m, bow to +z; blocks of containers of all colours before the bridge, which stands at the stern"""
+    wide = lambda z: 13 * min(1, max(.02, (80 - z) / 26)) ** .55 * (1 if z > -66 else .9); deck = lambda z: 9 + 3.5 * max(0, (z - 48) / 32); zs = (-80, -66, 40, 60, 72, 80) if l == 0 else (-80, 48, 70, 80)
+    for a, b in zip(zs, zs[1:]):
+        for q in (1, -1):
+            for y0, y1, tint in ((-.3, 1.4, (.35, .06, .04)), (1.4, None, (.03, .045, .09))): f = .82 if y0 < 0 else .88; g = .88 if y0 < 0 else 1; p = [(q * wide(a) * f, y0, a), (q * wide(b) * f, y0, b), (q * wide(b) * g, y1 or deck(b), b), (q * wide(a) * g, y1 or deck(a), a)]; s.quad(*(p[::-1] if q > 0 else p), 'paint', tint, 1)
+        s.quad((-wide(a), deck(a) - .1, a), (-wide(b), deck(b) - .1, b), (wide(b), deck(b) - .1, b), (wide(a), deck(a) - .1, a), 'paint', (.3, .13, .1), .8)
+    s.quad((wide(-80), -.3, -80), (-wide(-80), -.3, -80), (-wide(-80), 9, -80), (wide(-80), 9, -80), 'paint', (.03, .045, .09), 1)
+    boxes = [(.45, .07, .05), (.04, .14, .36), (.6, .6, .56), (.05, .24, .14), (.62, .25, .04), (.28, .29, .3)]; r = np.random.default_rng(4)
+    for k, z in enumerate(np.linspace(-48, 48, 7 if l == 0 else 4)):
+        w, d = min(11.6, wide(z + 7) - .6), 6.3 if l == 0 else 11.5
+        for q in range(4 if l == 0 else 2): n = 4 if l == 0 else 2; x0, x1 = -w + 2 * w * q / n, -w + 2 * w * (q + 1) / n; s.box((x0, 9, z - d), (x1, 9 + 2.6 * r.integers(3, 6), z + d), 'paint', boxes[r.integers(6)], skip='y', shade=1)
+    s.box((-10, 9, -73), (10, 29, -63), 'paint', WHITE, skip='y', shade=1); s.box((-13, 26, -68), (13, 29.5, -62.6), 'paint', WHITE, shade=1); s.box((-9.6, 27, -62.7), (9.6, 28.6, -62.5), 'glass', shade=1); s.box((-2.5, 29, -76), (2.5, 35, -71), 'paint', (.04, .14, .36), skip='y', shade=1)
+
+
+def arts_pyramid(s, l):
+    """grey-green glass in white bars, 25 x 21 m; its tip stands askew, over one corner of the base (measured from the air)"""
+    n = 7 if l == 0 else 2; tip = np.array([-6.77, 14, 6.43]); base = [np.array(q, float) for q in ((-12.5, 0, 10.5), (12.5, 0, 10.5), (12.5, 0, -10.5), (-12.5, 0, -10.5))]
+    for side in range(4):
+        a, b = base[side], base[(side + 1) % 4]; out = np.cross(b - a, tip - a); out /= np.linalg.norm(out); at = lambda u, v, o=0.: (a + (b - a) * u) * (1 - v) + tip * v + out * o
+        for k in range(n):
+            v0, v1 = k / n, (k + 1) / n; m = n - k if l == 0 else 1
+            for j in range(m): u0, u1 = j / m, (j + 1) / m; pane = l == 0 and s.r.random() < .5; s.quad(at(u0, v0), at(u1, v0), at(u1, v1 * .999), at(u0, v1 * .999), 'glass' if pane else 'paint', PALE if pane else tuple(np.array((.13, .195, .2)) * s.r.uniform(.7, 1.15)), 1)
+            if l == 0: s.quad(at(0, v0, .08), at(1, v0, .08), at(1, v0 + .012, .08), at(0, v0 + .012, .08), 'paint', WHITE, 1)
+        for u in (0, .25, .5, .75) if l == 0 else (0,): s.quad(at(u - .007, 0, .08), at(u + .007, 0, .08), at(u + .007, .995, .08), at(u - .007, .995, .08), 'paint', WHITE, 1)
+
+
+def arcade_arch(s, l):
+    """one bay of a white arcade, 4.2 m wide and 7 m high: a round arch, dark behind it; its back stands against a wall at z = 0"""
+    white = (.92, .9, .85); k = 10 if l == 0 else 4; r, y0, f = 1.4, 2.6, .5; a = np.linspace(math.pi, 0, k + 1)
+    for x0, x1 in ((-2.1, -r), (r, 2.1)): s.quad((x0, 0, f), (x1, 0, f), (x1, 7, f), (x0, 7, f), 'paint', white, .95)
+    for q0, q1 in zip(a, a[1:]):
+        (x0, h0), (x1, h1) = ((r * math.cos(q), y0 + r * math.sin(q)) for q in (q0, q1)); s.quad((x0, h0, f), (x1, h1, f), (x1, 7, f), (x0, 7, f), 'paint', white, 1)
+        if l == 0: s.quad((x0, h0, .05), (x1, h1, .05), (x1, h1, f), (x0, h0, f), 'paint', white, .6)
+    s.quad((-2.1, 7, f), (2.1, 7, f), (2.1, 7, 0), (-2.1, 7, 0), 'paint', white, 1); s.quad((2.1, 0, f), (2.1, 0, 0), (2.1, 7, 0), (2.1, 7, f), 'paint', white, .95); s.quad((-2.1, 0, 0), (-2.1, 0, f), (-2.1, 7, f), (-2.1, 7, 0), 'paint', white, .95)
+    s.quad((-r, 0, .06), (r, 0, .06), (r, y0 + r, .06), (-r, y0 + r, .06), 'glass', (.9, .9, .9), 1)
+    if l == 0: s.quad((r, 0, .05), (r, 0, f), (r, y0, f), (r, y0, .05), 'paint', white, .6, both=True); s.quad((-r, 0, f), (-r, 0, .05), (-r, y0, .05), (-r, y0, f), 'paint', white, .6, both=True); s.box((-2.1, 6.5, f), (2.1, 6.7, f + .12), 'paint', white, skip='z', shade=1)
+
+
+def pavilion_blue(s, l):
+    """a garden pavilion: a blue roof with four sides on four posts"""
+    blue = (.17, .33, .5); e = [np.array(q, float) for q in ((-3, 2.35, 3), (3, 2.35, 3), (3, 2.35, -3), (-3, 2.35, -3))]; tip = np.array([0, 3.25, 0])
+    for a, b in zip(e, e[1:] + e[:1]):
+        n = np.cross(b - a, tip - a); n /= np.linalg.norm(n); s.add([a, b, tip], [n] * 3, [(0, 3), (6, 3), (3, 0)], 'paint', blue, [[0, 1, 2]], 1); s.quad(a - (0, .16, 0), b - (0, .16, 0), b, a, 'paint', WHITE, .9)
+        if l == 0: s.add([b - (0, .1, 0), a - (0, .1, 0), tip - (0, .12, 0)], [-n] * 3, [(0, 3), (6, 3), (3, 0)], 'wood', PALE, [[0, 1, 2]], .7)
+    for x in (-2.7, 2.7):
+        for z in (-2.7, 2.7): s.box((x - .09, 0, z - .09), (x + .09, 2.4, z + .09), 'paint', WHITE, skip='yY', shade=1)
+    if l == 0: s.box((-2.2, .38, -2.5), (2.2, .46, -2.05), 'wood', PALE, shade=1); s.box((-.7, .68, -.5), (.7, .74, .5), 'wood', PALE, shade=1); s.box((-.5, 0, -.3), (.5, .68, .3), 'wood', (.5, .5, .5), skip='yY', shade=.8)
+
+
 #            function, pixels a metre from which the near form is drawn, and from which anything is
 LANDMARKS = {
     'amphitheatre': (amphitheatre, 2.6), 'culture_hall': (culture_hall, 2.2), 'boat_motor': (boat_motor, 7), 'boat_sail': (boat_sail, 5), 'lake_bridge': (lake_bridge, 2), 'tower_crown': (tower_crown, 2.5), 'tower_dome': (tower_dome, 2.5),
     'shade_roof': (shade_roof, 5), 'lifeguard': (lifeguard, 3), 'steel_sails': (steel_sails, 2.5), 'lattice_mast': (lattice_mast, 5), 'lattice_mast_box': (lattice_mast_box, 5), 'hexagon_shade': (hexagon_shade, 4), 'volleyball_net': (volleyball_net, 10, 2), 'painted_block': (painted_block, 8, 1.5),
-    'sails_a': (sails(0), 4), 'sails_b': (sails(2), 4), 'sails_c': (sails(1), 4), 'tent_square': (tent(4, 12, (.33, .39, .47)), 4), 'tent_round': (tent(8, 15, (.5, .5, .62)), 4),
+    'sails_a': (sails(0), 4), 'sails_b': (sails(2), 4), 'sails_c': (sails(1), 4), 'tent_square': (tent(4, 12, (.23, .32, .5)), 4), 'tent_round': (tent(8, 15, (.46, .48, .64)), 4),
+    'harbour_crane': (harbour_crane, 1.6), 'chimney': (stack(150, 7, 3.9), 1.2), 'chimney_low': (stack(80, 2.8, 1.7), 1.6), 'round_tank': (round_tank, 2), 'lighthouse': (lighthouse, 4), 'cargo_ship': (cargo_ship, 1.6), 'arts_pyramid': (arts_pyramid, 3),
+    'pool': (pool(9, 4.5), 6, .8), 'pool_small': (pool(6.5, 4), 6, 1), 'pool_lanes': (pool(26, 13, 6), 4, .4), 'arcade_arch': (arcade_arch, 6), 'pavilion_blue': (pavilion_blue, 6, .5), 'sails_d': (sails(0, 'flights'), 4),
     'mast_wires_a': (mast_wires(69.579, .025, -.398), 5, 4.9), 'mast_wires_b': (mast_wires(55.51, .5736, .0526), 5, 4.9), 'mast_wires_c': (mast_wires(35.083, .0516, .0516), 5, 4.9),
 }
 
@@ -427,7 +535,9 @@ def build():
     for name, (f, near, *least) in LANDMARKS.items():
         for level in (0, 1):
             s = Shape(3); f(s, level); p, n, uv, c, t, m = meshes[f'{name}/{level}'] = s.arrays(); assert np.isfinite(p).all() and np.isfinite(n).all(), name; g = np.cross(p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]]); wrong = ((g * n[t].sum(1)).sum(1) < -1e-9).mean(); size = p.max(0) - p.min(0)
-            if level == 0: middle = float(p[:, 1].max() + p[:, 1].min()) / 2; info[name] = dict(size=np.round(size, 2).tolist(), middle=round(middle, 2), radius=round(float(np.linalg.norm(p - (0, middle, 0), axis=1).max()), 2), roof=False, near=near, least=least[0] if least else 0)
+            if level == 0: times = max(1, math.ceil(np.abs(p).max() / METRES))
+            meshes[f'{name}/{level}'] = (p / times, n, uv, c, t, m)
+            if level == 0: middle = float(p[:, 1].max() + p[:, 1].min()) / 2; info[name] = dict(size=np.round(size, 2).tolist(), middle=round(middle, 2), radius=round(float(np.linalg.norm(p - (0, middle, 0), axis=1).max()), 2), roof=False, near=near, least=least[0] if least else 0, times=times)
             print(f'{name} {level}: {len(t)} triangles, size {np.round(size, 1).tolist()}, from {np.round(p.min(0), 1).tolist()}' + (f'  {wrong:.0%} INSIDE OUT' if wrong > 0 else ''))
     write_meshes(f'{OUT}/landmarks.bin', meshes, METRES, info)
 

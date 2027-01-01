@@ -1,6 +1,6 @@
 /** The ground, worked out at home from the full map: its pieces in blocks, the lines and maps that the shader asks, and everything that lies on it. */
 import type { CityData, GroundLayer } from '../../src/contracts.ts'
-import { BELT, DECAL, DRY, DUNES, GREY, GRID, HALF, LAWN, LAYER, SQUARE } from '../../src/view/city/layers.ts'
+import { BED, BELT, DECAL, DRY, DUNES, GREY, GRID, HALF, LAWN, LAYER, SQUARE } from '../../src/view/city/layers.ts'
 import { eachLine, REACH, type Lines } from '../../src/view/city/lines.ts'
 import type { Range } from '../../src/view/city/pieces.ts'
 import { inside } from '../../src/view/city/poly.ts'
@@ -53,6 +53,8 @@ export function makeGround(data: CityData, bin: ArrayBuffer, green: (x: number, 
   // which piece lies where, in steps of 86 cm: whoever paints a mark has to know what shows through it
   const n = 4096, pieces = new Uint32Array(n * n), cell = (v: number): number => Math.floor(((v + BELT) / (2 * BELT)) * n)
   for (const { layer, v, ix, seed } of meshes) for (let t = 0; t < ix.length; t += 3) { const [a, b, c] = [ix[t]! * 3, ix[t + 1]! * 3, ix[t + 2]! * 3]; fill(pieces, ((layer + 1) << 16) | seed[ix[t]!]!, v[a]!, v[a + 2]!, v[b]!, v[b + 2]!, v[c]!, v[c + 2]!, n, BELT) }
+  const lies = (x: number, z: number): number => (pieces[cell(z) * n + cell(x)] ?? 0) >> 16
+  for (const m of meshes) if (m.layer === LAYER.grass && m.kind) beds(m.v, m.ix, m.kind, (x, z) => lies(x, z) - 1)
   const seedAt = (x: number, z: number, layer: number): number => {
     const i = cell(x), k = cell(z)
     for (const [a, b] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]] as const) { const v = pieces[(k + b) * n + i + a] ?? 0; if (v >> 16 === layer + 1) return v & 65535 }
@@ -189,6 +191,23 @@ function lawns(v: Float32Array, ix: Uint32Array, seed: Uint16Array, green: (x: n
   }
   for (let i = 0; i < out.length; i++) { const o = votes.get(seed[ix[i * 3]!]!); if (o && o[0] + o[1] > 4) out[i] = o[0] > o[1] ? LAWN : DRY }
   return out
+}
+
+/** Small pieces of green with asphalt or paving all round are no lawns: shrubs grow there between kerbs. */
+function beds(v: Float32Array, ix: Uint32Array, kind: Uint8Array, layerAt: (x: number, z: number) => number): void {
+  const up = Int32Array.from({ length: v.length / 3 }, (_, i) => i), root = (a: number): number => { while (up[a] !== a) { up[a] = up[up[a]!]!; a = up[a]! } return a }, once = new Map<number, number>()
+  for (let t = 0; t < ix.length; t++) { const a = ix[t]!, b = ix[t - (t % 3) + ((t + 1) % 3)]!, key = Math.min(a, b) * 4e6 + Math.max(a, b); up[root(a)] = root(b); once.set(key, once.has(key) ? -1 : t) }
+  // area, border, and how much of it lies against asphalt and against paving
+  const all = new Map<number, [number, number, number, number]>(), of = (i: number): [number, number, number, number] => { const r = root(i); let q = all.get(r); if (!q) all.set(r, (q = [0, 0, 0, 0])); return q }
+  for (let t = 0; t < ix.length; t += 3) { const [a, b, c] = [ix[t]! * 3, ix[t + 1]! * 3, ix[t + 2]! * 3]; of(ix[t]!)[0] += Math.abs((v[b]! - v[a]!) * (v[c + 2]! - v[a + 2]!) - (v[c]! - v[a]!) * (v[b + 2]! - v[a + 2]!)) / 2 }
+  for (const t of once.values()) {
+    if (t < 0) continue
+    const a = ix[t]! * 3, b = ix[t - (t % 3) + ((t + 1) % 3)]! * 3, dx = v[b]! - v[a]!, dz = v[b + 2]! - v[a + 2]!, l = Math.hypot(dx, dz)
+    if (l < 0.05) continue
+    const q = of(ix[t]!), out = layerAt((v[a]! + v[b]!) / 2 - (dz / l) * 1.2, (v[a + 2]! + v[b + 2]!) / 2 + (dx / l) * 1.2); q[1] += l
+    if (out === LAYER.asphalt || out === LAYER.parking) q[2] += l; else if (out === LAYER.plaza || out === LAYER.pavement) q[3] += l
+  }
+  for (let t = 0; t < ix.length; t += 3) { const [area, border, cars, paved] = of(ix[t]!); if ((area < 60 && cars > 0.5 * border && cars + paved > 0.8 * border) || (area < 150 && paved > 0.8 * border)) kind[t / 3] = BED }
 }
 
 /** Paving is a public square, or the yards of many houses, each with its own. */
@@ -390,17 +409,17 @@ function marksOf(data: CityData, bin: ArrayBuffer, layerAt: (x: number, z: numbe
     const a = nodes[r.int(nodes.length)]!, t = r.range(0, 6.283), l = r.range(14, 46)
     if (Math.abs(a[0]) < HALF && Math.abs(a[1]) < HALF && trail(a[0], a[1], a[0] + Math.sin(t) * l, a[1] + Math.cos(t) * l, r.range(0.35, 0.7))) done++
   }
-  along(16, 0.42, (x, z, h) => { const b = r.range(0.5, 1.7), [px, pz] = shift(x, z, h, r.range(-0.9, 0.9)); put(DECAL.patch, px, pz, r.chance(0.8) ? h : h + Math.PI / 2, r.chance(0.3) ? r.range(6, 15) : r.range(1, 4.5), b) })
-  along(11, 0.48, (x, z, h) => { const [px, pz] = shift(x, z, h, r.range(-1.6, 1.6)); put(DECAL.crack, px, pz, r.chance(0.62) ? h + r.range(-0.1, 0.1) : h + Math.PI / 2 + r.range(-0.25, 0.25), r.range(2.2, 7.5), 0.6) })
+  along(13, 0.55, (x, z, h) => { const b = r.range(0.5, 1.7), [px, pz] = shift(x, z, h, r.range(-0.9, 0.9)); put(DECAL.patch, px, pz, r.chance(0.8) ? h : h + Math.PI / 2, r.chance(0.3) ? r.range(6, 15) : r.range(1, 4.5), b) })
+  along(9, 0.62, (x, z, h) => { const [px, pz] = shift(x, z, h, r.range(-1.6, 1.6)); put(DECAL.crack, px, pz, r.chance(0.62) ? h + r.range(-0.1, 0.1) : h + Math.PI / 2 + r.range(-0.25, 0.25), r.range(2.2, 7.5), 0.6) })
   // junctions are mended and cracked like the rest; and now and then a trench for a pipe crosses the whole street
   along(12, 0.10, (x, z, h) => put(DECAL.patch, x + r.range(-1, 1), z + r.range(-1, 1), h + r.range(-0.2, 0.2), r.range(1, 5), r.range(0.6, 2.2)), bends)
   along(9, 0.14, (x, z, h) => put(DECAL.crack, x + r.range(-2, 2), z + r.range(-2, 2), h + r.range(0, 3), r.range(2, 7), 0.6), bends)
   along(70, 0.30, (x, z, h) => put(DECAL.patch, x, z, h + Math.PI / 2, r.range(6, 9), r.range(0.45, 0.8)))
   along(14, 0.05, (x, z, h) => put(DECAL.skid, x, z, h, r.range(4, 9), 1.8), bends)
   along(60, 0.12, (x, z, h) => put(DECAL.skid, x, z, h + r.range(-0.03, 0.03), r.range(5, 14), 1.8))
-  for (const [x, z, h] of data.parking) if (r.chance(0.5)) {
+  for (const [x, z, h] of data.parking) if (r.chance(0.78)) {
     const beyond = Math.max(Math.abs(x), Math.abs(z)) > HALF - 8, k = r.chance(0.8) ? 1.2 : -1, [px, pz] = [x + Math.sin(h) * k * r.range(0.8, 1.2), z + Math.cos(h) * k * r.range(0.8, 1.2)]
-    put(DECAL.oil, px + r.range(-0.2, 0.2), pz + r.range(-0.2, 0.2), r.range(0, 3), r.range(0.5, 1.5), r.range(0.4, 1), beyond ? LAYER.parking : undefined)
+    put(DECAL.oil, px + r.range(-0.2, 0.2), pz + r.range(-0.2, 0.2), r.range(0, 3), r.range(0.7, 1.9), r.range(0.5, 1.2), beyond ? LAYER.parking : undefined)
   }
   along(34, 0.8, (x, z, h) => { const [px, pz] = shift(x, z, h, r.range(-1, 1)); put(DECAL.manhole, px, pz, h, 1.06, 1.02) })
   // the yards: covers of the drains that run along the houses, trenches from the walls outwards, repairs and cracks in the paving

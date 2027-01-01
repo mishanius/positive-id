@@ -183,7 +183,7 @@ export class Life {
   private pair(a: Person, b: Person): void {
     a.mate = b.id; b.mate = a.id
     a.side = 0.95; b.side = 0.15
-    b.comfort = a.comfort
+    a.comfort = b.comfort = Math.min(a.comfort, b.comfort)
     if (BULKY.has(b.prop)) b.prop = 0
   }
 
@@ -229,12 +229,11 @@ export class Life {
 
   /** The node from which a person can start: near, and nothing between. */
   nodeOf(p: Person): number {
-    if (p.outer) return this.walks.nearest(p.x, p.z, 60, undefined, true)
     for (const reach of [6, 20, 60]) {
-      const n = this.walks.nearest(p.x, p.z, reach, (m) => !this.world.between(p.x, 0.9, p.z, this.walks.x[m], 0.9, this.walks.z[m], false))
+      const n = this.walks.nearest(p.x, p.z, reach, (m) => !this.world.between(p.x, 0.9, p.z, this.walks.x[m], 0.9, this.walks.z[m], false), p.outer)
       if (n >= 0) return n
     }
-    return this.walks.nearest(p.x, p.z, 80)
+    return this.walks.nearest(p.x, p.z, 80, undefined, p.outer)
   }
 
   /** One of several places tried at random: not too far, not the one next to him. */
@@ -307,7 +306,7 @@ export class Life {
     group.forEach((p, i) => {
       const a = turnBy + (i / group.length) * Math.PI * 2
       this.crowd.release(p)
-      p.mate = -1; p.doing = 'talk'; p.until = until + this.rng.range(0, 1.5); p.goal = TALK; p.goalIndex = -1
+      p.mate = -1; p.doing = 'talk'; p.until = until + this.rng.range(0, 1.5); p.goal = TALK; p.goalIndex = i; p.circle = group.length; p.speaks = Math.floor(seconds / 8) % group.length === i
       p.end = true; p.endX = x + Math.sin(a) * r; p.endZ = z + Math.cos(a) * r
       p.face = a + Math.PI; p.rested = until
     })
@@ -340,6 +339,8 @@ export class Life {
         const d = flat(p.endX - p.x, p.endZ - p.z)
         p.tx = p.endX; p.tz = p.endZ
         p.want = d > 0.25 && p.stuck < 2 ? Math.min(0.9, 0.3 + d) : 0
+        // the word goes round every eight seconds; the end of the talk is the same for all of them, so they agree whose turn it is
+        p.speaks = Math.floor(Math.max(0, p.rested - now) / 8) % p.circle === p.goalIndex
         if (now > p.until || p.stuck > 12) this.choose(p)
         break
       }
@@ -449,6 +450,8 @@ export class Life {
 
   private getOut(c: Car): void {
     const door = this.doorOf(c)
+    // far outside there are no ways on foot, or a house stands before the nearest: then they stay in the car
+    if (this.walks.nearest(door.x, door.z, 15, (m) => !this.world.between(door.x, 0.9, door.z, this.walks.x[m], 0.9, this.walks.z[m], false), true) < 0) return
     c.people.splice(0).forEach((id, i) => {
       const p = this.crowd.list[id]
       this.leaveCar(p, door.x - Math.sin(c.heading) * i * 0.8, door.z - Math.cos(c.heading) * i * 0.8)
@@ -458,6 +461,8 @@ export class Life {
 
   leaveCar(p: Person, x: number, z: number): void {
     p.car = p.place = -1; p.visible = true; p.x = x; p.z = z; p.y = this.world.ground.height(x, z); p.speed = 0; p.doing = 'stand'
+    // whoever has come out to the streets around the square stays there: from here his old ways lead through houses
+    if (!p.armed) p.outer = Math.max(Math.abs(x), Math.abs(z)) > this.world.half
   }
 
   /** The doors of the bus are open: some get out, those who wait get in. */

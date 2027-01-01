@@ -21,8 +21,8 @@ const BUDGET = { phone: 120_000, computer: 260_000 }
 /** as many as the arrays in the shader hold; places in the files are parts of so many metres */
 const MODELS = 13, FAR = 4, METRES = 8
 
-/** vCar: heat, brakes + 2 * lamps, wheel (1 at the hub, 2 at the tread; -1: a box), picture */
-const HEAD = 'varying vec4 vLook, vCar; varying vec3 vOwn; flat varying vec4 vRoof;'
+/** vCar: heat, brakes + 2 * lamps, wheel (1 at the hub, 2 at the tread; -1: a box), picture. vSight: from the camera to this point, as the car sees it */
+const HEAD = 'varying vec4 vLook, vCar; varying vec3 vOwn, vSight; flat varying vec4 vRoof;'
 const vertexHead = /* glsl */ `
 attribute float aPart; attribute vec4 aPlace, aState, aLook;
 uniform vec4 uWheel[${MODELS * 4}], uRoof[${MODELS}], uSize[${MODELS}]; uniform float uLayer[${MODELS}];
@@ -38,6 +38,8 @@ vCar = vec4(aState.z, float(code % 4), 0., uLayer[model]); vRoof = uRoof[model];
 if (part >= 100) { // two boxes, one metre large: body and cabin
   P *= size.xyz; if (part > 100) P.y = mix(P.y, P.y * .62 + size.y * .3, size.w);
   vCar.z = vRoof.w = -1.;
+} else if (part >= 90) { // bars for any roof: across it, above it, along it
+  P = vec3(P.x * vRoof.z, P.y + vRoof.w, mix(vRoof.x, vRoof.y, P.z)); vCar.z = vRoof.w = -1.;
 } else if (part > 0) {
   vec4 w = uWheel[model * 4 + part - 1]; float c = cos(aState.y), s = sin(aState.y);
   vCar.z = 1. + length(P.yz) / abs(w.w);
@@ -46,7 +48,9 @@ if (part >= 100) { // two boxes, one metre large: body and cabin
   P += w.xyz;
 }
 vOwn = P; vLook = vec4(pow(aLook.rgb, vec3(2.2)), aLook.a);
-turnY(P, aPlace.w); turnY(N, aPlace.w); P += aPlace.xyz;
+// panes are bent a little both ways: what they mirror runs from light to dark within a hand's breadth
+if (part == 0 && color.g > .5) N = normalize(N + vec3(P.x * .16, (P.y - size.y * .8) * .25, (P.z - (vRoof.x + vRoof.y) * .5) * .05));
+turnY(P, aPlace.w); turnY(N, aPlace.w); P += aPlace.xyz; vSight = P - cameraPosition; turnY(vSight, -aPlace.w);
 `
 const surface = /* glsl */ `
 #ifdef BLOCKS
@@ -57,17 +61,24 @@ vec3 c = texture(tCar, vUv).rgb;
 #endif
 if (vCar.z < -.5) c = mix(vec3(.02), vec3(.74), vColor.r);
 float paint = vColor.r, glass = vColor.g, up = max(vNormal.y, 0.), warm = max(vCar.x, 0.), id = vLook.a, brakes = mod(vCar.y, 2.), lights = floor(vCar.y * .5);
-// dust: a car that stands for weeks is dull and sandy on top, one that drives every day less so; nobody washes a car every day here
-float dust = (warm > 0. ? .4 : .45 + .55 * fract(id * 7.3)) * (.3 + .7 * up) * (.86 + .14 * sfNoise(vOwn * 1.7 + id * 50.) + .2 * smoothstep(.05, .015, sfPixel) * (sfNoise(vOwn.xz * vec2(31., 13.) + id * 90.) - .5));
+// dust: almost every second car was washed lately, some stand for weeks and are dull and sandy on top
+float worn = fract(id * 7.3), dust = (warm > 0. ? .12 + .45 * worn * worn : .14 + .86 * pow(worn, 1.7)) * (.3 + .7 * up) * (.86 + .14 * sfNoise(vOwn * 1.7 + id * 50.) + .2 * smoothstep(.05, .015, sfPixel) * (sfNoise(vOwn.xz * vec2(31., 13.) + id * 90.) - .5));
 s.albedo = mix(c, c * vLook.rgb, paint);
+// trim, gaps and grilles are black, darker than any road; a plate carries dark signs that nobody can read from here
+if (paint < .3 && glass < .5) {
+  s.albedo *= mix(.5, 1., smoothstep(.05, .2, luminance(c)));
+  if (c.r > .4 && c.g > .25 && c.b < .22) { vec2 q = vec2((vOwn.x + .5) * 17., vOwn.y * 34.); s.albedo *= abs(vOwn.x) < .2 ? 1. - .85 * step(.22, fract(q.x)) * step(fract(q.x), .8) * step(.35, sfHash(floor(q * vec2(2., 1.)) + id * 90.)) : 1.; }
+}
 // years of sun: no two parts of a body have quite the same tone
 s.albedo *= 1. + paint * .2 * (sfNoise(vOwn * vec3(1.9, 2.6, 1.3) + id * 31.) - .5);
 // dust lies in patches; from the road up it is dirt, thrown by the wheels and drawn down in streaks by the last rain; the wipers have cleaned two arcs
 float film = dust * smoothstep(.1, .75, sfNoise(vOwn * vec3(2.1, 3., 1.2) + id * 11.) * .6 + sfNoise(vOwn * vec3(9., 11., 6.) + id * 5.) * .4);
-float low = smoothstep(.85, .2, vOwn.y + .35 * sfNoise(vec3(vOwn.x * 8., vOwn.y * 1.2, vOwn.z * 8.) + id * 17.)) * (1. - up) * smoothstep(-.1, .5, sfNoise(vec3(vOwn.z * 2.2, 3., id * 9.)));
+float low = smoothstep(.85, .2, vOwn.y + .35 * sfNoise(vec3(vOwn.x * 8., vOwn.y * 1.2, vOwn.z * 8.) + id * 17.)) * (1. - up) * smoothstep(-.1, .5, sfNoise(vec3(vOwn.z * 2.2, 3., id * 9.))) * (.3 + .7 * worn);
 bool screen = glass > .5 && up > .3 && vRoof.w > 0. && vOwn.z > vRoof.y - .1;
 if (screen) { float y = vRoof.w - vOwn.y - .72; film *= 1. - .9 * smoothstep(.62, .57, min(length(vec2(vOwn.x - .2, y)), length(vec2(vOwn.x + .42, y)))); }
 s.albedo = mix(s.albedo, vec3(.35, .29, .21), max(film * mix(.72, .5, glass), .72 * low * (1. - glass)));
+// birds sit on lamps and trees: most cars that stand have a few pale spots on top
+if (warm <= 0. && up > .6 && glass < .5) { vec2 q = vOwn.xz * 2.7 + id * 60., k = floor(q); float h = sfHash(k); if (h < .22) { vec2 to = q - k - .25 - .5 * vec2(fract(h * 91.), fract(h * 57.)); s.albedo = mix(s.albedo, vec3(.62, .6, .53), .8 * smoothstep(.02 + .05 * fract(h * 33.), .0, length(to * vec2(1., .7)) - .02 * sfNoise(q * 9.))); } }
 #ifndef SF_HEAT
 float bright = luminance(vLook.rgb);
 s.roughness = mix(.62, .38, paint); s.metal = paint * .55 * smoothstep(.12, .22, bright) * smoothstep(.62, .5, bright);
@@ -79,10 +90,20 @@ if (vRoof.w > 0. && paint > .5 && up > .8 && vOwn.y > vRoof.w && abs(id - .3) < 
   if (in_ > .5) { glass = id < .34 ? 1. : 0.; paint = 0.; s.albedo = mix(vec3(.012), vec3(.36, .31, .24), dust * .06); s.metal = 0.; s.clearcoat = glass < .5 ? .8 : 0.; }
 }
 if (glass > .5) s.albedo *= .9;
+// through the glass: the backs of the seats with their headrests, under them cushions, the dashboard in front, dark floor; cloth of this car
+if (glass > .5 && vRoof.w > 0. && sfPixel < .05) {
+  vec3 d = vSight / max(-vSight.y, 1e-3), cloth = fract(id * 21.3) < .55 ? vec3(.045) : fract(id * 21.3) < .8 ? vec3(.16, .16, .17) : vec3(.3, .25, .18); float long_ = vRoof.y - vRoof.x, inside = 0.;
+  vec2 high = vOwn.xz + d.xz * max(vOwn.y - vRoof.w + .46, 0.), deep = vOwn.xz + d.xz * max(vOwn.y - vRoof.w + .82, 0.);
+  vec2 seat = vec2(abs(abs(high.x) - .37) - .22, abs(abs(high.y - vRoof.x - long_ * .44) - long_ * .33) - .07), cushion = vec2(abs(abs(deep.x) - .37) - .24, abs(abs(deep.y - vRoof.x - long_ * .6) - long_ * .33) - .22);
+  float soft = sfPixel * .7 + .012, a = smoothstep(soft, -soft, max(seat.x, seat.y)), b = smoothstep(soft, -soft, max(cushion.x, cushion.y)), dash = smoothstep(.02, -.02, abs(deep.y - vRoof.y - .62) - .2);
+  s.albedo = mix(s.albedo, mix(vec3(.02), cloth, max(a, b * .55)) + .035 * dash, .85) * (1. - film * .6) + film * .6 * vec3(.35, .29, .21);
+}
 // behind the windscreen of many a parked car stands a silver shade against the sun
-if (screen && warm <= 0. && fract(id * 13.7) < .3) s.albedo = mix(vec3(.42, .43, .45) * (.8 + .35 * smoothstep(.2, .8, abs(fract(vOwn.x * 4.2) - .5) * 2.)), vec3(.35, .29, .21), film * .5);
+if (screen && warm <= 0. && fract(id * 13.7) < .3) s.albedo = mix(vec3(.42, .43, .45) * (.86 + .16 * smoothstep(.1, .9, abs(fract(vOwn.x * (2.6 + 2. * fract(id * 31.))) - .5) * 2.) + .2 * (sfNoise(vOwn * vec3(7., 9., 3.) + id * 70.) - .5)), vec3(.35, .29, .21), film * .5);
 float tyre = smoothstep(1.64, 1.7, vCar.z); bool wheel = vCar.z > 0.;
-if (wheel && tyre > .5) s.albedo = min(s.albedo, vec3(.05)) + .012 * dust;
+if (wheel && tyre > .5) s.albedo = min(s.albedo, vec3(.03)) + .012 * dust;
+// what stands round about is mirrored too: houses, trees and other cars, an uneven dark line under the sky
+if (glass > .5 || paint > .5 && luminance(vLook.rgb) < .12) { vec3 r = reflect(normalize(vWorld - cameraPosition), vNormal); s.ao *= 1. - (glass > .5 ? .8 : .45) * smoothstep(.05, -.05, r.y - .1 - .42 * sfNoise(vec3(r.xz * 3.1, id * 40.))); }
 #ifndef SF_HEAT
 // a window has two faces that mirror
 if (glass > .5) { s.roughness = .05 + .5 * film; s.clearcoat = 1. - .8 * film; }
@@ -112,6 +133,19 @@ if (vCar.x < -.5) { // a burnt wreck: soot, rust and grey ash, no glass any more
 #endif
 }
 `
+
+/** bars on a roof, and a box on them: x -1 to 1 across it, y metres above it, z 0 to 1 along it */
+function rack(box: boolean): THREE.BufferGeometry {
+  const parts = [[-0.9, 0.05, 0.5, 0.05, 0.035, 1], [0.9, 0.05, 0.5, 0.05, 0.035, 1], [0, 0.09, 0.22, 1.9, 0.03, 0.035], [0, 0.09, 0.78, 1.9, 0.03, 0.035], ...(box ? [[0.25, 0.26, 0.5, 1, 0.3, 0.95]] : [])]
+  const shapes = parts.map(([x, y, z, w, h, d]) => new THREE.BoxGeometry(w, h, d).translate(x!, y!, z!).toNonIndexed()), made = new THREE.BufferGeometry(), corners = parts.length * 36
+  for (const [name, n] of [['position', 3], ['normal', 3], ['uv', 2]] as const) made.setAttribute(name, new THREE.BufferAttribute(new Float32Array(shapes.flatMap((g) => [...g.getAttribute(name).array].map((v) => (name === 'position' ? v / METRES : v)))), n))
+  // neither paint nor glass: black plastic
+  made.setAttribute('color', new THREE.BufferAttribute(new Float32Array(corners * 4).map((_, i) => (i % 4 === 3 ? 1 : 0)), 4)); made.setAttribute('aPart', new THREE.BufferAttribute(new Float32Array(corners).fill(90), 1))
+  made.setIndex([...Array(corners).keys()])
+  return made
+}
+/** the share of cars with bars on the roof; every sixth of them carries a box */
+const RACKS: Partial<Record<VehicleKind, number>> = { hatchback: 0.12, sedan: 0.04, suv: 0.45, van: 0.3 }
 
 interface Batch { meshes: THREE.Mesh<THREE.InstancedBufferGeometry>[]; data: Record<'aPlace' | 'aState' | 'aLook', THREE.InstancedBufferAttribute>; count: number; triangles: number }
 type Levels = (Batch | null)[]
@@ -156,6 +190,7 @@ export class Vehicles {
   private readonly signs: (Levels | undefined)[] = []
   private readonly kinds: Kind[] = []
   private far!: Batch
+  private racks: Batch[] = []
   private readonly batches: Batch[] = []
   private burnt = new Float32Array(0)
   private readonly budget: Budget
@@ -197,7 +232,7 @@ export class Vehicles {
       if (on === undefined) bodies[id] = make(own[2]); else { bodies[id] = bodies[on]!; signs[id] = make() }
     })
     for (const { models: [id], triangles: t } of this.kinds) for (let level = 0; level < FAR; level++) t[level] = (bodies[id!]![level]?.triangles ?? 0) + (signs[id!]?.[level]?.triangles ?? 0)
-    this.from = blocks ? FROM.phone : FROM.computer
+    this.racks = [false, true].map((box) => this.batch(rack(box), this.wear)); this.from = blocks ? FROM.phone : FROM.computer
   }
 
   /** the material of cars with this picture */
@@ -270,6 +305,8 @@ export class Vehicles {
       const id = kind.models[level > 1 ? 0 : Math.floor(((i * 0.754877) % 1) * kind.models.length)]!, sign = this.signs[id]?.[level]
       this.put(level === FAR ? this.far : this.bodies[id]![level]!, traffic, i, id, time)
       if (sign) this.put(sign, traffic, i, id, time)
+      const bars = (i * 0.5497) % 1, share = RACKS[this.models[id]!.kind] ?? 0
+      if (level < 2 && bars < share && !traffic.wrecked[i] && this.racks.length) this.put(this.racks[bars < share / 6 ? 1 : 0]!, traffic, i, id, time)
     }
     this.beams.visible = lit > 0; this.beams.geometry.instanceCount = lit
     if (lit) { this.lamps.clearUpdateRanges(); this.lamps.addUpdateRange(0, lit * 4); this.lamps.needsUpdate = true }

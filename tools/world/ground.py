@@ -22,7 +22,6 @@ HEIGHT = {'asphalt': 0.0, 'parking': 0.0, 'pavement': 0.14, 'plaza': 0.14, 'path
 TOLERANCE = (0.28, 0.9, 3.4)     # roots of the small triangles that may be cut off: about 5 cm in the square, 30 cm around it, 2 m far away
 FLAT = {k: 0.0 if v >= 0 else v for k, v in HEIGHT.items()}      # around the square everything lies at one height: no kerb can be seen from there
 ROAD = ('asphalt', 'parking')
-BLOCK = 100.0
 CELL = 10.0         # sand is not flat: it needs points inside
 
 

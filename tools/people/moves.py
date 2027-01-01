@@ -15,6 +15,8 @@ from rig import BODY, CACHE, HOLD, ID, fold
 # next; a foot on the ground has no speed over the ground, so it stays exact
 STILL, PER_SPEED = 0.0025, 0.0035
 LONGEST = 0.8  # seconds between two moments
+# who stands has slow feet and soft movements: a little further off is still only a pixel at the closest zoom. In a fast step it would show
+SOFT = {'idle2': 1.7, 'phone': 1.7, 'talk': 1.4, 'talkHands': 1.15, 'listen': 1.6, 'idleShift': 1.7, 'idlePockets': 1.7, 'idleFolded': 1.7, 'walk': 0.9, 'run': 0.7}
 # movements over the same recorded legs keep the same moments: then the legs are stored once when the file is packed
 GROUPS = [['walk', 'carry', 'walkShoulder', 'walkUmbrella', 'walkRifle'], ['run', 'runRifle'], ['idle', 'idleCarry', 'idleShoulder', 'idleUmbrella']]
 PLACE = np.array([[-0.9, -0.9, -1.75], [1.8, 3.0, 3.0]])  # lowest corner and size of the box, metres
@@ -79,15 +81,15 @@ def allowed(q, p, feel, speed, loop):
     return STILL + PER_SPEED * np.linalg.norm(v, axis=-1)
 
 
-def keys(takes, loop):
-    """takes: (turns, places, feelers, speed) of every movement that shares its moments, for each gender. The kept pictures, the first is 0."""
+def keys(takes, loop, soft=1.0):
+    """takes: (turns, places, feelers, speed) of every movement that shares its moments. The kept pictures, the first is 0."""
     n = len(takes[0][0])
     if n == 1:
         return [0]
     end = n if loop else n - 1
     longest = round(LONGEST * mo.FPS)
     truth = [points(q, p, f) for q, p, f, _ in takes]
-    may = [allowed(*t, loop) for t in takes]
+    may = [allowed(*t, loop) * soft for t in takes]
 
     def fits(i, j):
         u = np.arange(1, j - i) / (j - i)
@@ -144,23 +146,23 @@ def cast(gender):
 
 def write(path, takes, men_only):
     """takes: gender -> name -> Seq. Movements in `men_only` are left out for women, who never play them. Returns what the game has to
-    know about each: first row for women and for men, the kept pictures, how long it is."""
-    done = {g: {k: moments(s) for k, s in made.items()} for g, made in takes.items()}
+    know about each: for women and for men the first row and the kept pictures, and how long it is."""
+    names, index, rows, at = list(takes['m']), {}, [], 0
     feel = {g: feelers(next(iter(made.values())).rest, [c['source'] for c in cast(g)]) for g, made in takes.items()}
-    names = list(takes['m'])
-    index, rows, at = {}, [], 0
     for group in GROUPS + [[k] for k in names if not any(k in g for g in GROUPS)]:
         loop = group != ['fall']
-        kept = keys([(*done[g][k], feel[g], takes[g][k].speed) for k in group for g in takes if g == 'm' or k not in men_only], loop)
         for k in group:
-            index[k] = dict(frames=len(takes['m'][k]) - (0 if loop else 1), loop=loop, speed=takes['m'][k].speed, keys=kept, rows={})
-        for g in takes:
-            for k in group:
-                if g == 'm' or k not in men_only:
-                    q, p = done[g][k]
-                    index[k]['rows'][g] = at
-                    rows.append(pack(q[kept], p[kept]))
-                    at += len(kept)
+            s = takes['m'][k]
+            index[k] = dict(frames=len(s) - (0 if loop else 1), loop=loop, speed=s.speed, keys={}, rows={})
+        for g, made in takes.items():
+            played = [k for k in group if g == 'm' or k not in men_only]
+            truth = {k: moments(made[k]) for k in played}
+            kept = keys([(*truth[k], feel[g], made[k].speed) for k in played], loop, SOFT.get(group[0], 1.0)) if played else []
+            for k in played:
+                q, p = truth[k]
+                index[k]['keys'][g], index[k]['rows'][g] = kept, at
+                rows.append(pack(q[kept], p[kept]))
+                at += len(kept)
     a = np.concatenate(rows).astype('<u4')
     assert len(a) <= 4096, 'too many rows for a texture'
     with open(path + '.part', 'wb') as f:

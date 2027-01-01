@@ -20,7 +20,9 @@ KINDS = {'tower', 'slab', 'villa', 'public', 'commercial', 'industrial', 'kiosk'
 LAYERS = {'asphalt', 'parking', 'pavement', 'plaza', 'path', 'grass', 'soil', 'sand', 'court', 'playground', 'water'}
 PROPS = {'street_lamp', 'traffic_light', 'bench', 'bus_stop', 'recycling_bin', 'litter_bin', 'kiosk_awning', 'shade_sail', 'playground_set',
          'beach_umbrella', 'sign_post', 'bollard', 'planter', 'scaffold', 'railing', 'railing_bars', 'lattice_mast', 'lattice_mast_box', 'shade_roof', 'volleyball_net', 'painted_block', 'hexagon_shade'}
-LANDMARKS = {'culture_hall', 'amphitheatre', 'lake_bridge', 'tower_crown', 'tower_dome', 'lifeguard', 'steel_sails', 'boat_sail', 'boat_motor', 'mast_wires_a', 'mast_wires_b', 'mast_wires_c'}
+LANDMARKS = {'culture_hall', 'amphitheatre', 'lake_bridge', 'tower_crown', 'tower_dome', 'lifeguard', 'steel_sails', 'boat_sail', 'boat_motor', 'mast_wires_a', 'mast_wires_b', 'mast_wires_c', 'sails_a', 'sails_b', 'sails_c', 'tent_square', 'tent_round',
+             'harbour_crane', 'chimney', 'chimney_low', 'round_tank', 'lighthouse', 'cargo_ship', 'tower_crane', 'arts_pyramid',
+             'sails_d', 'pool', 'pool_small', 'pool_lanes', 'pavilion_blue', 'arcade_arch'}
 AREAS = {'park', 'plaza', 'beach', 'playground', 'court', 'schoolyard', 'parking', 'market'}
 bad: list[str] = []
 

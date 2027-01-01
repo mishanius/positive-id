@@ -5,7 +5,8 @@
 | Bodies, faces, clothes, skeletons and recorded movements of all people in `public/people` | Microsoft Rocketbox Avatar Library, Copyright (c) 2020 Microsoft | MIT | https://github.com/microsoft/Microsoft-Rocketbox |
 
 Changed for this game: fewer triangles and bones, clothes and hair reduced to grey so that the game can colour them, shade baked in, movements cut into loops
-with corrected feet, chest rigs and a face mask added, all movements with a weapon, an umbrella or a load built new over the recorded legs.
+with corrected feet, chest rigs and a face mask added. How people stand (on one leg, hands in the pockets, on the hip or folded) and all movements with a
+weapon, an umbrella or a load are built new over the recorded ones.
 
 All carried things (rifle, launcher, machine gun, umbrellas, guitar case, broom, surfboard, tube, beach chair, bags, backpack) are modelled for this game by
 `tools/people/things.py`.

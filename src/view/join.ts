@@ -8,6 +8,7 @@ import { Pass, type Target } from './pass.ts'
 import { shared } from './surface.ts'
 
 export const MARKS = 12, SMOKES = 6
+const sunny = new THREE.Vector3()
 
 const shader = /* glsl */ `
 uniform sampler2D tColour, tDepth; uniform vec4 uLens;
@@ -29,7 +30,7 @@ void main() {
     for (int i = 0; i < 4; i++) { ivec2 e = ivec2(i & 1, i >> 1); vec2 h = texelFetch(tShade, clamp(b + e, ivec2(0), top), 0).rg; float k = (e.x == 1 ? f.x : 1. - f.x) * (e.y == 1 ? f.y : 1. - f.y) * (.001 + clamp(1.5 - abs(h.g - zz) / uSame, 0., 1.)) + 1e-5; v += h.r * k; w += k; }
     // light that is thrown on from wall to wall keeps corners from going black
     // a touch of it lies on sunlit ground too: that is what makes walls, cars and trees stand on it
-    v /= w; v = max(v, ((.24 * v - .7) * v + 1.46) * v); v = mix(1., pow(v, 1.5), uStrength); c.rgb *= mix(v, .65 + .35 * v, clamp(c.a, 0., 1.)); }
+    v /= w; v = max(v, ((.24 * v - .7) * v + 1.46) * v); v = mix(1., pow(v, 1.15), uStrength); c.rgb *= mix(v, .65 + .35 * v, clamp(c.a, 0., 1.)); }
 #endif
 #ifdef BLASTS
   vec2 at = uvAt * 2. - 1.; vec3 P = uEye + z * (uAhead + at.x * uRight + at.y * uUp);
@@ -119,7 +120,8 @@ export class Join {
     u.uEye.value.copy(camera.position); u.uAhead.value.set(-e[8]!, -e[9]!, -e[10]!)
     // the same air as in surface.ts, for a point on the ground under the cross
     const a = shared.sfAir.value, height = Math.max(camera.position.y, 1) / a.y, towards = Math.max(u.uAhead.value.dot(shared.sfSunDir.value), 0)
-    u.uVeil.value.copy(shared.sfAirColor.value).multiplyScalar((1 + a.w * towards ** 3) * (1 - Math.exp((-a.x * off * (1 - Math.exp(-height))) / height)) * 0.96)
+    const sun = shared.sfSunColor.value, light = 0.2126729 * sun.x + 0.7151522 * sun.y + 0.072175 * sun.z
+    u.uVeil.value.set(1, 1, 1).lerp(sunny.copy(sun).divideScalar(Math.max(light, 1e-6)), 0.35 * towards ** 2).multiply(shared.sfAirColor.value).multiplyScalar((1 + a.w * towards ** 3) * (1 - Math.exp((-a.x * off * (1 - Math.exp(-height))) / height)) * 0.96)
     u.uRight.value.set(e[0]!, e[1]!, e[2]!).multiplyScalar(t * camera.aspect); u.uUp.value.set(e[4]!, e[5]!, e[6]!).multiplyScalar(t)
     this.passes[day ? (blasts ? 1 : 0) : 2]!.draw(renderer, into)
   }

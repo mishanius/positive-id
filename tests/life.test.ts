@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Vec3 } from '../src/contracts.ts'
 import { MISSIONS } from '../src/game/missions.ts'
+import { CLIP } from '../src/sim/crowd.ts'
 import { settle, still } from '../src/sim/drone.ts'
 import { type Setup, Simulation, type Town } from '../src/sim/simulation.ts'
 import { models, real, small, town } from './town.ts'
@@ -138,4 +139,33 @@ test('one second of model time costs less than 25 ms with 260 people and 110 car
   for (let k = 0; k < 5; k++) { const t = performance.now(); run(sim, 6); ms = Math.min(ms, (performance.now() - t) / 6) }
   console.log(`one second costs ${ms.toFixed(1)} ms (${sim.crowd.list.length} persons, ${sim.traffic.cars.length} vehicles${real ? ', real city' : ''})`)
   assert.ok(ms < 25, `${ms}`)
+})
+
+test('in a talk one speaks at a time and everybody gets his turn; people with grey hair walk slowly; nobody trembles between standing and walking', () => {
+  const sim = new Simulation(town, models, { ...BUSY, foot: 0, pickups: 0, cars: 0 }), { list } = sim.crowd, turns = new Map<number, Set<number>>(), was = new Map<number, [clip: number, at: number]>(), slow = new Set<number>(), stands = new Set<number>(), flips = new Map<number, number>()
+  let talks = 0
+  for (let s = 0; s < 90 * 10; s++) {
+    run(sim, 0.1)
+    const groups = new Map<number, typeof list>()
+    for (const p of list) {
+      if (!p.alive || !p.visible || p.car >= 0 || p.slow) continue
+      // from standing to walking and back within a third of a second
+      const still = models.clips[p.clip].speed === 0, w = was.get(p.id)
+      if (!w || (w[0] === 0) !== still) { if (w && s - w[1] < 3) flips.set(p.id, (flips.get(p.id) ?? 0) + 1); was.set(p.id, [still ? 0 : 1, s]) }
+      if (p.doing === 'stand') stands.add(p.clip)
+      if (p.clip === CLIP.walkOld) { slow.add(p.id); assert.ok([4, 7].includes(p.avatar)) }
+      if (p.comfort < 0.85) assert.ok(p.speed < 1, `${p.doing} ${p.speed}, his own pace is ${p.comfort}`)
+      if (p.doing === 'talk' && p.until > sim.time + 2) { const g = groups.get(p.rested) ?? []; g.push(p); groups.set(p.rested, g) }
+    }
+    for (const g of groups.values()) {
+      // they think one after the other, so the change takes a tenth of a second
+      if (g.length !== g[0].circle || Math.abs((((g[0].rested - sim.time) / 8) % 1) - 0.5) > 0.46) continue
+      talks++; assert.equal(g.filter((p) => p.speaks).length, 1)
+      for (const p of g) if (p.speaks) (turns.get(p.rested) ?? turns.set(p.rested, new Set()).get(p.rested)!).add(p.id)
+    }
+  }
+  assert.ok(talks > 200 && [...turns.values()].some((who) => who.size > 1), `${talks}`); assert.ok(slow.size > 3, `${slow.size} walk slowly`); assert.ok(stands.size >= 4, `${stands.size} ways to stand`)
+  // a step to the side and back is nothing; somebody who does it all the time trembles
+  const worst = Math.max(0, ...flips.values())
+  assert.ok(worst <= 8, `${worst} times in 90 s`)
 })

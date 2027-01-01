@@ -8,6 +8,7 @@ from shapely.geometry import LineString, Point
 from shapely.ops import nearest_points
 
 from geo import CLOSE, NEXT_TO, SQUARE, lines, polygons, union, ways
+from places import basins
 
 PAVEMENT, ZEBRA, PATH, PROMENADE = 0, 1, 2, 3
 KERB = 1.5          # people keep this far from the kerb
@@ -145,7 +146,7 @@ class Walks:
         self.low = union([layout.asphalt, layout.strips, layout.lots])
         shapely.prepare(self.low)
         walls = layout.walls.buffer(WALL, join_style='mitre')
-        solid = union([layout.walls.buffer(WALL - 0.25, join_style='mitre'), layout.lake.buffer(0.3), layout.tree_beds.buffer(0.2), layout.seats.buffer(0.3)])
+        solid = union([layout.walls.buffer(WALL - 0.25, join_style='mitre'), layout.lake.buffer(0.3), layout.tree_beds.buffer(0.2), layout.seats.buffer(0.3), *basins()])
         shapely.prepare(solid)
         street = union([layout.street, layout.strips])
         frame = CLOSE.buffer(-4, join_style='mitre')
@@ -153,9 +154,9 @@ class Walks:
         kerb = lines(shapely.line_merge(street.buffer(KERB, quad_segs=5).boundary.intersection(union([free, layout.drives.intersection(frame)]))))
         blocked = union([street.buffer(0.2), walls, layout.water.buffer(3), layout.lake.buffer(0.6), layout.tree_beds.buffer(0.3)])
         by_sea = layout.coast
-        shapes = [f.shape for f in layout.foot + layout.trails] + [by_sea.near, by_sea.far, by_sea.second]
+        shapes = [f.shape for f in layout.foot + layout.trails] + [by_sea.near, by_sea.far, by_sea.second, layout.shore_walk]
         shapes += self.links_across(by_sea) + by_sea.down(layout.water, layout.beach) + layout.aisles
-        blocked = union([blocked, layout.beds.buffer(0.5), layout.seats.buffer(0.6)])
+        blocked = union([blocked, layout.beds.buffer(0.5), layout.seats.buffer(0.6), *(b.buffer(0.4) for b in basins())])
         foot = [part for s in shapes for part in lines(s.intersection(frame).difference(blocked))]
         base = [l.simplify(0.12) for l in kerb if l.length > 3] + [l.simplify(0.15) for l in foot if l.length > 2.5]
 

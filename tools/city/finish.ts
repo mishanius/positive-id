@@ -85,8 +85,8 @@ const marks = (to: SectionWriter, name: string, m: Marks): void => {
 }
 // how the real ground differs in colour from what the shader paints, in cells; the list may be missing
 if (fs.existsSync(`${from}/tint.json`)) {
-  const tint = JSON.parse(fs.readFileSync(`${from}/tint.json`, 'utf8')) as Record<'near' | 'far', { cell: number; x0: number; z0: number; n: number; rgb: number[] }>
-  for (const [to, t] of [[floor, tint.near], [ring, tint.far]] as const) { to.numbers('tint', [t.x0, t.z0, t.cell, t.n]); to.list('tint', Uint8Array.from(t.rgb), 3) }
+  const tint = JSON.parse(fs.readFileSync(`${from}/tint.json`, 'utf8')) as Record<'near' | 'far', { cell: number; x0: number; z0: number; n: number; rgb: number[]; scrub?: number[] }>
+  for (const [to, t] of [[floor, tint.near], [ring, tint.far]] as const) { to.numbers('tint', [t.x0, t.z0, t.cell, t.n]); to.list('tint', Uint8Array.from(t.rgb), 3); if (t.scrub) to.list('scrub', Uint8Array.from(t.scrub)) }
 }
 houses.numbers('sizes', LAYERS.map((k) => surfaces[k]?.size ?? 2))
 houses.mesh('plain', { position: { data: ground.plain.position, parts: 3, whole: false, step: GRID } }, ground.plain.index, [])

@@ -32,6 +32,8 @@ export async function plots(
   }
   for (const [x, z, h] of data.entrances) for (let s = 0; s < 7; s++) tread(x + Math.sin(h) * s, z + Math.cos(h) * s)
 
+  /** x, z, radius, a number by chance */
+  const shrubs: [number, number, number, number][] = []
   const blocks = new Map<number, Side[]>(), ends = new Map<string, number>(), at = (x: number, z: number): string => `${x.toFixed(1)},${z.toFixed(1)}`
   const keep = (side: Side): void => {
     const key = Math.floor(((side.ax + side.bx) / 2 + REACH) / 100) * 64 + Math.floor(((side.az + side.bz) / 2 + REACH) / 100), list = blocks.get(key)
@@ -40,7 +42,7 @@ export async function plots(
   }
   for (const [entry, g] of data.ground.entries()) {
     if (g.layer !== 'grass' && g.layer !== 'soil' && g.layer !== 'plaza') continue
-    const v = new Float32Array(bin, g.vertexByte, g.vertices * 3), ix = new Uint32Array(bin, g.indexByte, g.indices), seed = seeds(entry), once = new Map<number, number>(), area = new Map<number, number>(), inYard = new Map<number, number>()
+    const v = new Float32Array(bin, g.vertexByte, g.vertices * 3), ix = new Uint32Array(bin, g.indexByte, g.indices), seed = seeds(entry), once = new Map<number, number>(), area = new Map<number, number>(), inYard = new Map<number, number>(), inLot = new Map<number, number>(), border = new Map<number, number>()
     for (let t = 0; t < ix.length; t++) { const a = ix[t]!, b = ix[t - (t % 3) + ((t + 1) % 3)]!, key = Math.min(a, b) * 4e6 + Math.max(a, b); if (once.has(key)) once.set(key, -1); else once.set(key, t) }
     const sides: { ax: number; az: number; bx: number; bz: number; l: number; plot: number; out: number }[] = []
     for (let t = 0; t < ix.length; t += 3) { const [a, b, c] = [ix[t]! * 3, ix[t + 1]! * 3, ix[t + 2]! * 3], q = seed?.[ix[t]!] ?? 0; area.set(q, (area.get(q) ?? 0) + Math.abs((v[b]! - v[a]!) * (v[c + 2]! - v[a + 2]!) - (v[c]! - v[a]!) * (v[b + 2]! - v[a + 2]!)) / 2) }
@@ -50,12 +52,24 @@ export async function plots(
       if (l < 0.25 || Math.max(Math.abs(ax), Math.abs(az), Math.abs(bx), Math.abs(bz)) > REACH - 2) continue
       // the triangles look up, so the garden lies to the left and the street to the right
       const nx = -(bz - az) / l, nz = (bx - ax) / l, out = layerAt((ax + bx) / 2 + nx * 0.8, (az + bz) / 2 + nz * 0.8)
+      border.set(plot, (border.get(plot) ?? 0) + l); if (out === LAYER.parking || out === LAYER.asphalt) inLot.set(plot, (inLot.get(plot) ?? 0) + l)
       if (out === LAYER.plaza) inYard.set(plot, (inYard.get(plot) ?? 0) + l); else inYard.set(plot, (inYard.get(plot) ?? 0) - 3 * l)
-      if (out === LAYER.pavement || (out === LAYER.plaza && g.layer === 'grass')) sides.push({ ax, az, bx, bz, l, plot, out })
+      if (out === LAYER.pavement || ((out === LAYER.plaza || out === LAYER.parking || out === LAYER.asphalt) && g.layer === 'grass')) sides.push({ ax, az, bx, bz, l, plot, out })
+    }
+    // shrubs in the beds: on the same pieces that the ground paints as beds (tools/city/ground.ts)
+    const island = (plot: number): boolean => area.get(plot)! < 60 && (inLot.get(plot) ?? 0) > 0.5 * border.get(plot)!, bed = (plot: number): boolean => island(plot) || (area.get(plot)! < 150 && inYard.get(plot)! > 0)
+    if (g.layer === 'grass') for (let t = 0; t < ix.length; t += 3) {
+      const plot = seed?.[ix[t]!] ?? 0
+      if (!border.has(plot) || !bed(plot)) continue
+      const [a, b, c] = [ix[t]! * 3, ix[t + 1]! * 3, ix[t + 2]! * 3], size = Math.abs((v[b]! - v[a]!) * (v[c + 2]! - v[a + 2]!) - (v[c]! - v[a]!) * (v[b + 2]! - v[a + 2]!)) / 2, h0 = hash(Math.round(v[a]! * 10), Math.round(v[a + 2]! * 10) + t)
+      for (let i = 0, many = Math.floor(size / 2.1 + part(h0, 3)); i < many && i < 24; i++) {
+        const h = hash(h0, i), p = Math.sqrt(part(h, 0)), q = part(h, 1), x = v[a]! * (1 - p) + v[b]! * p * (1 - q) + v[c]! * p * q, z = v[a + 2]! * (1 - p) + v[b + 2]! * p * (1 - q) + v[c + 2]! * p * q
+        shrubs.push([x, z, 0.3 + 0.32 * part(h, 2), h])
+      }
     }
     for (const s of sides) {
       // a piece of green with paving all round it is a planted bed
-      if (s.out === LAYER.plaza) { if (inYard.get(s.plot)! > 0 && area.get(s.plot)! < 400) keep({ ...s, seen: undefined, bed: true }); continue }
+      if (s.out !== LAYER.pavement) { if (s.out === LAYER.plaza ? inYard.get(s.plot)! > 0 && area.get(s.plot)! < 400 : island(s.plot)) keep({ ...s, seen: undefined, bed: true }); continue }
       const k = Math.ceil(s.l / 5), dx = (s.bx - s.ax) / k, dz = (s.bz - s.az) / k, free = Array.from({ length: k }, (_, i) => {
         for (let q = 0; q <= 1; q += 0.12) if (treads(s.ax + dx * (i + q), s.az + dz * (i + q))) return null
         const e = seen(s.ax + dx * (i + 0.5), s.az + dz * (i + 0.5))
@@ -74,6 +88,7 @@ export async function plots(
     }
   }
 
+  const green = new Map<number, [number, number, number, number][]>(); for (const q of shrubs) { const key = Math.floor((q[0] + REACH) / 100) * 64 + Math.floor((q[1] + REACH) / 100), list = green.get(key); if (list) list.push(q); else green.set(key, [q]) }
   const ranges: Range[] = [], PAINT: RGB[] = [[0.82, 0.79, 0.71], [0.76, 0.7, 0.6], [0.72, 0.71, 0.68], [0.8, 0.72, 0.6]], FENCE: RGB[] = [[0.2, 0.3, 0.24], [0.16, 0.17, 0.18], [0.62, 0.62, 0.6]]
   for (const sides of blocks.values()) {
     for (const s of sides) {
@@ -100,6 +115,18 @@ export async function plots(
       w.paint(what === 'stone wall' ? MAT.stone : MAT.plaster, what === 'stone wall' ? (s.seen ? [0.72, 0.66, 0.54] : PAINT[(h >>> 24) & 3]!) : s.seen ? [0.86, 0.84, 0.79] : PAINT[(h >>> 24) & 3]!, 0, s.plot); bar(-wide, 0, 0, high)
       w.paint(MAT.coping, [0.8, 0.78, 0.72], 0, s.plot); w.dirt = 0.4; f.front(-0.01, high - 0.05, s.l + 0.01, high + 0.03, 0.025); f.top(-0.01, s.l + 0.01, -wide - 0.025, 0.025, high + 0.03)
       if (s.seen?.hedge) { w.paint(MAT.plant, [0.25, 0.33, 0.17], 0, s.plot); w.dirt = 0.4; bar(-wide - 0.75, -wide + 0.08, high * 0.6, high + 0.35 + 0.4 * part(h, 3)) }
+    }
+    ranges.push(w.piece())
+  }
+  for (const list of green.values()) {
+    w.calm()
+    for (const [x, z, r, h] of list) {
+      // a low round shrub: two rings of five corners and a top
+      const high = r * (1.1 + 0.6 * part(h, 3)), turn = part(h, 2) * 6.28, tone = 0.8 + 0.5 * part(h, 1), o = w.count
+      w.paint(MAT.plant, [0.24 * tone, 0.33 * tone, 0.16 * tone], 0, h & 0xffff)
+      for (const [k, y, out, up] of [[1, 0.1, 0.9, 0.4], [0.74, 0.1 + high * 0.72, 0.6, 0.8]] as const) for (let i = 0; i < 5; i++) { const t = turn + (i * 2 * Math.PI) / 5, c = Math.cos(t), e = Math.sin(t); w.add(x + c * r * k, y, z + e * r * k, c * out, up, e * out, i, k) }
+      w.add(x, 0.1 + high, z, 0, 1, 0, 0, 0)
+      for (let i = 0; i < 5; i++) { const j = (i + 1) % 5; w.tri(o + i, o + 5 + i, o + j); w.tri(o + j, o + 5 + i, o + 5 + j); w.tri(o + 5 + i, o + 10, o + 5 + j) }
     }
     ranges.push(w.piece())
   }

@@ -53,7 +53,7 @@ def body(avatar, level=0):
 def pose(gender, name, f):
     """turn and place of every bone at the (broken) picture f of a movement"""
     c = D['clips'][name]
-    keys, n, first = c['keys'], c['frames'], c['rows'].get(gender, c['rows']['m'])
+    keys, n, first = c['keys'].get(gender, c['keys']['m']), c['frames'], c['rows'].get(gender, c['rows']['m'])
     f = f % n if c['loop'] else min(max(f, 0), n)
     k = np.searchsorted(keys, f, 'right') - 1
     end = k + 1 == len(keys)
@@ -127,7 +127,7 @@ def main():
     feel = {g: moves.feelers(rests[g], [c['source'] for c in moves.cast(g)]) for g in rests}
     print('movement        moments  speed   slide cm (women, men)   lowest point cm          off the recording mm: worst, usual, trembling')
     for name, c in D['clips'].items():
-        line, a, b = '%-15s %3d/%3d   %5.2f' % (name, len(c['keys']), c['frames'], c['speed']), '', ''
+        line, a, b = '%-15s %3d/%3d   %5.2f' % (name, len(c['keys']['m']), c['frames'], c['speed']), '', ''
         for g in 'fm':
             if g == 'f' and name in MEN_ONLY:
                 a, b = a + ' ' * 7, b + ' ' * 13
@@ -145,7 +145,8 @@ def main():
                 need(name in ('run', 'runRifle') or min(low) < 1.5, f'{name} {g}: hovers {min(low):.1f} cm')
         worst, usual, shake = against(name, [(*moves.moments(made[g][name]), feel[g]) for g in 'fm' if g == 'm' or name not in MEN_ONLY])
         need(worst < 25 and usual < 1.6, f'{name}: {worst:.0f} mm off the recording')
-        need(shake < 2.5 or name == 'fall', f'{name}: trembles by {shake:.1f} mm')
+        # half a dot of the closest picture
+        need(shake < 2.65 or name == 'fall', f'{name}: trembles by {shake:.1f} mm')
         print(line, '%-22s' % a, '%-26s' % b, '%5.0f %5.1f %5.1f' % (worst, usual, shake))
 
     a, rifle, faces = corners(D['carried']['rifle']['strips'], -1.25)

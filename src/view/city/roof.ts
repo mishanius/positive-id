@@ -132,9 +132,9 @@ function flatPlan(d: Design): RoofPlan {
   const straight = (): number => -axis + (Math.PI / 2) * r.int(4)
   if (hall(b) && !tall && d.area > 220) {
     // every shop has its own machines, in a row over it, with a duct beside them; and light from above for what lies deep inside
-    const n = d.sections, lit = r.chance(0.4), place = (u: number, v: number): [number, number] => [box.x + ax * u - az * v, box.z + az * u + ax * v]
-    for (let i = 0; i < n; i++) {
-      const mid = -box.a + (2 * box.a * (i + 0.5)) / n, half = box.a / n, v = r.range(-0.55, 0.55) * box.b, many = 1 + r.int(Math.min(5, 1 + Math.round(d.area / n / 70)))
+    const n = d.sections, lit = d.area > 5000 || r.chance(0.4), rows = Math.min(6, Math.max(1, Math.round((2 * box.b) / 14))), place = (u: number, v: number): [number, number] => [box.x + ax * u - az * v, box.z + az * u + ax * v]
+    for (let i = 0; i < n; i++) for (let row = 0; row < rows; row++) {
+      const mid = -box.a + (2 * box.a * (i + 0.5)) / n, half = box.a / n, v = rows === 1 ? r.range(-0.55, 0.55) * box.b : -box.b + (2 * box.b * (row + r.range(0.3, 0.7))) / rows, many = 1 + r.int(Math.min(5, 1 + Math.round(d.area / n / rows / 70)))
       for (let k = 0; k < many; k++) { const [x, z] = place(mid + (k - (many - 1) / 2) * 1.75 + r.range(-0.1, 0.1), v); if (free(x, z, 0.72)) put('ac_unit_big', x, z, -axis + (r.chance(0.5) ? Math.PI : 0), 0.72, r.range(0.9, 1.25)) }
       for (const light of [false, lit]) {
         if (light ? r.chance(0.25) : !r.chance(0.55)) continue

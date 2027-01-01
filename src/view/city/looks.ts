@@ -15,12 +15,12 @@ export interface Look {
   shutters?: number
   ground?: 'wall' | 'lobby' | 'shops' | 'flats' | 'columns'
   /** something special: round arches along the street or on every floor; the towers of towers.ts; ribs of stone; balconies only to the east and west */
-  front?: 'arcade' | 'arches' | 'glass' | 'turn' | 'waves' | 'steps' | 'lean' | 'ribs' | 'sides'
+  front?: 'arcade' | 'arches' | 'glass' | 'turn' | 'waves' | 'steps' | 'lean' | 'level' | 'round' | 'ribs' | 'sides'
 }
 export const LOOK_BYTES = 20
 /** 0 is always: nobody knows */
 const WORDS = {
-  balconies: ['', 'none', 'full', 'middle', 'sides'], rail: ['', 'glass', 'solid', 'bars'], closed: ['', 'none', 'some', 'most'], frames: ['', 'white', 'brown', 'dark', 'silver'], ground: ['', 'wall', 'lobby', 'shops', 'flats', 'columns'], front: ['', 'arcade', 'arches', 'glass', 'turn', 'waves', 'steps', 'lean', 'ribs', 'sides'],
+  balconies: ['', 'none', 'full', 'middle', 'sides'], rail: ['', 'glass', 'solid', 'bars'], closed: ['', 'none', 'some', 'most'], frames: ['', 'white', 'brown', 'dark', 'silver'], ground: ['', 'wall', 'lobby', 'shops', 'flats', 'columns'], front: ['', 'arcade', 'arches', 'glass', 'turn', 'waves', 'steps', 'lean', 'level', 'round', 'ribs', 'sides'],
 } as const
 
 export function writeLook(l: Look, out: Uint8Array, at: number): void {

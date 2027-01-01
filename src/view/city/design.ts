@@ -110,7 +110,7 @@ export function shutterTone(s: Style, h: number): number {
 }
 
 const WALL: RGB[] = [lin(0.64, 0.62, 0.56), lin(0.58, 0.52, 0.405), lin(0.47, 0.39, 0.28), lin(0.45, 0.45, 0.43), lin(0.5, 0.44, 0.34), lin(0.62, 0.61, 0.57), lin(0.56, 0.445, 0.345), lin(0.3, 0.29, 0.27)]
-const STONE: RGB[] = [lin(0.5, 0.43, 0.32), lin(0.46, 0.38, 0.27), lin(0.55, 0.5, 0.4), lin(0.44, 0.38, 0.29)]
+const STONE: RGB[] = [lin(0.61, 0.55, 0.45), lin(0.55, 0.48, 0.38), lin(0.66, 0.62, 0.53), lin(0.54, 0.49, 0.41)]
 const BAND = lin(0.24, 0.24, 0.25)
 
 /** window frames, by what the survey calls them */
@@ -151,9 +151,11 @@ export function makeStyle(b: Building, r: Rand, own: Rand, look: Look): Style {
     balcony: tall ? r.range(1.6, 2.05) : r.range(1.35, 1.8),
     ground: look.ground ? ({ wall: 'solid', lobby: 'flats', shops: 'shops', flats: 'flats', columns: 'open' } as const)[look.ground] : b.kind === 'commercial' ? 'shops' : tall ? 'solid' : b.kind === 'slab' && floor < 0.1 ? 'open' : 'flats',
     deck, top: look.roof ?? (b.roof === 'tiled' ? own.pick(CLAY) : shade(ROOFS[deck]!, deck === 1 && own.chance(0.16) ? 0.52 : own.range(0.8, 1.13))),
-    mixed, closed: look.closed ? CLOSED[look.closed] : mixed ? 0.45 : 0.04, grime: b.kind === 'tower' ? own.range(0.15, 0.5) : own.range(0.3, 1),
+    mixed, closed: look.closed ? CLOSED[look.closed] : mixed ? 0.45 : 0.04, grime: age(b, own),
   }
 }
+/** 0.1 just painted .. 1 untouched for thirty years: a few are new, most are somewhere in between; towers are younger and washed */
+const age = (b: Building, own: Rand): number => (b.kind === 'tower' ? own.range(0.12, 0.55) : own.chance(0.22) ? own.range(0.1, 0.3) : own.range(0.4, 1))
 /**
  * What the shaders have to know about a house beside its colours, in eight bits: how dirty it is (0..3), the colour of its shutters (0..5), whether
  * flats have changed their own things and most balconies are closed, dark window frames.
@@ -171,7 +173,7 @@ export function makeDesign(b: Building, index: number, site: Site): Design {
   const plan = site.plan(index), r = new Rand(plan), outline = clean(b.p)
   const own = hash(index, Math.floor(b.seed * 1e6)), look = site.look(index), style = makeStyle(b, r, new Rand(own), look)
   const rise = Math.min(5.5, Math.max(2.7, (b.h - 1) / Math.max(1, b.floors))), base = 0.15, deck = base + rise * b.floors
-  let tower = towerOf(look.front, outline, base, rise, b.floors)
+  let tower = towerOf(look.front, outline, base, rise, b.floors, style.wall)
   const p = tower ? tower.top : outline, n = p.length
   const area = signedArea(p)
 

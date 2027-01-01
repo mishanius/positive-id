@@ -102,7 +102,8 @@ Colour families of `Building.colour`, linear: 0 white 0.66 0.64 0.58 · 1 cream 
 - Steel bollards at corners, a few stretches of steel railing at the kerb (four of tubes in blue or red, the others plain bars), groups of two to four big green bins every 60 to 80 m, lamps on one side only, thin cables between old houses, yard walls, hedges cut flat.
 - **Crossings** have wide white bars and a strip of studded pavers on both sides, at the roundabouts by the marina on a red-brown ground. They are at roundabouts, at traffic lights and in front of schools and shops; side streets have
   none, people cross there at the corner. Bars are painted only where somebody has seen them in the street, where the open map names a crossing, and at roundabouts and lights.
-- **Roundabouts:** each one is different: a bed of red and pink flowers, bare sandy soil, four small olive trees, one broad tree, six palms.
+- **Roundabouts** have no lawn today: bare sandy soil with dry scrub, with six date palms or five fan palms, one is paved in a spiral of light grey and white; only the round square of the sails is watered. Of the strips between two
+  carriageways a third has a thin pale lawn (the boulevard along the coast), a fifth is bare reddish soil, the others are grey, paved or dry.
 
 ## 5. Green, sand and sea
 
@@ -126,7 +127,10 @@ Colour families of `Building.colour`, linear: 0 white 0.66 0.64 0.58 · 1 cream 
 | Towers by the marina | x -520 to -250, z 180 to 610 | 10 and 22 floors with low row houses between them |
 | Centre | x 60 to 400, z 420 to 680 | towers of 14 to 41 floors, two malls; a round hall and squares at -87, 617 |
 
-Eight roundabouts and the round square of the sails (see landmarks.md); the boulevard along the coast runs from north to south through the middle, a second one from the centre to the east.
+**On the horizon in the north:** the harbour with 18 orange-red gantry cranes of 60 m (2.6 to 4 km from the middle), behind it the chimneys of the power station, three of 150 m side by side (5 km), a lighthouse and two white round
+tanks on a hill (1.8 km), and north-west of it eight cargo ships at anchor, 2.7 to 6.3 km out.
+
+Seven roundabouts and the round square of the sails (see landmarks.md); the boulevard along the coast runs from north to south through the middle, a second one from the centre to the east.
 
 **How high the houses are** (floors: one in ten is lower than the first number, half lower than the second, one in ten higher than the third): villas 2 · 3 · 7; eastern blocks 3 · 5 · 10; middle and south-east 4 · 7 · 11; towers
 by the marina 3 · 3 · 10 and five of 22; centre 3 · 10 · 17 and three of 40 and 41; two single towers of 20 and 24 in the north-east.
@@ -153,5 +157,5 @@ from the beach to the houses, and streets to the sea go down 3 to 5 m in every 1
   A **landmark** is a prop, too (`amphitheatre`, `culture_hall` …); the house that it draws has `own: true` and stays in the list as walls.
 - `trees`: `scale` (0.4 to 1.9) is the real width of the crown divided by the width of the model: ficus 7.2 m, broadleaf 6.2, date palm 7.4, Washington palm 3.5, olive 4.6, cypress 2.4, bush 1.84, eucalyptus 7, sycamore 9,
   pine 6, bougainvillea 2.6. The sixth number is the colour of the crown in the sun, 0xRRGGBB with 32 steps a channel, 0 where nobody has measured it (palms and hedges set by rule).
-- `parking`: the order says what is filled first: whole rows and stretches of street, around the square the nearest ones; a few free places of every row come last. A fourth number 1: a bus stands there.
+- `parking`: the order says what is filled first: in the square every street with as many cars as in reality (1,800 places are taken at the start), then whole rows in the car parks; around the square the nearest ones; free places come last. A fourth number 1: a bus stands there.
 - `areas` has one `market`: an open square between the shops of the centre (290, 487) with stalls under sunshades.

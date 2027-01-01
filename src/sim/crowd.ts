@@ -6,6 +6,9 @@ import type { Walks } from './walks.ts'
 import type { World } from './world.ts'
 
 export const CLIP = Object.fromEntries(CLIPS.map((name, i) => [name, i])) as Record<Clip, number>
+const STANDS = [CLIP.idle, CLIP.idle2, CLIP.idleShift, CLIP.idlePockets, CLIP.idleFolded]
+/** the two with grey hair (public/people/people.json), and the speed under which somebody walks like an old man, m/s */
+const OLD = new Set([4, 7]), SLOW = 0.85
 export const PROP = Object.fromEntries(CARRIED.map((name, i) => [name, i])) as Record<(typeof CARRIED)[number], number>
 
 /** What a person is busy with. The last line belongs to armed men. */
@@ -51,6 +54,8 @@ export interface Person {
   goal: number; goalIndex: number
   /** the busy place he belongs to, -1: none */
   home: number
+  /** how many stand in the circle of a talk; his place in it is goalIndex; and whether it is his turn */
+  circle: number; speaks: boolean
   /** he lives in the streets around the square; and he is so far from where the player looks that every fourth step is enough */
   outer: boolean; slow: boolean
   /** walks beside this person */
@@ -139,8 +144,10 @@ export class Crowd {
       armed, alive: true, visible: true, clip: CLIP.idle, phase: rng.range(0, 5),
       tx: x, tz: z, want: 0, face: NaN, way: 0, pace: 0, sx: 0, sz: 0, floor: 0, wall: true, comfort: armed ? rng.range(1.18, 1.4) : clamp(1.32 + (rng.next() + rng.next() + rng.next() - 1.5) * 0.36, 1, 1.6), side: rng.range(0.25, 0.75),
       path: [], leg: 0, end: false, endX: 0, endZ: 0, ax: x, az: z, bx: x, bz: z, kind: 0, zebra: -1, crossing: false, waited: 0, road: false,
-      doing: 'stand', until: 0, goal: 0, goalIndex: -1, home: -1, outer: false, slow: false, mate: -1, car: -1, place: -1, stuck: 0, rested: 0,
+      doing: 'stand', until: 0, goal: 0, goalIndex: -1, home: -1, circle: 1, speaks: false, outer: false, slow: false, mate: -1, car: -1, place: -1, stuck: 0, rested: 0,
     }
+    // half of those with grey hair take their time
+    if (!armed && OLD.has(p.avatar) && p.seed < 0.5) p.comfort = 0.62 + p.seed * 0.36
     this.list.push(p)
     return p
   }
@@ -236,7 +243,8 @@ export class Crowd {
       p.want = len - along < 0.55 ? 0 : 0.6
       const e = walks.edges[edge], far = walks.other(edge, p.path[p.leg])
       if (e) p.face = Math.atan2(walks.x[far] - p.x, walks.z[far] - p.z)
-    } else p.want = p.crossing ? Math.max(pace, 1.3) * 1.08 : pace
+    } else if (p.comfort < SLOW && pace < 2) p.want = Math.min(p.crossing ? pace * 1.2 : pace, p.comfort * 1.2) // who is slow does not hurry, over a street or to his companion; only fear makes him run
+    else p.want = p.crossing ? Math.max(pace, 1.3) * 1.08 : pace
     // a point a little ahead on the way, to the right of its middle: corners become round by themselves
     const final = p.leg === legs - 1, ahead = stop ? len : Math.min(len, Math.max(along, -1) + 2.1), k = len > 0 ? 1 / len : 0
     const right = p.side * (final && p.end ? clamp((len - ahead) / 3, 0, 1) : 1) * (p.kind === 3 ? 2.2 : 1)
@@ -351,15 +359,18 @@ export class Crowd {
 
   /** What he carries does not matter here: the renderer knows how one walks with an umbrella or a broom. */
   animate(p: Person, dt: number): void {
-    const walking = p.speed > (p.clip === CLIP.idle ? 0.35 : 0.22), running = p.speed > 2.1
+    // out of any standing movement it takes a little more to start walking, or people tremble between the two
+    const walking = p.speed > (this.sizes.clips[p.clip].speed === 0 ? 0.35 : 0.22), running = p.speed > 2.1
     let clip: number
     if (p.armed) clip = running ? CLIP.runRifle : walking ? CLIP.walkRifle : p.doing === 'aim' ? CLIP.aimRifle : CLIP.idleRifle
     else if (running) clip = CLIP.run
-    else if (walking) clip = p.comfort < 1.14 ? CLIP.walk2 : CLIP.walk // the slow walk for slow people, so that feet do not hurry
+    else if (walking) clip = p.comfort < SLOW && OLD.has(p.avatar) && p.speed < 1.05 ? CLIP.walkOld : p.comfort < 1.14 ? CLIP.walk2 : CLIP.walk // the slow walk for slow people, so that feet do not hurry
     else if (p.doing === 'sit') clip = CLIP.sit
     else if (p.doing === 'phone') clip = CLIP.phone
-    else if (p.doing === 'talk') clip = Math.sin(p.phase * 0.9 + p.id * 2.1) > -0.35 ? CLIP.talk : CLIP.idle
-    else clip = p.seed < 0.5 ? CLIP.idle : CLIP.idle2
+    // one speaks, with one hand or with both, and the others listen
+    else if (p.doing === 'talk') clip = p.speaks ? (Math.floor(p.phase / 16 + p.seed * 9) % 2 ? CLIP.talk : CLIP.talkHands) : Math.floor(p.phase / 14 + p.seed * 9) % 4 ? CLIP.listen : CLIP.idleFolded
+    // everybody stands in his own way, and half a minute later in another one
+    else clip = STANDS[Math.floor(p.phase / 30 + p.seed * 991) % STANDS.length]
     this.play(p, clip, dt)
   }
 

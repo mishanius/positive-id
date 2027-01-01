@@ -151,19 +151,19 @@ def bus_stop(s, l):
 
 
 def recycling_bin(s, l):
-    w, d = .68, .5; g = GREEN; y0, y1 = .2, 1.12
+    w, d = .68, .5; g = OWN; y0, y1 = .2, 1.12
     lo = [(-w * .88, y0, -d * .86), (w * .88, y0, -d * .86), (w * .88, y0, d * .86), (-w * .88, y0, d * .86)]; hi = [(-w, y1, -d), (w, y1, -d), (w, y1, d), (-w, y1, d)]
     for i, j in ((1, 0), (2, 1), (3, 2), (0, 3)): s.quad(lo[i], lo[j], hi[j], hi[i], 'plastic', g)
     a = np.linspace(0, math.pi, 7 if l == 0 else 4); arc = [(-math.cos(t) * (d + .04), y1 + .04 + math.sin(t) * .2) for t in a]
-    for (z0, h0), (z1, h1) in zip(arc, arc[1:]): s.quad((-w - .03, h1, z1), (-w - .03, h0, z0), (w + .03, h0, z0), (w + .03, h1, z1), 'plastic', tuple(v * 1.12 for v in g), 1)
+    for (z0, h0), (z1, h1) in zip(arc, arc[1:]): s.quad((-w - .03, h1, z1), (-w - .03, h0, z0), (w + .03, h0, z0), (w + .03, h1, z1), 'plastic', SECOND, 1)
     for x, e in ((-w - .03, -1), (w + .03, 1)):
-        p = [(x, y1 - .03, -d - .04)] + [(x, h, z) for z, h in arc] + [(x, y1 - .03, d + .04)]; t = [[0, i, i + 1] if e < 0 else [0, i + 1, i] for i in range(1, len(p) - 1)]; s.add(p, [(e, 0, 0)] * len(p), np.array(p)[:, [2, 1]], 'plastic', g, [q[::-1] for q in t] if e > 0 else [q[::-1] for q in t], 1)
+        p = [(x, y1 - .03, -d - .04)] + [(x, h, z) for z, h in arc] + [(x, y1 - .03, d + .04)]; t = [[0, i, i + 1] if e < 0 else [0, i + 1, i] for i in range(1, len(p) - 1)]; s.add(p, [(e, 0, 0)] * len(p), np.array(p)[:, [2, 1]], 'plastic', SECOND, [q[::-1] for q in t] if e > 0 else [q[::-1] for q in t], 1)
     if l == 0:
-        s.box((-w - .05, y1 - .05, -d - .04), (w + .05, y1 + .03, d + .05), 'plastic', tuple(v * .85 for v in g), shade=1)
+        s.box((-w - .05, y1 - .05, -d - .04), (w + .05, y1 + .03, d + .05), 'plastic', SECOND, shade=.85)
         for x in (-.5, .5):
             for z in (-.33, .33): s.tube([(x - .03, .1, z), (x + .03, .1, z)], .1, 8, 'rubber', (1, 1, 1)); s.box((x - .04, .1, z - .05), (x + .04, .22, z + .05), 'zinc')
         for x in (-w - .1, w): s.tube([(x, .95, 0), (x + .1, .95, 0)], .03, 6, 'zinc', shade=1)
-        for x in (-.35, 0, .35): s.box((x - .03, .3, d * .9), (x + .03, 1.0, d * .97), 'plastic', tuple(v * .8 for v in g), ('x', -.07), (0, .6, d * .93), skip='z')
+        for x in (-.35, 0, .35): s.box((x - .03, .3, d * .9), (x + .03, 1.0, d * .97), 'plastic', g, ('x', -.07), (0, .6, d * .93), skip='z', shade=.75)
 
 
 def litter_bin(s, l):
@@ -219,16 +219,34 @@ def playground(s, l):
             s.box((x - .25, .46, -1.62), (x + .25, .5, -1.4), 'rubber', shade=1)
 
 
+def table(s, l):
+    """a round table of a café and four chairs, not quite in line"""
+    s.turned([(.4, .71), (.4, .75), (.01, .75)], 12 if l == 0 else 6, 'plastic', (.86, .84, .78), shade=1); s.turned([(.24, 0), (.24, .03), (.04, .06)], 8 if l == 0 else 4, 'paint', BLACK, shade=1)
+    if l: return
+    for k in range(4):
+        a = k * math.pi / 2 + s.r.uniform(-.35, .35); r = s.r.uniform(.62, .8); at = np.array([math.sin(a) * r, 0, math.cos(a) * r]); turn = lambda p: rotate(np.asarray(p, float), 'y', a) + at
+        def slab(lo, hi, tint, shade):
+            x0, y0, z0 = lo; x1, y1, z1 = hi
+            for q in (((x0, y1, z1), (x1, y1, z1), (x1, y1, z0), (x0, y1, z0)), ((x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1)), ((x1, y0, z0), (x0, y0, z0), (x0, y1, z0), (x1, y1, z0)), ((x1, y0, z1), (x1, y0, z0), (x1, y1, z0), (x1, y1, z1)), ((x0, y0, z0), (x0, y0, z1), (x0, y1, z1), (x0, y1, z0))): s.quad(*turn(q), 'plastic', tint, shade)
+        slab((-.21, .42, -.21), (.21, .46, .21), SECOND, 1); slab((-.21, .46, .18), (.21, .86, .22), SECOND, 1)
+        for x in (-.19, .17):
+            for z in (-.19, .17): slab((x, 0, z), (x + .025, .42, z + .025), BLACK, .8)
+
+
 def beach_umbrella(s, l):
-    n = 8; top, edge, r = 2.35, 1.95, 1.25; c = [(math.sin(2 * math.pi * i / n) * r, edge, math.cos(2 * math.pi * i / n) * r) for i in range(n + 1)]; s.tube([(0, 0, 0), (0, top + .12, 0)], .022, 5 if l == 0 else 3, 'paint', WHITE, cap=False)
+    """an umbrella over a table: one colour all round, the cloth sags a little between the ribs"""
+    n, top, edge, r = 8, 2.62, 2.16, 1.42; c = [np.array([math.sin(2 * math.pi * i / n) * r, edge, math.cos(2 * math.pi * i / n) * r]) for i in range(n + 1)]; t = np.array([0, top, 0.]); s.tube([(0, 0, 0), (0, top + .1, 0)], .024, 5 if l == 0 else 3, 'wood', (1, .9, .8), cap=False, shade=1)
     for i in range(n):
-        a, b = np.array(c[i]), np.array(c[i + 1]); t = np.array([0, top, 0.]); m = (a + b) / 2 * (.97, 1, .97) + (0, .02, 0); q = np.cross(b - a, t - a); q /= np.linalg.norm(q); tint = OWN if i % 2 else (.95, .94, .9)
-        s.add([a, b, t], [q] * 3, [(0, 1), (.9, 1), (.45, 0)], 'cloth', tint, [[0, 1, 2]], 1)
-        if l == 0: s.add([a, b, t], [-q] * 3, [(0, 1), (.9, 1), (.45, 0)], 'cloth', tint, [[0, 2, 1]], .8); s.quad(a - (0, .13, 0), b - (0, .13, 0), b, a, 'cloth', tint, .9, True)
-    if l == 0:
-        s.box((.55, .015, -.75), (1.25, .035, .95), 'cloth', SECOND, shade=1, skip='y'); s.box((-1.15, .2, -.5), (-.6, .24, .6), 'cloth', (.85, .84, .8)); s.box((-1.15, .2, -.9), (-.6, .24, -.48), 'cloth', (.85, .84, .8), ('x', .9), (0, .22, -.48))
-        for x in (-1.13, -.62):
-            for z in (-.4, .5): s.box((x - .015, 0, z - .015), (x + .015, .2, z + .015), 'paint', WHITE)
+        a, b = c[i], c[i + 1]; m = (a + b) / 2 * (.96, 1, .96) + (0, .03, 0); shade = (1, .94)[i % 2]
+        for p0, p1 in ((a, m), (m, b)) if l == 0 else ((a, b),):
+            q = np.cross(p1 - p0, t - p0); q /= np.linalg.norm(q); s.add([p0, p1, t], [q] * 3, [(0, 1.3), (.5, 1.3), (.25, 0)], 'cloth', OWN, [[0, 1, 2]], shade)
+            if l == 0: s.add([p0, p1, t], [-q] * 3, [(0, 1.3), (.5, 1.3), (.25, 0)], 'cloth', OWN, [[0, 2, 1]], .75); s.quad(p0 - (0, .17, 0), p1 - (0, .17, 0), p1, p0, 'cloth', OWN, .9, True)
+    if l == 0: s.turned([(.34, top - .05), (.01, top + .1)], 8, 'cloth', OWN, shade=.9)
+    table(s, l)
+
+
+def umbrella_closed(s, l):
+    k = 8 if l == 0 else 4; s.tube([(0, 0, 0), (0, 2.72, 0)], .024, 5 if l == 0 else 3, 'wood', (1, .9, .8), cap=False, shade=1); s.turned([(.17, 1.25), (.13, 1.7), (.15, 2.1), (.03, 2.66)], k, 'cloth', OWN, shade=.9); table(s, l)
 
 
 def sign_post(s, l):
@@ -292,10 +310,12 @@ def heater(s, l, n=1):
         prof = [(-h, 0), (-h, r * .72), (-h + .05, r), (h - .05, r), (h, r * .72), (h, 0)] if l == 0 else [(-h, 0), (-h, r), (h, r), (h, 0)]; a = np.linspace(0, 2 * math.pi, k + 1)
         for (x0, r0), (x1, r1) in zip(prof, prof[1:]):
             m = np.array([r0 - r1, x1 - x0]); m = m / max(np.linalg.norm(m), 1e-9); p = np.concatenate([np.stack([np.full(k + 1, x0) + cx, y + r0 * np.cos(a), z + r0 * np.sin(a)], 1), np.stack([np.full(k + 1, x1) + cx, y + r1 * np.cos(a), z + r1 * np.sin(a)], 1)]); nn = np.tile(np.stack([np.full(k + 1, m[0]), m[1] * np.cos(a), m[1] * np.sin(a)], 1), (2, 1)); v = k + 1
-            s.add(p, nn, np.concatenate([np.column_stack([np.zeros(v) + x0, a * .28]), np.column_stack([np.zeros(v) + x1, a * .28])]) if abs(m[1]) > .3 else p[:, [1, 2]], 'paint', WHITE, [[j, j + 1, v + j + 1] for j in range(k) if r0 > 0] + [[j, v + j + 1, v + j] for j in range(k) if r1 > 0], np.clip(.75 + .35 * nn[:, 1], .5, 1))
+            s.add(p, nn, np.concatenate([np.column_stack([np.zeros(v) + x0, a * .28]), np.column_stack([np.zeros(v) + x1, a * .28])]) if abs(m[1]) > .3 else p[:, [1, 2]], 'paint', OWN, [[j, j + 1, v + j + 1] for j in range(k) if r0 > 0] + [[j, v + j + 1, v + j] for j in range(k) if r1 > 0], np.clip(.75 + .35 * nn[:, 1], .5, 1))
         if l == 0:
             for x in (cx - .5, cx + .5): s.box((x - .02, 0, z - .1), (x + .02, y - r + .03, z - .06), 'zinc'); s.box((x - .02, 0, z + .3), (x + .02, y - r * .8, z + .34), 'zinc'); s.box((x - .02, y - r - .02, z - .3), (x + .02, y - r + .02, z + .36), 'zinc'); s.tube([(x, .05, low[2] - .05), (x, top[1] - .02, top[2] + .02)], .02, 4, 'zinc', cap=False)
             s.tube([(cx + .74, y, z), (cx + .84, y - .05, z), (cx + .84, .12, z + .1), (cx + .84, .06, z - .9)], .022, 5, 'rubber', (2.5, 2.5, 2.5), cap=False); s.tube([(cx - .74, y + .1, z), (cx - .9, y - .1, z + .2), tuple(np.array([cx - .9, 0, 0]) + top - (0, .02, 0))], .02, 5, 'zinc', cap=False); s.tube([(cx - .3, y + r - .02, z), (cx - .3, y + r + .08, z)], .03, 6, 'zinc')
+    if l == 0:
+        for e, x in ((-1, .5), (1, .62)): s.tube([(x * total / 2, top[1] + .1, top[2] - .45), (x * total / 2, .05, top[2] - .62), (x * total / 2 + .15 * e, .04, top[2] - 1.7)], .022, 4, 'rubber', (1, 1, 1), cap=False, shade=1)
 
 
 def ac_unit(s, l):
@@ -321,7 +341,7 @@ def water_tank(s, l):
 
 def dish(s, l):
     n, m = (14, 3) if l == 0 else (7, 1); r = .45; el = math.radians(48); a = np.linspace(0, 2 * math.pi, n + 1); rr = np.linspace(0, r, m + 1); d = .32 * rr ** 2 / r; p = np.stack([rr[:, None] * np.cos(a)[None], rr[:, None] * np.sin(a)[None], np.tile(d[:, None], (1, n + 1))], 2); nn = np.stack([-rr[:, None] * .64 / r * np.cos(a)[None], -rr[:, None] * .64 / r * np.sin(a)[None], np.ones((m + 1, n + 1))], 2); f = lambda v: rotate(v, 'x', -el); c = np.array([0, 1.05, .06]); w = n + 1
-    t = [[i * w + j, i * w + j + 1, (i + 1) * w + j + 1] for i in range(1, m) for j in range(n)] + [[i * w + j, (i + 1) * w + j + 1, (i + 1) * w + j] for i in range(m) for j in range(n)]; t = [q[::-1] for q in t]; uv = p.reshape(-1, 3)[:, :2]; s.add(f(p.reshape(-1, 3)) + c, f(nn.reshape(-1, 3)), uv, 'paint', (.82, .82, .8), t, 1); s.add(f(p.reshape(-1, 3) - (0, 0, .012)) + c, -f(nn.reshape(-1, 3)), uv, 'paint', (.6, .6, .6), [q[::-1] for q in t], .8)
+    t = [[i * w + j, i * w + j + 1, (i + 1) * w + j + 1] for i in range(1, m) for j in range(n)] + [[i * w + j, (i + 1) * w + j + 1, (i + 1) * w + j] for i in range(m) for j in range(n)]; t = [q[::-1] for q in t]; uv = p.reshape(-1, 3)[:, :2]; s.add(f(p.reshape(-1, 3)) + c, f(nn.reshape(-1, 3)), uv, 'paint', OWN, t, 1); s.add(f(p.reshape(-1, 3) - (0, 0, .012)) + c, -f(nn.reshape(-1, 3)), uv, 'paint', (.6, .6, .6), [q[::-1] for q in t], .8)
     s.tube([(0, 0, 0), (0, 1.02, 0)], .028, 6 if l == 0 else 3, 'zinc', cap=False)
     if l == 0: lnb = f(np.array([[0, -.12, .5]]))[0] + c; s.tube([f(np.array([[0, -r, .3]]))[0] + c - (0, .0, .0), lnb], .012, 4, 'zinc'); s.box(lnb - .035, lnb + .035, 'plastic', (.85, .85, .83)); s.box((-.2, 0, -.2), (.2, .06, .2), 'concrete')
 
@@ -374,7 +394,7 @@ def railing_bars(s, l):
 #          function, on a roof, height of the middle, radius
 THINGS = {
     'street_lamp': (street_lamp, 0), 'traffic_light': (traffic_light, 0), 'bench': (bench, 0), 'bus_stop': (bus_stop, 0), 'recycling_bin': (recycling_bin, 0), 'litter_bin': (litter_bin, 0), 'kiosk_awning': (awning, 0),
-    'shade_sail': (shade_sail, 0), 'playground_set': (playground, 0), 'beach_umbrella': (beach_umbrella, 0), 'sign_post': (sign_post, 0), 'bollard': (bollard, 0), 'planter': (planter, 0), 'scaffold': (scaffold, 0), 'railing': (railing, 0), 'railing_bars': (railing_bars, 0),
+    'shade_sail': (shade_sail, 0), 'playground_set': (playground, 0), 'beach_umbrella': (beach_umbrella, 0), 'umbrella_closed': (umbrella_closed, 0), 'sign_post': (sign_post, 0), 'bollard': (bollard, 0), 'planter': (planter, 0), 'scaffold': (scaffold, 0), 'railing': (railing, 0), 'railing_bars': (railing_bars, 0),
     'solar_heater': (heater, 1), 'solar_heater_double': (lambda s, l: heater(s, l, 2), 1), 'ac_unit': (ac_unit, 1), 'ac_unit_big': (ac_unit_big, 1), 'water_tank': (water_tank, 1), 'satellite_dish': (dish, 1), 'antenna': (antenna, 1),
     'vent_pipe': (vent_pipe, 1), 'roof_hatch': (roof_hatch, 1), 'laundry_line': (laundry, 1),
 }

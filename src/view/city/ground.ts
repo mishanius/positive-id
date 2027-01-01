@@ -52,13 +52,13 @@ export class Ground {
     for (const m of this.paint.lying) m.visible = false
   }
 
-  /** how the real ground differs from the painted one, spot by spot: `which` 0 near, 1 around it. An old file has none */
+  /** how the real ground differs from the painted one, spot by spot, and how much of it scrub covers: `which` 0 near, 1 around it. An old file has none */
   private tint(s: Sections, which: 0 | 1): Job {
     return (r) => {
       const at = s.head.numbers.tint
       if (!at) return
-      const [x, z, cell, n] = at as [number, number, number, number], from = s.get<Uint8Array>('tint'), data = new Uint8Array(n * n * 4).fill(255), t = new THREE.DataTexture(data, n, n), u = which ? this.skins.maps.cTintFar : this.skins.maps.cTint
-      for (let i = 0; i < n * n; i++) for (let k = 0; k < 3; k++) data[i * 4 + k] = from[i * 3 + k]!
+      const [x, z, cell, n] = at as [number, number, number, number], from = s.get<Uint8Array>('tint'), scrub = s.head.lists.scrub ? s.get<Uint8Array>('scrub') : null, data = new Uint8Array(n * n * 4).fill(255), t = new THREE.DataTexture(data, n, n), u = which ? this.skins.maps.cTintFar : this.skins.maps.cTint
+      for (let i = 0; i < n * n; i++) { for (let k = 0; k < 3; k++) data[i * 4 + k] = from[i * 3 + k]!; if (scrub) data[i * 4 + 3] = scrub[i]! }
       t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true; forgetTexture(t); r.initTexture(t); (u.value as THREE.Texture).dispose(); u.value = t
       ;(this.skins.maps.cTintAt.value as THREE.Vector4[])[which]!.set(x, z, 1 / (cell * n), 0)
     }
