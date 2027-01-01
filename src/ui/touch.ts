@@ -15,7 +15,11 @@ export function fingers(own: HTMLElement, playing: () => boolean, on: HudActions
     return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, far: Math.hypot(a.x - b.x, a.y - b.y) }
   }
 
+  /** An element that disappears under a finger (the still picture, a sign that fades) takes the end of that touch with it. Such a finger would stay for ever, and every next one would be the second of a pinch: only who is really on the glass counts. */
+  const gone = (e: TouchEvent): void => { const there = new Set(Array.from(e.touches, (t) => t.identifier)); for (const id of down.keys()) if (!there.has(id)) down.delete(id) }
+
   addEventListener('touchstart', (e) => {
+    gone(e)
     if (!playing()) return
     // no mouse events, no page zoom, no selection after this
     if (e.cancelable) e.preventDefault()
@@ -26,6 +30,7 @@ export function fingers(own: HTMLElement, playing: () => boolean, on: HudActions
   }, { passive: false })
 
   addEventListener('touchmove', (e) => {
+    gone(e)
     if (!playing()) return
     if (e.cancelable) e.preventDefault()
     if (!down.size) return
