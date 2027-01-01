@@ -129,6 +129,11 @@ test('too late at the door, then away; and an unarmed person who dies with him i
   assert.deepEqual(r.words.filter((w) => /stopped|unarmed|vehicle|good/.test(w)), ['unarmed1'])
 })
 
+test('the moment of a level is told once, however long it stands', () => {
+  const r = play(20, { 5: (s) => { s.moment = 'bus' }, 6.2: (s) => { delete s.moment }, 12: (s) => { s.moment = 'twins' } })
+  assert.deepEqual(r.words, ['start1', 'bus', 'twins'])
+})
+
 test('a level is greeted with the words its data names', () => {
   const s = state(); s.mission.number = 9; s.mission.voice = 'pairs'
   assert.deepEqual(play(4, {}, s).words, ['pairs'])
@@ -136,7 +141,7 @@ test('a level is greeted with the words its data names', () => {
 
 test('every recorded sound is used somewhere, and nothing else is asked for', () => {
   const code = ['radio.ts', 'sound.ts'].map((f) => fs.readFileSync(new URL(f, import.meta.url), 'utf8')).join()
-  // the greetings are named by the data of the levels
-  const levels = fs.readFileSync(new URL('../contracts.ts', import.meta.url), 'utf8').match(/type Greeting = (.*)/)![1]
+  // the greetings and the moments are named by the game
+  const levels = fs.readFileSync(new URL('../contracts.ts', import.meta.url), 'utf8').match(/type Greeting = .*|moment\?: .*/g)!.join()
   for (const name of Object.keys(TABLE)) assert.ok(new RegExp(`'${name}'|TABLE\\.${name}\\b`).test(code + levels), `${name} is never played`)
 })

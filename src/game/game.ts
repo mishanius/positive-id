@@ -3,6 +3,7 @@ import { Chase } from '../sim/chase.ts'
 import type { Person } from '../sim/crowd.ts'
 import { type Control, settle, still, WIDE } from '../sim/drone.ts'
 import { RAD, Rng, smooth, TAU } from '../sim/math.ts'
+import { KIND } from '../sim/traffic.ts'
 import { DEADLY, Simulation, STEP, type Town } from '../sim/simulation.ts'
 import type { Sizes } from '../sim/sizes.ts'
 import { MISSIONS, wave } from './missions.ts'
@@ -80,6 +81,8 @@ export class Game {
   /** seconds since a missile was in the air, and since the wanted man was hit */
   private calm = 0; private struck = 9
   private rng = new Rng(1)
+  /** the bus at the stop where somebody waits who will not get in, and when he was in the picture last; until when a moment is told, and which have been */
+  private bus = -1; private glimpse = -9; private telling = 0; private told = new Set<string>()
   private progress: Progress
   private corner: Vec3 = [0, 0, 0]
 
@@ -123,7 +126,7 @@ export class Game {
     this.danger = new Danger(this.sim, !!MISSIONS[h.mission.number - 1]?.lucky); this.offered = this.away = -1; this.alarm = -9; this.held = false; h.steer = h.steered = h.nobody = false
     this.age = this.seconds = this.shots = this.hits = this.armedKilled = 0
     this.ending = this.rest = -1; this.pending = []; this.confirmed.clear(); this.lockWas = 'off'
-    this.pursuit = null; this.chased = this.caught = false; this.calm = 0; this.struck = 9; delete h.chase
+    this.pursuit = null; this.chased = this.caught = false; this.calm = 0; this.struck = 9; delete h.chase; delete h.moment; this.bus = -1; this.glimpse = -9; this.told.clear()
     h.armed.left = h.armed.total = armed; h.unarmedKilled = 0; h.messages.length = 0
     h.hints = this.reports?.areas ?? []
     h.missiles.inFlight = false; h.laser.on = h.laser.blocked = false
@@ -240,7 +243,7 @@ export class Game {
       h.nobody = this.reports.nobody
       if (this.reports.news) { this.say(this.reports.news, 'info'); this.reports.news = '' }
     }
-    if (h.phase === 'playing') { this.care(own); this.hunt(); this.rules(before) }
+    if (h.phase === 'playing') { this.care(own); this.hunt(); this.rules(before); if (sim.steps % 12 === 0) this.notice() }
     for (const m of h.messages) m.age += STEP
     while (h.messages.length && h.messages[0].age > 6) h.messages.shift()
     for (let i = 0; i < this.pending.length; i++) if (this.pending[i].at <= sim.time) { const [m] = this.pending.splice(i--, 1); this.say(m.text, m.tone) }
@@ -273,6 +276,29 @@ export class Game {
     // no house far and wide: then there is no chase this time, and nobody loses anything by it
     if (!chase) { this.chased = this.caught = this.calm > CALM + 20; return }
     sim.chase = chase; this.pursuit = new Pursuit(sim, chase, plan, light !== 'night')
+  }
+
+  /** What one tells a friend about afterwards: the radio says a word when it happens. */
+  private notice(): void {
+    const h = this.hud, { sim } = this, { traffic, chase } = sim, p = sim.armed.star
+    if (h.moment && sim.time > this.telling) delete h.moment
+    // the bus comes, everybody gets in, and one stays
+    if (p?.alive && p.blends && p.doing !== 'walk' && !this.told.has('bus')) {
+      if (this.inPicture(p.x, p.y + 1, p.z)) this.glimpse = sim.time
+      const bus = traffic.cars[this.bus]
+      if (!bus) this.bus = traffic.cars.findIndex((c) => c.kind === KIND.bus && c.waits && Math.hypot(c.x - p.x, c.z - p.z) < 12)
+      else if (Math.hypot(bus.x - p.x, bus.z - p.z) > 18) { if (sim.time - this.glimpse < 6) this.tell('bus'); this.bus = -1 }
+    }
+    if (chase?.stage !== 'drives' || this.pursuit?.state.phase !== 'car' || this.told.has('twins')) return
+    const { car: c } = chase
+    if (traffic.cars.some((o) => o !== c && o.kind === c.kind && o.colour === c.colour && o.mode === 'drive' && Math.hypot(o.x - c.x, o.z - c.z) < 45 && this.inPicture(o.x, o.y + 1, o.z)) && this.inPicture(c.x, c.y + 1, c.z)) this.tell('twins')
+  }
+
+  private tell(what: NonNullable<HudState['moment']>): void { this.hud.moment = what; this.told.add(what); this.telling = this.sim.time + 1.2 }
+
+  private inPicture(x: number, y: number, z: number): boolean {
+    this.sim.drone.project(x, y, z, this.corner)
+    return Math.abs(this.corner[0]) < (0.5 * this.width) / this.height && Math.abs(this.corner[1]) < 0.45
   }
 
   private moved(): void { this.hud.steered = true; this.hud.steer = false; this.offered = -1; this.away = this.sim.time + 0.8; this.say('LASER MOVED. NOBODY GETS HURT.', 'good', 0.5) }

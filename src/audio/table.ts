@@ -1,5 +1,5 @@
 /** Made by tools/interface/sounds.py: where each sound lies in public/sounds/sounds.ogg and .mp3, start and length in seconds. */
-export const VERSION = '97c7f5d9'
+export const VERSION = 'ab6cfa25'
 export const TABLE = {
   start1: [0.25, 5.3932],
   start2: [5.8932, 5.2332],
@@ -71,12 +71,15 @@ export const TABLE = {
   stopped2: [189.9683, 2.6932],
   escaped: [192.9115, 3.4432],
   perfect: [196.6047, 4.0832],
-  lock: [200.9379, 0.1118],
-  laser: [201.2996, 0.0413],
-  film: [201.591, 0.0552],
-  press: [201.8962, 0.0404],
-  launch: [202.1866, 3.4],
-  impact: [205.8366, 7.0],
-  engine: [213.3866, 16.0],
+  bus: [200.9379, 2.638],
+  twins: [203.8259, 2.398],
+  silence: [206.4739, 4.6432],
+  lock: [211.3671, 0.1118],
+  laser: [211.7288, 0.0413],
+  film: [212.0201, 0.0552],
+  press: [212.3254, 0.0404],
+  launch: [212.6157, 3.4],
+  impact: [216.2657, 7.0],
+  engine: [223.8158, 16.0],
 } as const satisfies Record<string, readonly [number, number]>
 export type SoundName = keyof typeof TABLE

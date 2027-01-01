@@ -24,8 +24,8 @@ export class Racer {
   top: number
   /** the one he goes along with at first, and from whom he turns away later */
   twin: Racer | null = null; apart = false
-  /** how many times he still stops under trees, and how long he stays */
-  naps = 0
+  /** how many times he still stops under trees, and how many times he turns round in the street and comes back */
+  naps = 0; backs = 0
   /** how often nothing but pushing through was left */
   forced = 0
   /** he stays in the open: for the first chase, in which the missile has to find him */
@@ -40,12 +40,16 @@ export class Racer {
   /** metres of asphalt left and right of the middle of his lane */
   private left = new Float64Array(LOOKS); private right = new Float64Array(LOOKS)
   private blocks: Block[][] = Array.from({ length: LOOKS }, () => [])
+  /** metres to the bumper of the car right in front of him, and its speed */
+  private front = Infinity; private theirs = 0
   /** streets he has been in, the last one at the end */
   private been: number[] = []
   /** seconds without getting on; and as long as this runs he squeezes past with a hand's breadth, two wheels on the kerb */
   private stands = 0; private tight = 0
   /** where he stops under trees: metres ahead, and seconds since he stands there; and when he may do so again */
   private nap = -1; private slept = 0; private awake = 6
+  /** seconds on the road */
+  private age = 0
 
   constructor(traffic: Traffic, car: Car, top: number, later: (seconds: number, out: Vec3) => void, shy = 0) { this.traffic = traffic; this.car = car; this.top = top; this.later = later; this.shy = shy }
 
@@ -57,13 +61,16 @@ export class Racer {
     this.stands = v < 1.2 ? this.stands + 0.05 : 0
     this.tight = this.stands > 0.5 ? 4 : this.tight - 0.05
     if (this.open) traffic.extend(c, 260)
+    this.age += 0.05
+    let most = this.top
+    if (this.backs && this.age > 12 && traffic.swing(c, false)) { most = 7; if (v < 8 && traffic.swing(c, true)) { this.backs--; return 0 } }
     traffic.claim(c, 75)
     if (this.been[this.been.length - 1] !== c.lane && lanes.ways[c.lane].kind === 'lane') { this.been.push(c.lane); if (this.been.length > 9) this.been.shift() }
-    this.look()
+    this.look(); this.front = Infinity
     this.people(v)
     this.cars(v)
     // the speed for the curves ahead, braked for at the last moment
-    let top = Math.min(this.top, this.hide(v)), base = -c.s
+    let top = Math.min(most, this.hide(v)), base = -c.s
     for (const id of [c.lane, ...c.route]) {
       const w = lanes.ways[id]
       for (let s = Math.max(0, -base - c.length / 2); s <= w.length && base + s < 50; s += 2) { const bend = lanes.turns(id, s); if (bend > 0.004) top = Math.min(top, Math.sqrt(CURVE / bend + 2 * BRAKE * Math.max(0, base + s - c.front - 1))) }
@@ -81,6 +88,7 @@ export class Racer {
     if (gap < 46 && v > speed) { const need = (v * v - speed * speed) / (2 * Math.max(gap, 0.4)); if (need > BRAKE * 0.6) a = Math.min(a, -Math.min(9, need * 1.1)) }
     // close behind somebody who does not let him past
     if (gap < 6) a = Math.min(a, (speed - v) * 1.5 + (gap - 1.5) * 0.8)
+    if (this.front < 7) a = Math.min(a, (this.theirs - v) * 1.5 + (this.front - 1.2) * 1.5)
     if (gap < 0.5 && speed < 0.5) {
       // everything is full: after a moment he squeezes through somehow
       if (this.stands > 2.5) { this.forced++; return v < 2.5 ? 2 : 0 }
@@ -193,7 +201,8 @@ export class Racer {
     let far = o.s - c.s
     if (o.lane !== c.lane) { far += ways[c.lane].length; for (const id of c.route) { if (id === o.lane) break; far += ways[id].length } }
     if (far < 0) return
-    const wide = (o.width + c.width) / 2 + this.gap
+    const wide = (o.width + c.width) / 2 + this.gap, near = far - (o.length + c.length) / 2
+    if (Math.abs(o.side - c.side) < wide - this.gap && near < this.front) { this.front = near; this.theirs = o.speed }
     for (let i = 0; i < LOOKS; i++) {
       const at = i * EVERY, there = far + o.speed * Math.min(at / Math.max(v, 4), 4)
       if (Math.abs(there - at) < o.length / 2 + EVERY / 2 + 0.4) this.blocks[i].push({ from: o.side - wide, to: o.side + wide, speed: o.speed })

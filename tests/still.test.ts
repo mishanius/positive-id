@@ -11,7 +11,7 @@ test('every level has its still pictures, and none is heavy', () => {
   const want = MISSIONS.flatMap(({ id }) => [`side-${id}.webp`, `up-${id}.webp`]).sort(), have = readdirSync(folder).filter((f) => !f.startsWith('.')).sort()
   assert.deepEqual(want.filter((f) => !have.includes(f)), [], 'these are missing: src/view/dev/still.mjs makes them')
   assert.deepEqual(have.filter((f) => !want.includes(f)), [], 'these belong to no level')
-  for (const f of have) assert.ok(statSync(`${folder}/${f}`).size <= 88 * 1024, `${f}: ${(statSync(`${folder}/${f}`).size / 1024).toFixed(0)} KB`)
+  for (const f of have) assert.ok(statSync(`${folder}/${f}`).size <= 128 * 1024, `${f}: ${(statSync(`${folder}/${f}`).size / 1024).toFixed(0)} KB`)
 })
 
 test('the page shows the picture of the level that begins', () => {

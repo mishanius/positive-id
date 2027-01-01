@@ -70,5 +70,9 @@
   "stopped1": ["control", "calm, warm", "Wanted man stopped. Very good work."],
   "stopped2": ["control", "calm, warm", "That was him. Well done, camera."],
   "escaped":  ["control", "quiet, serious", "He is gone. Back to the others."],
-  "perfect":  ["control", "calm, warm", "Nobody else was hurt. That is how it is done."]
+  "perfect":  ["control", "calm, warm", "Nobody else was hurt. That is how it is done."],
+
+  "bus":      ["pilot", "calm, friendly", "The bus is gone. Who is still there?"],
+  "twins":    ["pilot", "quick, focused", "Two cars now. Stay on the right one."],
+  "silence":  ["control", "calm, low voice", "Camera, in one minute I go silent. Remember where they are."]
 }

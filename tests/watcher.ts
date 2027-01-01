@@ -20,11 +20,13 @@ export function watch(level: number, seed: number): Played {
   game.screen(W, H); game.start(level, seed)
   /** when somebody was looked at; who is suspicious without a reason; and for how long a weapon has been in sight */
   const seen = new Map<number, number>(), odd = new Set<number>(), weapon = new Map<number, number>()
-  let chaser: Chaser | null = null, stopped = false, who: Person | null = null, state: 'choose' | 'look' | 'sure' = 'choose', busy = 1, looked = 0, looks = 0, waits = 0, tried = 0
-  for (let i = 0; i < 60 * 900 && game.hud.phase === 'playing'; i++) {
+  let areas: { x: number; z: number }[] = [], chaser: Chaser | null = null, stopped = false, who: Person | null = null, state: 'choose' | 'look' | 'sure' = 'choose', busy = 1, looked = 0, looks = 0, waits = 0, tried = 0
+  for (let i = 0; i < 60 * 1300 && game.hud.phase === 'playing'; i++) {
     const h = game.show(), { sim } = game, { drone, crowd } = sim
     const inView = (p: Person, wide: number): boolean => { drone.project(p.x, p.y + 0.9, p.z, out); return p.alive && p.visible && Math.abs(out[0]) < ((0.5 * W) / H) * wide && Math.abs(out[1]) < 0.38 * wide && !town.world.between(...drone.position, p.x, p.y + 1.2, p.z, false) }
     busy -= STEP
+    // when the radio falls silent he remembers where they were
+    if (h.hints?.length) areas = h.hints.map(({ x, z }) => ({ x, z }))
     if (h.chase) { chaser ??= new Chaser(BEGINNER, seed); chaser.act(game); stopped ||= h.chase.phase === 'stopped'; state = 'choose'; busy = 1 }
     else if (sim.missile.active) { if (h.steer && (tried += STEP) > 0.6) { game.steer(); tried = 0 } busy = 2; state = 'choose' }
     else if (busy > 0) { /* the hand is on its way, or he reads */ }
@@ -33,12 +35,13 @@ export function watch(level: number, seed: number): Played {
       let best: Person | null = null, near = Infinity
       for (const p of crowd.list) {
         if ((p.car >= 0 && !p.armed) || (seen.get(p.id) ?? -99) > sim.time - 60 || !inView(p, 1)) continue
-        const d = Math.hypot(out[0], out[1])
+        // a dot that is four times as fast as the others catches the eye
+        const d = Math.hypot(out[0], out[1]) - (p.speed > 4 ? 1 : 0)
         if (d < near) { near = d; best = p }
       }
       looked = 0; busy = 1.1
       if (best) { Object.assign(c, { go: true, goX: best.x, goZ: best.z, goWide: VIEW }); state = 'look'; looks++; weapon.clear() }
-      else { const areas = (h.hints ?? []).filter((a) => Math.hypot(a.x - drone.target[0], a.z - drone.target[2]) > 40), a = areas.length ? rng.pick(areas) : h.hints?.[0]; if (a) game.goto(a.x, a.z); else Object.assign(c, { go: true, goX: drone.target[0] + rng.range(-150, 150), goZ: drone.target[2] + rng.range(-150, 150), goWide: 4 }) }
+      else { const other = areas.filter((a) => Math.hypot(a.x - drone.target[0], a.z - drone.target[2]) > 40), a = other.length ? rng.pick(other) : areas[0]; if (a) game.goto(a.x, a.z); else Object.assign(c, { go: true, goX: drone.target[0] + rng.range(-150, 150), goZ: drone.target[2] + rng.range(-150, 150), goWide: 4 }) }
     } else if (state === 'look') {
       looked += STEP
       let strange = false, bag = false

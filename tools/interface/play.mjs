@@ -43,8 +43,8 @@ if (process.argv[3] === 'visitor') {
   await browser.close(); server.close(); process.exit(0)
 }
 if (process.argv[3] === 'still') {
-  // the still picture and the living one behind it, without the words: both are compared outside. Level 1, then the third and the fifth for who has won those before
-  for (const [n, kept] of [[1, '{}'], [3, '{"light":1,"rush":3}'], [5, '{"light":1,"rush":3,"market":7,"blackout":1}']]) {
+  // the still picture and the living one behind it, without the words: both are compared outside. Level 1, then three later ones for who has won those before
+  for (const [n, kept] of [[1, '{}'], [3, '{"light":1,"rush":3}'], [8, '{"light":1,"rush":3,"market":7,"blackout":1,"getaway":1,"walk":1,"doors":1}'], [10, '{"light":1,"rush":3,"market":7,"blackout":1,"getaway":1,"walk":1,"doors":1,"stop":1,"dust":1}']]) {
     await page.goto(`http://127.0.0.1:${server.address().port}/?debug=1`); await page.evaluate((v) => localStorage.setItem('pid.stars', v), kept); await page.reload()
     await page.addStyleTag({ content: '#hud, #record, #quiet { display: none !important }' })
     await page.waitForFunction(() => document.querySelector('#still img')?.complete && window.__pid); const name = await page.evaluate(() => document.querySelector('#still img').currentSrc.split('/').pop())

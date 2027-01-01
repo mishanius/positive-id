@@ -100,12 +100,13 @@ export class Armed {
 
   populate(band: Band, x: number, z: number): void {
     this.band = band; this.x = x; this.z = z
+    const { zone } = this.traffic; zone[0] = x; zone[1] = z; zone[2] = band.area
     this.runner = new Runner(this.crowd, this.life, this.walks, this.world, this.rng, band.restless ?? CALM)
     this.come(band)
   }
 
   /** More of them, some time later: they come out of houses, and by car from far away. Tells how many. */
-  reinforce(more: { foot: number; pickups: number; cars: number }): number {
+  reinforce(more: Partial<Band> & { foot: number; pickups: number; cars: number }): number {
     const before = this.men.length
     this.come(more)
     for (const p of this.men.slice(before)) {
@@ -113,7 +114,9 @@ export class Armed {
       const doors = this.life.doors.filter((d) => flat(d.x - p.x, d.z - p.z) < 90)
       if (!doors.length) continue
       const d = this.rng.pick(doors)
-      p.visible = false; p.doing = 'inside'; p.endX = d.x; p.endZ = d.z; p.x = d.x; p.z = d.z; p.goalIndex = d.node; p.until = this.time + this.rng.range(3, 16)
+      // who lives like everybody comes out of the door as everybody does, and who runs begins at it
+      if (this.runner.has(p)) { this.runner.enter(p, d, this.time + this.rng.range(3, 12)); continue }
+      p.visible = false; p.doing = 'inside'; p.endX = d.x; p.endZ = d.z; p.x = d.x; p.z = d.z; p.goalIndex = p.blends ? this.life.doors.indexOf(d) : d.node; p.until = this.time + this.rng.range(3, 16)
     }
     return this.men.length - before
   }
@@ -141,7 +144,7 @@ export class Armed {
       }
       if (!p.blends) { this.patrol(p); continue }
       p.home = this.nearHeart(p.x, p.z)
-      if (i >= blend - sacks) { p.prop = PROP.rifleBag; this.opens.set(p.id, this.time + rng.range(3, 9)) }
+      if (i >= blend - sacks) { p.prop = PROP.rifleBag; this.opens.set(p.id, this.time + (this.star ? rng.range(3, 9) : 6)) }
       if (i < friends) this.life.pair(p, this.life.create(p.x + 0.7, p.z, p.home))
       if (i >= friends && i < friends + waits && this.life.atStop(p)) { this.among.set(p.id, -30); this.star ??= p } else this.life.choose(p)
       if (!waits && p.prop === PROP.rifleBag) this.star ??= p
@@ -415,7 +418,7 @@ export class Armed {
     }
     if (!r.open) this.lean(r, men)
     // now and then it stops at the side of the street; from cars like any other the men get out
-    if (now > r.stop && r.until < now) {
+    if (now > r.stop && r.until < now && (r.open || this.inArea(car.lane))) {
       const w = this.traffic.lanes.ways[car.lane]
       if (w.kind !== 'lane' || w.length < 45 || car.s < 14 || car.s > w.length - 28 || w.zebras.some((z) => Math.abs(z.s - car.s) < 12) || car.speed > 14) return
       if (car.halt < now) { car.halt = now + 4; return }

@@ -9,7 +9,7 @@ import { chromium } from 'playwright-core'
 import fs from 'node:fs'; import http from 'node:http'; import path from 'node:path'
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.webp': 'image/webp' }
 /** bytes of a picture at most; and the shapes: a little longer than the screen of any phone, so that only its ends are cut off and the scale is always that of the living picture; at this weight more dots only bring more loss */
-const LIMIT = 88 * 1024, SHAPES = [['up', 390, 900], ['side', 1040, 390]], DOTS = 1.5
+const LIMIT = 128 * 1024, SHAPES = [['up', 390, 900], ['side', 1040, 390]], DOTS = 1.5
 const { DIST, OUT, CHROME } = process.env, only = process.argv[2] ? process.argv[2].split(',') : null
 const server = http.createServer((q, s) => { const p = path.join(DIST, decodeURIComponent(q.url.split('?')[0]).replace(/\/$/, '/index.html')); fs.readFile(p, (e, d) => { s.writeHead(e ? 404 : 200, { 'content-type': TYPES[path.extname(p)] ?? 'application/octet-stream' }); s.end(e ? '' : d) }) }).listen(0, '127.0.0.1')
 await new Promise((r) => server.once('listening', r))

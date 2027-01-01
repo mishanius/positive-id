@@ -44,6 +44,13 @@ export class Runner {
     return true
   }
 
+  /** He is in this house now, and comes out later. */
+  enter(p: Person, door: { x: number; z: number }, until: number): void {
+    const run = this.runs.get(p.id)!
+    run.door = this.life.doors.findIndex((d) => d.x === door.x && d.z === door.z); run.until = until
+    p.visible = false; p.doing = 'inside'; p.x = door.x; p.z = door.z
+  }
+
   /** Two work together: this one comes to the house of the other, and waits beside him until he has run ahead. */
   join(p: Person, first: Person): void {
     const run = this.runs.get(p.id)!, other = this.runs.get(first.id)!
@@ -165,7 +172,7 @@ export class Runner {
         if (long < 3) continue
         for (const side of [1, -1]) {
           const nx = (ez / long) * side, nz = (-ex / long) * side, mx = (q[i] + q[j]) / 2 + nx * 0.5, mz = (q[i + 1] + q[j + 1]) / 2 + nz * 0.5, far = flat(mx - d.x, mz - d.z)
-          if (far < 8 || world.insideBuilding(mx + nx * 0.3, mz + nz * 0.3) >= 0 || world.insideBuilding(mx - nx, mz - nz) !== house || world.ground.layer(mx, mz) === 'water') continue
+          if (far < 8 || Math.max(Math.abs(mx), Math.abs(mz)) > world.half - 5 || world.insideBuilding(mx + nx * 0.3, mz + nz * 0.3) >= 0 || world.insideBuilding(mx - nx, mz - nz) !== house || world.ground.layer(mx, mz) === 'water') continue
           // not into a courtyard without a way out
           const out = this.walks.nearest(mx, mz, 16, (m) => this.free(mx, mz, this.walks.x[m], this.walks.z[m]))
           if (out < 0) continue

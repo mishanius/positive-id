@@ -25,6 +25,8 @@ const RIDE = 130, RHYTHM = 12
 /** the man is off the middle by this share of the radius */
 const LEAST = 0.25, MOST = 0.65
 const FRESH = 6
+/** the last two are not searched for long: the radio helps as soon as somebody has looked for so many seconds */
+const LAST = [20, 20]
 /** closer reports for whoever searches an area in vain, in metres; about a car the radio says after so many seconds which it is */
 const CLOSER = [60, 40], CAR = 30
 /** so long the camera looks at an area without an armed man in sight before it is said; and the widest view in which one can see people, in degrees */
@@ -63,7 +65,8 @@ export class Reports {
   get nobody(): boolean { return this.empty > EMPTY }
 
   step(dt: number): void {
-    const before = Math.floor(this.time * 5)
+    const before = Math.floor(this.time * 5), { until = Infinity } = this.hint
+    if (this.time < until && this.time + dt >= until) this.news = 'RADIO SILENCE. YOU ONLY HAVE WHAT YOU REMEMBER.'
     this.time += dt
     for (const g of this.groups) if (g.area) g.area.fresh = Math.max(0, 1 - (this.time - g.at) / FRESH)
     if (Math.floor(this.time * 5) === before) return
@@ -86,11 +89,12 @@ export class Reports {
     const here = this.groups.filter((g) => g.told && g.area && flat(g.area.x - x, g.area.z - z) < g.area.r)
     const seen = here.some((g) => g.men.some((q) => q.visible && !world.between(p[0], p[1], p[2], q.x, q.y + 1.2, q.z, true)))
     this.empty = here.length && !seen ? this.empty + seconds : 0
+    const helps = this.groups.reduce((n, g) => n + g.men.length, 0) <= 2 ? LAST : this.hint.helps ?? [40, 40]
     for (const g of here) {
       g.looked += seconds
       const car = g.men[0].car >= 0 ? this.sim.traffic.cars[g.men[0].car] : null
       if (car && g.looked > CAR) { g.looked = 0; this.news = `${g.men.length === 1 ? 'ONE MAN' : g.men.length === 2 ? 'TWO MEN' : `${g.men.length} MEN`} IN A ${paint(car, this.day)}, ${course(car)}` }
-      if (!car && g.looked > (this.hint.helps ?? [40, 40])[g.closer] && g.closer < CLOSER.length) { g.looked = 0; g.closer++; this.report(g) }
+      if (!car && g.looked > helps[g.closer] && g.closer < CLOSER.length) { g.looked = 0; g.closer++; this.report(g) }
     }
   }
 

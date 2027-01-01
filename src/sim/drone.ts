@@ -120,12 +120,11 @@ export class Drone {
     this.look()
   }
 
-  /** For tests and pictures: looks at a point from a given side. The heading of the view is `azimuth`, `down` its angle below the horizon. */
+  /** For tests and pictures: looks at a point from a given side. The heading of the view is `azimuth`, `down` its angle below the horizon. Without a range the drone stays on its circle and at its height, however often this is called. */
   pose(o: { x?: number; z?: number; short?: number; azimuth?: number; down?: number; range?: number }): void {
     const [px, py, pz] = this.position, [gx, gy, gz] = this.goal
-    const far = space(gx - px, gy - py, gz - pz)
-    const azimuth = o.azimuth ?? Math.atan2(gx - px, gz - pz), down = o.down ?? Math.asin((py - gy) / far), range = o.range ?? far
-    const x = o.x ?? gx, z = o.z ?? gz, y = o.x === undefined && o.z === undefined ? gy : this.world.ground.height(x, z)
+    const x = o.x ?? gx, z = o.z ?? gz, y = o.x === undefined && o.z === undefined ? gy : this.world.ground.height(x, z), up = py - y
+    const azimuth = o.azimuth ?? Math.atan2(gx - px, gz - pz), down = o.down ?? Math.atan2(up, this.radius), range = o.range ?? flat(this.radius, up)
     this.goal = [x, y, z]; this.right = this.up = 0; this.gliding = -1; this.state = 'off'; this.mark = null
     if (o.short !== undefined) { this.short = this.zoom = clamp(o.short, this.narrow, WIDE); this.lens() }
     this.position[0] = x - Math.sin(azimuth) * Math.cos(down) * range; this.position[1] = y + Math.sin(down) * range; this.position[2] = z - Math.cos(azimuth) * Math.cos(down) * range

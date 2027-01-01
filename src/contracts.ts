@@ -267,6 +267,8 @@ export interface HudState {
   phase: 'menu' | 'brief' | 'playing' | 'paused' | 'won' | 'lost'
   /** all levels and what has been reached in them, filled while the game is paused or a level is over; `clock`: minutes of the day */
   levels?: LevelState[]
+  /** something happens that one tells a friend about, for about a second: the bus has left and one has stayed; another car just like his drives beside him */
+  moment?: 'bus' | 'twins'
   /** the stage in the middle of a level: a wanted man, his car, and the order to stop it; missing when there is none */
   chase?: ChaseState
   lostBecause?: 'unarmed' | 'fuel' | 'missiles'
@@ -315,7 +317,7 @@ export interface HudState {
 }
 
 /** what the radio says at the start of a level: the new thing in it */
-export type Greeting = 'start1' | 'start2' | 'start3' | 'start4' | 'start5' | 'start6' | 'crowd' | 'coat' | 'run' | 'doors' | 'pairs' | 'little' | 'few' | 'ready' | 'orders' | 'final'
+export type Greeting = 'start1' | 'start2' | 'start3' | 'start4' | 'start5' | 'start6' | 'crowd' | 'coat' | 'run' | 'doors' | 'pairs' | 'little' | 'few' | 'ready' | 'orders' | 'final' | 'silence'
 
 export interface LevelState { number: number; name: string; place: string; light: TimeOfDay; clock: number; won: boolean; open: boolean; stars: number; of: number }
 

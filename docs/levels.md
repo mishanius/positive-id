@@ -9,41 +9,41 @@ How to read it: **Armed** = men on foot, + P: two men in the back of a pickup, +
 
 | No. | Name | Part of the city | Hour | People | Armed | Areas | Min / missiles / star | New idea | Chase |
 |---|---|---|---|---|---|---|---|---|---|
-| 1 | First light | Villas | 06:50 morning | 60 | 3 | all, 80 | 10 / 8 / 150 | Find him, be sure, fire. One of the three sprints over a street to the next house, seen from the first view | |
-| 2 | Rush hour | Old blocks | 12:08 noon | 90 | 2 + P | all, 80 | 10 / 8 / 210 | A target that drives. One of the two on foot walks in the flow of people | |
-| 3 | Market day | Market | 15:40 afternoon | 200 | 4 | all, 100 | 10 / 10 / 300 | The first chase. In the crowd one man walks in the flow, and one sprints for a door: a taste of chapter 2 | short |
-| 4 | Blackout | City park | 23:17 night | 100 | 4 + C | all, 100 | 10 / 12 / 300 | Heat pictures: no light burns | |
-| 5 | The getaway | Promenade | 18:05 dusk | 110 | 4 | all, 100 | 10 / 10 / 330 | The long chase | long |
+| 1 | First light | Villas | 06:50 morning | 60 | 3: 1 run | all, 80 | 10 / 8 / 200 | Find him, be sure, fire. One of the three sprints over a street to the next house, seen from the first view |  |
+| 2 | Rush hour | Old blocks | 12:08 noon | 90 | 4: 1 hide, 2 on a pickup | all, 80 | 10 / 8 / 240 | A target that drives. One of the two on foot walks in the flow of people with a hidden rifle |  |
+| 3 | Market day | Market | 15:40 afternoon | 130 | 4: 1 hide, 1 run | all, 80 | 12 / 10 / 330 | The first chase. In the crowd one man hides his rifle, and one sprints for a door | short |
+| 4 | Blackout | City park | 23:17 night | 100 | 6: 1 hide, 1 run, 2 in a car | all, 100 | 11 / 12 / 330 | Heat pictures: no light burns |  |
+| 5 | The getaway | Promenade | 18:05 dusk | 110 | 4: 1 hide, 1 run | all, 100 | 10 / 10 / 330 | The long chase | long |
 
 ## Chapter 2: They hide
 
 | No. | Name | Part of the city | Hour | People | Armed | Areas | Min / missiles / star | New idea | Chase |
 |---|---|---|---|---|---|---|---|---|---|
-| 6 | Morning walk | Beach | 08:20 morning | 120 | 5 | all, 100 | 10 / 11 / 300 | He walks in the flow, the rifle along his leg: seen when he runs, and for a second every few seconds | |
-| 7 | Door to door | Old blocks, south | 12:45 noon | 110 | 5 | all, 110 | 10 / 11 / 300 | Sprints from door to door, in at one and out at another 8 to 20 s later | |
-| 8 | Bus stop | Shopping centre | 16:10 afternoon | 200 | 6 | all, 110 | 10 / 13 / 360 | He stands among others: at the bus stop, in a group, beside an unarmed friend; the rifle is under his coat | short |
-| 9 | Dust | Dunes | 10:26 dust | 90 | 5 + P | all, 110 | 10 / 14 / 360 | The day camera is nearly blind | |
-| 10 | Fast lane | High towers | 18:20 dusk | 140 | 5 | all, 110 | 10 / 12 / 420 | The chased car mixes with cars that look the same | long |
+| 6 | Morning walk | Beach | 08:20 morning | 120 | 5: 3 hide, 1 run | all, 100 | 10 / 11 / 330 | He lives like everybody else, the rifle under his coat or along his leg: it shows for a second every few seconds |  |
+| 7 | Door to door | Old blocks, south | 12:45 noon | 110 | 5: 1 hide, 3 run | all, 110 | 10 / 11 / 330 | They sprint from house to house, in at one side and out at another |  |
+| 8 | Bus stop | Shopping centre | 16:10 afternoon | 110 | 6: 3 hide, 2 run | all, 90 | 12 / 13 / 360 | He stands among others: at the bus stop, beside an unarmed friend | short |
+| 9 | Dust | Dunes | 10:26 dust | 90 | 7: 1 hide, 2 run, 2 on a pickup | all, 100 | 11 / 14 / 390 | The day camera is nearly blind |  |
+| 10 | Fast lane | High towers | 18:20 dusk | 105 | 5: 2 hide, 2 run | all, 90 | 11 / 12 / 390 | The chased car mixes with cars that look the same | long |
 
 ## Chapter 3: They work together
 
 | No. | Name | Part of the city | Hour | People | Armed | Areas | Min / missiles / star | New idea | Chase |
 |---|---|---|---|---|---|---|---|---|---|
-| 11 | Lookout | Amphitheatre | 11:30 noon | 130 | 6 (two pairs) | 4, 120 | 9 / 12 / 330 | One looks round the corner, the other runs; then they change | |
-| 12 | Match day | Football field | 16:45 afternoon | 220 | 6 | 4, 120 | 9 / 12 / 360 | Long bags: many harmless people carry one, only a few open it and show a rifle | |
-| 13 | Night shift | Seaside towers | 22:40 night | 120 | 6 (two pairs) | 3, 120 | 9 / 13 / 360 | Fewer areas than men: the next area comes when one is done. The chase in heat pictures, by the hot engine | short |
-| 14 | Sandstorm | Museum | 13:30 dust | 130 | 4 + C + C | 4, 130 | 9 / 15 / 390 | They get into cars and out again somewhere else | |
-| 15 | The double | Lake | 18:12 dusk | 150 | 6 (one pair) | 3, 130 | 9 / 12 / 450 | Two cars of the same kind and colour leave the same house: keep your eye on the right one | long |
+| 11 | Lookout | Amphitheatre | 11:30 noon | 105 | 6: 2 hide, 4 run (two pairs) | 4, 115 | 10 / 12 / 360 | Pairs: one looks out, the other runs; then they change |  |
+| 12 | Match day | Football field | 16:45 afternoon | 85 | 6: 3 hide (2 in a bag), 2 run | 4, 90 | 12 / 12 / 390 | Long bags: many harmless people carry one, two open it and show a rifle |  |
+| 13 | Night shift | Seaside towers | 22:40 night | 95 | 6: 2 hide, 4 run (two pairs) | 3, 110 | 10 / 13 / 360 | Fewer areas than men: the next area comes when one is done. The chase in heat pictures, by the hot engine | short |
+| 14 | Sandstorm | Museum | 13:30 dust | 90 | 7: 2 hide (1 in a bag), 2 run, 2 in a car | 4, 110 | 13 / 14 / 420 | They ride in a car and get out somewhere else |  |
+| 15 | The double | Lake | 18:12 dusk | 90 | 6: 2 hide (1 in a bag), 3 run (one pair) | 3, 110 | 11 / 12 / 390 | Two cars of the same kind and colour leave the same house: keep your eye on the right one | long |
 
 ## Chapter 4: Everything at once
 
 | No. | Name | Part of the city | Hour | People | Armed | Areas | Min / missiles / star | New idea | Chase |
 |---|---|---|---|---|---|---|---|---|---|
-| 16 | Cold morning | Rock garden | 06:30 morning | 150 | 7 | 4, 140 | 8 / 13 / 360 | All of them hide the weapon, under coats and in bags | |
-| 17 | Radio silence | Villas, north | 02:40 night | 90 | 7 (two pairs) | all, 140, only in the first 60 s | 8 / 13 / 360 | After a minute the map is empty: remember where they were | |
-| 18 | No time | Tennis courts | 13:05 noon | 170 | 6 + P | 3, 140 | 8 / 14 / 390 | The alert is only 10 s long, and the streets are full | short |
-| 19 | Every shot counts | South beach | 16:50 dust | 120 | 8 (two pairs) | 3, 150 | 8 / 10 / 390 | Ten missiles for eight men | |
-| 20 | Last light | Tallest tower | 18:30 dusk | 200 | 8 (two pairs) + C | 3, 150 | 8 / 16 / 480 | Everything together, and the last chase | long |
+| 16 | Cold morning | Rock garden | 06:30 morning | 90 | 7: 6 hide (2 in a bag), 1 run | 4, 110 | 11 / 14 / 420 | All but one hide the weapon, and the radio gives no second help |  |
+| 17 | Radio silence | Villas, north | 02:40 night | 75 | 6: 1 hide, 3 run (one pair) | all, 100, only for 75 s | 12 / 13 / 420 | After 75 seconds the map is empty: remember where they were |  |
+| 18 | No time | Tennis courts | 13:05 noon | 80 | 8: 2 hide (1 in a bag), 3 run (one pair), 2 on a pickup | 3, 110 | 12 / 14 / 420 | The alert is only 10 s long, and the streets are full | short |
+| 19 | Every shot counts | South beach | 16:50 dust | 80 | 8: 2 hide, 4 run (two pairs) | 4, 110 | 12 / 10 / 450 | Ten missiles for eight men |  |
+| 20 | Last light | Tallest tower | 18:30 dusk | 95 | 8: 2 hide (1 in a bag), 3 run (one pair), 2 in a car | 4, 100 | 15 / 15 / 510 | Everything together; he turns round in the street and comes back | long |
 
 An idea that has come once stays in the mix of all later levels.
 
@@ -82,16 +82,16 @@ What somebody tells a friend about afterwards. The build, the radio and the ligh
 
 It starts when half of the armed men are down, or after two minutes, and never while a missile flies. The level can be won without it: it is a star of its own (the fourth). Missiles that are fired at the chased car after the approval are free.
 
-| Level | Alert | To follow | Top speed | What he does | Same cars near | The camera helps | The robot with human errors stops him |
-|---|---|---|---|---|---|---|---|
-| 3 | 15 s | 10 s | 50 km/h | open streets, turns two or three times | none | 35 % | always (30 of 30), on purpose: the first one is won at the first try |
-| 5 | 15 s | 12 s | 54 km/h | overtakes, turns late | none | 30 % | 9 of 10 |
-| 8 | 15 s | 12 s | 54 km/h | stops under trees for 3 s | 1 | 30 % | 8 of 10 |
-| 10 | 15 s | 14 s | 58 km/h | side streets, behind the towers | 2 | 25 % | 8 of 10 |
-| 13 | 12 s | 12 s | 58 km/h | the lights are off: only the engine is hot | 1 | 25 % | 7 of 10 |
-| 15 | 12 s | 15 s | 61 km/h | a double leaves with him and turns away at a crossing | the double and 1 | 20 % | 7 of 10 |
-| 18 | 10 s | 12 s | 65 km/h | dense traffic, overtakes all the time | 2 | 20 % | 6 of 10 |
-| 20 | 10 s | 18 s | 68 km/h | all of it, and he turns round once | 3 | 15 % | 6 of 10 |
+| Level | Alert | To follow | Ring | Out of town after | Top speed | What he does | Same cars near | The camera helps | The robot with human errors stops him |
+|---|---|---|---|---|---|---|---|---|---|
+| 3 | 15 s | 10 s | 8.0 % | 90 s | 50 km/h | open streets; stays in sight after the order | none | 35 % | always (30 of 30), on purpose: the first one is won at the first try |
+| 5 | 15 s | 12 s | 6.5 % | 50 s | 56 km/h | overtakes, turns late | none | 30 % | 28 of 30 |
+| 8 | 15 s | 12 s | 6.0 % | 50 s | 56 km/h | stops under trees for 3 s | 1 | 30 % | 20 of 24 |
+| 10 | 15 s | 13 s | 6.2 % | 52 s | 58 km/h | side streets, behind the towers | 2 | 25 % | 18 of 24 |
+| 13 | 12 s | 12 s | 6.0 % | 53 s | 58 km/h | no lights: only the engine is hot | 1 | 25 % | 17 of 24 |
+| 15 | 12 s | 14 s | 5.9 % | 60 s | 61 km/h | a double leaves with him and turns away at a crossing | the double and 1 | 20 % | 18 of 24 |
+| 18 | 10 s | 12 s | 5.8 % | 50 s | 65 km/h | dense traffic, overtakes all the time | 2 | 20 % | 17 of 24 |
+| 20 | 10 s | 15 s | 5.8 % | 65 s | 68 km/h | all of it, and he turns round once | 3 | 15 % | 16 of 24 |
 
 The robot sees where the man and his car were 0.3 s ago, and its finger lands about two degrees beside, as the eye sees it: a good centimetre. It is calmer than a person, so its numbers are higher than those of somebody new.
 

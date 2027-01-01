@@ -133,11 +133,11 @@ export class Life {
   /** Somebody waits at a bus stop near him, among others; false when there is none. */
   atStop(p: Person): boolean {
     let index = -1, near = 260
-    this.stops.forEach((s, i) => { const d = flat(s.x - p.x, s.z - p.z); if (d < near && this.world.ground.layer(s.x + Math.sin(s.heading), s.z + Math.cos(s.heading)) !== 'asphalt') { near = d; index = i } })
+    this.stops.forEach((s, i) => { const d = flat(s.x - p.x, s.z - p.z); if (d < near && this.traffic.lanes.stops.some((o) => flat(o.x - s.x, o.z - s.z) < 3) && this.world.ground.layer(s.x + Math.sin(s.heading), s.z + Math.cos(s.heading)) !== 'asphalt') { near = d; index = i } })
     if (index < 0) return false
     const s = this.stops[index], k = Math.cos(s.heading), n = Math.sin(s.heading)
     // the bus comes soon, and everybody but one gets in
-    this.traffic.sendBus(s.x, s.z, 150)
+    for (const metres of [150, 120, 175, 95, 200]) if (this.traffic.sendBus(s.x, s.z, metres)) break
     const others = Array.from({ length: 2 + this.rng.int(2) }, () => this.create(s.x, s.z, p.home))
     // side by side, a step apart, one behind the other now and then
     ;[p, ...others].forEach((q, i, all) => {

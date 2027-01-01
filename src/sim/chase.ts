@@ -14,8 +14,8 @@ const BURST = 0.13
 /** m/s: the first steps out of the house, and then */
 const HURRY = 2, RUN = 3.6
 
-/** How he flees: metres a second on a free street; 0: where one can see him, 1: under trees and behind high houses; how often he stops under trees; whether a double leaves with him; how many others drive a car like his. */
-export interface Ways { top: number; shy: number; naps?: number; double?: boolean; same?: number }
+/** How he flees: metres a second on a free street; 0: where one can see him, 1: under trees and behind high houses; how often he stops under trees, and how often he turns round in the street; whether a double leaves with him; how many others drive a car like his. */
+export interface Ways { top: number; shy: number; naps?: number; backs?: number; double?: boolean; same?: number }
 interface Start { x: number; z: number; heading: number; lane: number; s: number; car: (typeof CARS)[number] }
 
 /** A wanted man comes out of a house, runs to a car that waits for him with its engine on, and is gone. */
@@ -49,7 +49,7 @@ export class Chase {
     c.armed = true; traffic.start(c, at.lane, at.s); c.side = c.tail = c.sideTo = 0.35; c.halt = Infinity; c.heat = 1; traffic.hurdles.push(c)
     traffic.settle(c)
     this.racer = new Racer(traffic, c, ways.top, (s, out) => sim.drone.later(s, out), ways.shy)
-    this.racer.naps = ways.naps ?? 0
+    this.racer.naps = ways.naps ?? 0; this.racer.backs = ways.backs ?? 0
     if (ways.double) this.twin(at, c)
     if (ways.same) this.others(at, c, ways.same)
     // a man like any other, with nothing in his hands
