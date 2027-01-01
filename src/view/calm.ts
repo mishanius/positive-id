@@ -21,7 +21,7 @@ uniform float uCode, uGain;
 vec3 tone(vec3 c) { if (uCode > 1.5) { float t = max(c.r, -30.); return vec3((t + 30.) / (t + 110.)); } c = max(c, 0.); return uGain * c / (1. + uGain * max(c.r, max(c.g, c.b))); }
 vec3 shut(vec3 t) { return uCode > 1.5 ? t : sqrt(max(t, 0.)); }
 /* what lies between two steps of ten bits is decided by dice, so that nothing gets stuck and no stairs are seen */
-vec3 dice(float turn) { return fract(sin(vec3(dot(gl_FragCoord.xy + turn * 1.37, vec2(12.9898, 78.233)), dot(gl_FragCoord.yx + turn * 2.11, vec2(39.3461, 11.135)), dot(gl_FragCoord.xy - turn * 1.73, vec2(73.156, 52.235)))) * 43758.5453) - .5; }
+vec3 dice(float turn) { float r = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * turn, vec2(.06711056, .00583715)))); return fract(vec3(r, r * 5.7 + .33, r * 9.3 + .71)) - .5; }
 `
 export const OPEN = /* glsl */ `
 uniform float uCode, uGain;
@@ -33,33 +33,43 @@ vec3 opened(vec3 e) {
 `
 
 const shader = PACK + /* glsl */ `
-uniform sampler2D tNow, tFlags, tDepth, tThen; uniform mat4 uThen; uniform vec2 uJitter; uniform float uMost, uJoined, uSmoke, uFrame, uFine;
+uniform sampler2D tNow, tDepth, tThen; uniform mat4 uThen; uniform vec2 uJitter; uniform float uMost, uJoined, uSmoke, uFrame, uFine;
 vec3 open_(vec3 e) { return uCode > 1.5 ? e : e * e; }
-/* between the dots of the last sum: a plain blend would blur it a little more with every step */
-vec4 old(vec2 uv, vec2 size) {
+/* between the dots of a picture by a curve through four of them each way, five reads: a plain blend would blur the last sum a little more with every step. Temperatures count from that of the air, at night most are below it: never cut them off at nought */
+vec4 between(sampler2D t, vec2 uv, vec2 size) {
   vec2 p = uv * size, c = floor(p - .5) + .5, f = p - c, f2 = f * f, f3 = f2 * f, w0 = -.5 * f3 + f2 - .5 * f, w1 = 1.5 * f3 - 2.5 * f2 + 1., w3 = .5 * f3 - .5 * f2, w12 = 1. - w0 - w3;
-  vec2 a = (c - 1.) / size, b = (c + (w12 - w1) / w12) / size, d = (c + 2.) / size; vec4 mid = texture(tThen, b);
+  vec2 a = (c - 1.) / size, b = (c + (w12 - w1) / w12) / size, d = (c + 2.) / size; vec4 mid = texture(t, b);
   float u = w12.x * w0.y, l = w0.x * w12.y, m = w12.x * w12.y, r = w3.x * w12.y, o = w12.x * w3.y;
-  return vec4(max((texture(tThen, vec2(b.x, a.y)).rgb * u + texture(tThen, vec2(a.x, b.y)).rgb * l + mid.rgb * m + texture(tThen, vec2(d.x, b.y)).rgb * r + texture(tThen, vec2(b.x, d.y)).rgb * o) / (u + l + m + r + o), 0.), mid.a);
+  return vec4(max((texture(t, vec2(b.x, a.y)).rgb * u + texture(t, vec2(a.x, b.y)).rgb * l + mid.rgb * m + texture(t, vec2(d.x, b.y)).rgb * r + texture(t, vec2(b.x, d.y)).rgb * o) / (u + l + m + r + o), uCode > 1.5 ? -99. : 0.), mid.a);
+}
+/* light between 0 and 1 of a dot of the drawn picture. moves: it moves by itself; here: smoke lies over it. The join has written both into two bits: 0 moves, then how much is seen through the smoke */
+vec3 look(ivec2 q, inout float moves, inout float here) {
+  vec4 s = texelFetch(tNow, q, 0);
+  if (uJoined > .5) { moves = max(moves, step(s.a, .17)); here = max(here, 1.5 - 1.5 * s.a); return open_(s.rgb); }
+  moves = max(moves, uCode > 1.5 ? s.g : s.a - 1.2); return tone(s.rgb);
 }
 void main() {
   // how the dots of the drawn picture lie around this dot of the screen
   vec2 few = vec2(textureSize(tNow, 0)), all_ = vec2(textureSize(tThen, 0)), at = uvAt * few; ivec2 top = ivec2(few) - 1, base = clamp(ivec2(at), ivec2(0), top);
-  vec3 sum = vec3(0.), plain = vec3(0.), one = vec3(0.), two = vec3(0.), low = vec3(9.), high = vec3(0.); float w = 0., v = 0., moves = 0., here = 0.;
-  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
-    ivec2 q = clamp(base + ivec2(x, y), ivec2(0), top); vec4 s = texelFetch(tNow, q, 0), g = texelFetch(tFlags, q, 0); vec3 c = uJoined > .5 ? open_(s.rgb) : tone(s.rgb); vec2 d = vec2(base + ivec2(x, y)) + .5 - uJitter - at; float far = dot(d, d);
-    // the nearer a sample is to the middle of this dot, the more it says about it. What has no past is drawn from the present picture alone, by a curve through its dots
-    float k = exp(-uFine * far), l = (1. - far) * exp(-1.3 * far); sum += c * k; w += k; plain += c * l; v += l; one += c; two += c * c; low = min(low, c); high = max(high, c);
-    moves = max(moves, uCode > 1.5 ? g.g : g.a - 1.2); here = max(here, uJoined > .5 ? 1. - s.a : 0.);
+  vec3 sum = vec3(0.), one = vec3(0.), two = vec3(0.); float w = 0., moves = 0., here = 0.; vec2 off = vec2(base) + .5 - uJitter - at;
+  // the nearest one and its four neighbours: this runs for every dot of the screen, and every read counts for the warmth of a phone
+  for (int i = 0; i < 5; i++) {
+    ivec2 to = i == 0 ? ivec2(0) : i < 3 ? ivec2(2 * i - 3, 0) : ivec2(0, 2 * i - 7); vec3 c = look(clamp(base + to, ivec2(0), top), moves, here); vec2 d = off + vec2(to);
+    // the nearer a sample is to the middle of this dot, the more it says about it: as exp(-uFine * dot(d, d)), but cheaper
+    float k = max(1. - uFine * .2175 * dot(d, d), 0.); k *= k; k *= k; sum += c * k; w += k; one += c; two += c * c;
   }
   vec4 then = uThen * vec4(uvAt * 2. - 1., texelFetch(tDepth, base, 0).r * 2. - 1., 1.); vec2 was = then.xy / then.w * .5 + .5; float speed = length((was - uvAt) * all_);
-  vec4 h = speed < .02 ? texelFetch(tThen, ivec2(gl_FragCoord.xy), 0) : old(was, all_); h.rgb = open_(h.rgb);
+  vec4 h = speed < .02 ? texelFetch(tThen, ivec2(gl_FragCoord.xy), 0) : between(tThen, was, all_); h.rgb = open_(h.rgb);
   // nothing is known of what comes in at the rim, and of what somebody has walked away from. What moves is never added up, not even twice: a man in his stride would be a blur
   float n = moves > .15 || was.x < 0. || was.y < 0. || was.x > 1. || was.y > 1. ? 0. : min(h.a * h.a * ${MOST}., uMost);
   // what differs too much from everything around it here belongs to something that is no longer in this place
-  vec3 mean = one / 9., wide = sqrt(max(two / 9. - mean * mean, 0.)) * mix(3.5, 1.4, smoothstep(.07, 1.3, speed)) + .002; h.rgb = clamp(h.rgb, mean - wide, mean + wide);
-  w = min(w, 1.); vec3 now = mix(clamp(plain / v, low, high), sum / max(w, 1e-4), n > 0. ? smoothstep(0., 2.5, n) * smoothstep(.02, .2, w) : 0.);
-  float a = n > 0. ? max(w / (n + w), uSmoke * here) : 1.;
+  vec3 mean = one / 5., wide = sqrt(max(two / 5. - mean * mean, 0.)) * mix(3.5, 1.4, smoothstep(.07, 1.3, speed)) + .002; h.rgb = clamp(h.rgb, mean - wide, mean + wide);
+  w = min(w, 1.); vec3 now = sum / max(w, 1e-4);
+  if (n < 2.5) {
+    // what has hardly any past is drawn from the present picture, by a curve through its dots
+    vec3 plain = between(tNow, (at + uJitter) / few, few).rgb; now = mix(uJoined > .5 ? open_(plain) : tone(plain), now, smoothstep(0., 2.5, n) * smoothstep(.02, .2, w));
+  }
+  float a = n > 0. ? max(w / (n + w), uSmoke * min(here, 1.)) : 1.;
   // the count of samples has only four steps
   vec3 by = dice(uFrame); o = vec4(shut(mix(h.rgb, now, a)) + by / 1023., (moves > .15 ? 0. : sqrt(min(n + w, max(uMost, 1.)) / ${MOST}.)) + by.x * .3333);
 }`
@@ -78,7 +88,7 @@ export class Calm {
   private readonly before = new THREE.Matrix4(); private readonly now = new THREE.Matrix4(); private readonly back = new THREE.Matrix4()
   private jitter: readonly [number, number] = [0, 0]
   readonly pass = new Pass('calm', shader, {
-    tNow: { value: null }, tFlags: { value: null }, tDepth: { value: null }, tThen: { value: null }, uThen: { value: new THREE.Matrix4() }, uJitter: { value: new THREE.Vector2() }, uMost: { value: MOST }, ...packed, uJoined: { value: 0 }, uSmoke: { value: 0.5 },
+    tNow: { value: null }, tDepth: { value: null }, tThen: { value: null }, uThen: { value: new THREE.Matrix4() }, uJitter: { value: new THREE.Vector2() }, uMost: { value: MOST }, ...packed, uJoined: { value: 0 }, uSmoke: { value: 0.5 },
     uFrame: { value: 0 }, uFine: { value: 3.5 },
   })
 
@@ -99,12 +109,12 @@ export class Calm {
   }
 
   /**
-   * `flags`: the city as it was drawn, which says what moves; `joined`: `picture` is packed already, and its alpha says how much of what lies behind the smoke is still seen; `anew`: another camera, another hour, another place; `hit`: seconds since the last one, in its light everything changes, and its smoke boils
+   * `joined`: `picture` has gone through the join and is packed already; `depth`: of the city; `anew`: another camera, another hour, another place; `hit`: seconds since the last one, in its light everything changes, and its smoke boils
    */
-  draw(renderer: THREE.WebGLRenderer, picture: Target, flags: Target, joined: boolean, anew: boolean, hit: number): Target {
+  draw(renderer: THREE.WebGLRenderer, picture: Target, depth: THREE.Texture, joined: boolean, anew: boolean, hit: number): Target {
     const u = this.pass.uniforms, from = this.two[this.turn & 1]!, into = this.two[(this.turn + 1) & 1]!
     if (this.code !== packed.uCode.value || this.gain !== packed.uGain.value) { this.code = packed.uCode.value; this.gain = packed.uGain.value; anew = true }
-    u.tNow!.value = picture.texture; u.tFlags!.value = flags.texture; u.tDepth!.value = flags.depthTexture; u.tThen!.value = from.texture
+    u.tNow!.value = picture.texture; u.tDepth!.value = depth; u.tThen!.value = from.texture
     ;(u.uThen!.value as THREE.Matrix4).multiplyMatrices(this.before, this.back); (u.uJitter!.value as THREE.Vector2).set(...this.jitter)
     u.uMost!.value = anew || !this.shown ? 0 : hit < 0.6 ? 1.4 : MOST; u.uSmoke!.value = THREE.MathUtils.lerp(1, 0.4, THREE.MathUtils.smoothstep(hit, 1.5, 6)); u.uJoined!.value = joined ? 1 : 0
     u.uFrame!.value = this.turn % 61

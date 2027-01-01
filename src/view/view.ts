@@ -89,6 +89,8 @@ export class GameView implements View {
   private last = ''
   /** where the drone was in the last picture, and its lens: nobody flies that far in between, so a mission has begun somewhere else, and that picture too settles at once */
   private readonly was = new THREE.Vector4()
+  /** for so many more pictures a new place may still be without some of its ground and houses */
+  private young = 0
   private time = 0
   private readonly casters: THREE.Mesh[] = []
   /** dots of one metre under the cross */
@@ -300,8 +302,11 @@ export class GameView implements View {
     this.sky.set(state.timeOfDay as TimeOfDay)
     // measured: before that the day camera uses what is usual at this hour
     const measured = this.builder.has('probe'), now = `${thermal} ${this.sky.now} ${measured}`, { position: [x, y, z], fov } = state.camera, { was } = this
-    const fresh = now !== this.last || Math.hypot(x - was.x, y - was.y, z - was.z) > 60 || Math.abs(Math.log(fov / was.w)) > 0.5
+    const moved = Math.hypot(x - was.x, y - was.y, z - was.z) > 60 || Math.abs(Math.log(fov / was.w)) > 0.5, fresh = moved || now !== this.last
     this.last = now; was.set(x, y, z, fov)
+    // at a new place they come over the first ten pictures or so: as soon as all of it is there it is measured at once for a second time, whether the clock runs or not
+    this.young = moved ? 60 : this.young - 1
+    const whole = this.young > 0 && !moved && this.complete; if (whole) this.young = 0
     // the moment of a hit costs the page more than any other, and nobody shall see the picture change its dots then. And while shaders are being built, in the first ten seconds, pictures are
     // late whatever their size: once the very first look at the town had a quarter fewer dots for that
     if (fresh || this.effects.since < 4 || !this.builder.idle) this.pace.rest()
@@ -314,7 +319,7 @@ export class GameView implements View {
     this.shadow.fit(this.camera, state.camera, this.height)
     const calm = !this.without.includes('calm') && this.builder.has('calm') ? this.calm : null
     this.effects.update(state, dt)
-    this.traffic = state.traffic; this.tracks.update(state.traffic, state.time, this.smoke); this.tracks.show(thermal)
+    this.traffic = state.traffic; this.tracks.update(state.traffic, state.time, this.smoke); this.tracks.stand(state.crowd, this.spot.x, this.spot.z, this.dots > 12 ? 50 : 0); this.tracks.show(thermal)
     this.parts.update(state, this.camera, this.pixelsPerMetre)
     this.lamps.update(1 / this.pixelsPerMetre(1))
 
@@ -345,11 +350,11 @@ export class GameView implements View {
       picture = this.joined
     }
     // in the light of a hit everything changes from one picture to the next
-    if (calm) picture = calm.draw(r, picture, this.light, picture === this.joined, fresh, this.effects.since); else if (picture === this.light) packed.uCode.value = 0
+    if (calm) picture = calm.draw(r, picture, this.light.depthTexture!, picture === this.joined, fresh, this.effects.since); else if (picture === this.light) packed.uCode.value = 0
     // stronger over warm ground, and only where the lens is long
     const shimmer = Math.min(1.5, 0.62 / state.camera.fov) * (thermal ? 0.7 : 1) * (0.5 + this.sky.hour.warm * 1.4) * (Math.min(this.width, this.height) / 1080)
     // the cloud of a hit must not make the rest of the picture brighter or darker
-    const hold = this.effects.since < 7, settle = fresh || (this.still && !hold)
+    const hold = this.effects.since < 7, settle = fresh || ((this.still || whole) && !hold)
     this.day.clean = this.thermal.clean = this.without.includes('grain'); this.day.calm = !!calm
     this.day.towards(this.camera)
     if (thermal) this.thermal.draw(r, picture, null, state.camera.mode === 'bhot', dt, this.frame, settle, this.effects.blind, state.time, shimmer, hold)

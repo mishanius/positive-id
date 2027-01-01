@@ -28,7 +28,9 @@ void main() {
   ivec2 p = ivec2(gl_FragCoord.xy); vec4 c = texelFetch(tColour, p, 0); float open = 1.; // how much of what lies behind the smoke is still seen
 #ifdef DAY
   // over 2: it moves by itself (calm.ts). What is left is the share of its light that comes straight from the sun
-  if (c.a > 1.2) c.a = max(c.a - 2., 0.);
+  bool moves = c.a > 1.35; if (c.a > 1.2) c.a = max(c.a - 2., 0.);
+#else
+  bool moves = c.g > .15;
 #endif
   float d = texelFetch(tDepth, p, 0).r, z = uLens.x * uLens.y / (uLens.y - d * (uLens.y - uLens.x));
 #ifdef DAY
@@ -98,7 +100,8 @@ void main() {
 #endif
   }
 #endif
-  o = vec4(shut(tone(c.rgb)) + dice(sfFrame) / 1023., open);
+  // two bits are left for the adding up (calm.ts): 0 it moves, else how much of what lies behind the smoke is still seen
+  o = vec4(shut(tone(c.rgb)) + dice(sfFrame) / 1023., moves ? 0. : (1. + 2. * open) / 3.);
 }`
 
 export class Join {

@@ -94,6 +94,10 @@ export class Pages {
         } else {
           vec2 o = vWorld.xz / ${2 * OVER}. + .5; s.sunWarm = 11.; s.roughness = .92;
           s.albedo = max(abs(o.x - .5), abs(o.y - .5)) < .499 ? textureLod(cOver, vec2(o.x, 1. - o.y), 0.).rgb : vec3(.26, .215, .145);
+          #ifdef SF_HEAT
+          // what is green stays cool, as in the pages: or a new place would seem too warm for its first ten pictures, and the camera would begin too dark
+          float green = smoothstep(1., 1.1, s.albedo.g / max(s.albedo.r, .003)) * (1. - smoothstep(.13, .2, luminance(s.albedo))); s.sunWarm -= 7.4 * green; s.heat = -1.3 * green;
+          #endif
         }`,
     })
   }

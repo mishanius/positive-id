@@ -1,13 +1,14 @@
 /**
  * What driving leaves on the street. Tyres leave dark marks where somebody brakes as hard as he can or throws his car round a corner, and for a few seconds they are warm.
  * And under a car that has stood for a while with its engine on lies a warm patch, which only the thermal camera sees: there he was.
+ * At the feet of people the ground sees hardly any sky: without that bit of shade they float as soon as one sees their shoes.
  */
 import * as THREE from 'three'
-import type { TrafficState } from '../../contracts.ts'
+import type { CrowdState, TrafficState } from '../../contracts.ts'
 import { announce, shared } from '../surface.ts'
 
-/** pieces of marks, and patches, at most; the oldest make room */
-const MARKS = 512, PATCHES = 24
+/** pieces of marks, patches, and people seen from near, at most; the oldest make room */
+const MARKS = 512, PATCHES = 24, FEET = 96
 /** m/s² sideways and while braking: where a tyre begins to slip, and where it leaves all it can */
 const ASIDE = [5.2, 7.6] as const, BRAKES = [4.9, 6.4] as const
 /** wheels: metres from the middle of the car to the side, and ahead of it and behind it; a piece of a mark is so long */
@@ -65,13 +66,13 @@ const lay = (shape: THREE.InstancedBufferGeometry, warm: number, fade: number): 
 
 export class Tracks {
   readonly object = new THREE.Group()
-  private readonly marks = new Boxes(MARKS); private readonly patches = new Boxes(PATCHES)
-  private readonly dark = lay(this.marks.shape, 0, 1); private readonly warm = lay(this.marks.shape, 7, 9); private readonly stood = lay(this.patches.shape, 1, 55)
+  private readonly marks = new Boxes(MARKS); private readonly patches = new Boxes(PATCHES); private readonly feet = new Boxes(FEET)
+  private readonly dark = lay(this.marks.shape, 0, 1); private readonly warm = lay(this.marks.shape, 7, 9); private readonly stood = lay(this.patches.shape, 1, 55); private readonly under = lay(this.feet.shape, 0, 1)
   /** of every car: heading, speed, slip sideways and while braking, seconds it has stood; and where the open piece of the mark of each of its four wheels began (x, z; NaN: there is none) */
   private cars = new Float32Array(0); private open = new Float32Array(0)
   private time = -1
 
-  constructor() { this.object.add(this.dark, this.warm, this.stood) }
+  constructor() { this.object.add(this.dark, this.warm, this.stood, this.under) }
 
   clear(): void { this.marks.clear(); this.patches.clear(); this.cars.fill(NaN); this.open.fill(NaN); this.time = -1 }
 
@@ -118,9 +119,18 @@ export class Tracks {
   /** pieces of marks, and warm patches, that lie there now */
   counts(): [number, number] { return [this.marks.shape.instanceCount, this.patches.shape.instanceCount] }
 
+  /** who stands or walks within so many metres of the cross; 0: nobody is seen from near */
+  stand(c: CrowdState, x: number, z: number, reach: number): void {
+    this.feet.clear()
+    for (let i = 0, n = 0; i < c.count && n < FEET && reach > 0; i++) {
+      if (!c.visible[i] || !c.alive[i] || Math.abs(c.x[i]! - x) > reach || Math.abs(c.z[i]! - z) > reach) continue
+      this.feet.add(c.x[i]!, c.y[i]!, c.z[i]!, c.heading[i]!, 0.12, 0.16, 0.3, 0.45, 0); n++
+    }
+  }
+
   /** by day the marks, in the heat only what is warm of them */
   show(thermal: boolean): void {
     const some = this.marks.shape.instanceCount > 0
-    this.dark.visible = !thermal && some; this.warm.visible = thermal && some; this.stood.visible = thermal && this.patches.shape.instanceCount > 0
+    this.under.visible = !thermal && this.feet.shape.instanceCount > 0; this.dark.visible = !thermal && some; this.warm.visible = thermal && some; this.stood.visible = thermal && this.patches.shape.instanceCount > 0
   }
 }

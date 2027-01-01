@@ -32,7 +32,10 @@ class Probe {
     this.pass = new Pass('probe', smallShader, { tIn: { value: null }, uLog: { value: log ? 1 : 0 }, uRange: { value: new THREE.Vector2(low, span) }, ...(log ? packed : { uCode: { value: 0 }, uGain: { value: 1 } }) })
   }
 
+  private odd = false
   look(renderer: THREE.WebGLRenderer, picture: THREE.Texture, now = false): void {
+    // nothing that is measured here changes from one picture to the next: every second one is enough
+    if ((this.odd = !this.odd) && !now && this.fresh) return
     this.pass.uniforms.tIn!.value = picture
     this.pass.draw(renderer, this.small)
     if (this.busy && !now) return
@@ -55,13 +58,10 @@ float air1(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
 vec2 shimmer(vec2 uv, vec2 size) { vec2 p = uv * vec2(size.x / size.y, 1.) * 13.; float t = uClock * 2.3; return uv + uShimmer * vec2(air1(p + vec2(t, -t * .7)) + .5 * air1(p * 2.3 - t * 1.7), air1(p + vec2(9. - t * .8, t)) + .5 * air1(p * 2.3 + 40. + t * 1.4)) / size; }
 `
 
-/* Noise of a sensor, in specks two dots wide. The page magnifies our picture to the dots of the screen: noise as fine as our own dots comes out of that as a regular grid, sharp where dots meet and blurred between them */
+/* Noise of a sensor, in specks two dots wide: read at a slant from the picture of random numbers (surface.ts), each time at another place. Noise as fine as the dots would come out as a grid wherever the page magnifies our picture */
 const GRAIN = /* glsl */ `
-vec3 grain(vec2 dot_, float t) {
-  vec3 n = vec3(0.);
-  for (int i = 0; i < 9; i++) { vec2 e = vec2(i % 3, i / 3) - 1.; vec3 p = fract(vec3(dot_ + e, t) * vec3(.1031, .1030, .0973)); p += dot(p, p.yxz + 33.33); n += fract((p.xxy + p.yxx) * p.zyx) * (2. - abs(e.x)) * (2. - abs(e.y)); }
-  return n / 16. - .5;
-}
+uniform sampler2D sfGrain;
+vec3 grain(vec2 dot_, float t) { vec2 p = mat2(.8, .6, -.6, .8) * dot_ / 512. + fract(t * vec2(.754877, .569840)); return (vec3(textureLod(sfGrain, p, 0.).rg, textureLod(sfGrain, p * 1.13 + .37, 0.).r) - .5) * .54; }
 `
 
 // ------------------------------------------------------------------------------------------------------------ day
@@ -85,7 +85,7 @@ void main() {
 }`
 
 const dayShader = SHIMMER + GRAIN + OPEN + /* glsl */ `
-uniform sampler2D tIn, tGlow, tLocal; uniform vec3 uWhite, uVeil; uniform float uCalm, uFine, uBite, uExposure, uSharp, uTime, uNoise, uGlow, uColour, uBlack, uLocal; uniform vec4 uGlare; uniform vec2 uSide;
+uniform sampler2D tIn, tGlow, tLocal; uniform vec3 uWhite, uVeil; uniform float uCalm, uBite, uExposure, uSharp, uTime, uNoise, uGlow, uColour, uBlack, uLocal; uniform vec4 uGlare; uniform vec2 uSide;
 /* straight for most of the range, like video; only the last part of the highlights bends over, and very bright things lose their colour */
 vec3 curve(vec3 c) {
   float peak = max(c.r, max(c.g, c.b)), knee = .72;
@@ -107,30 +107,30 @@ vec3 between(vec2 uv, vec2 size) {
   vec2 a = (c - 1.) / size, b = (c + (w12 - w1) / w12) / size, d = (c + 2.) / size; float u = w12.x * w0.y, l = w0.x * w12.y, m = w12.x * w12.y, r = w3.x * w12.y, o = w12.x * w3.y;
   return max((texture(tIn, vec2(b.x, a.y)).rgb * u + texture(tIn, vec2(a.x, b.y)).rgb * l + texture(tIn, b).rgb * m + texture(tIn, vec2(d.x, b.y)).rgb * r + texture(tIn, vec2(b.x, d.y)).rgb * o) / (u + l + m + r + o), 0.);
 }
+/* light bent as in the sum (calm.ts), which is close to how a screen shows it: here edges and colours are worked on */
+vec3 bend(vec3 c) { c = max(c, 0.); return sqrt(uGain * c / (1. + uGain * max(c.r, max(c.g, c.b)))); }
+vec3 straight(vec3 e) { e *= e; return e / (uGain * max(1. - max(e.r, max(e.g, e.b)), .002)); }
 void main() {
   vec2 size = vec2(textureSize(tIn, 0)), px = 1. / size, at = shimmer(uvAt, size), v = uvAt - .5; float corner = dot(v, v) * 2.; corner *= corner; // 1 in the corners: no lens is as sharp there as in the middle
   vec3 a = vec3(0.), b = vec3(0.);
   for (int i = 0; i < 4; i++) { vec2 q = vec2(i & 1, i >> 1) * 2. - 1.; b += texture(tIn, at + q * px * (1.5 + .7 * corner)).rgb; }
-  if (uCalm > .5) {
-    // the sum has the dots of the screen. It is made of dots half as large again: what that takes from the finest things is given back here, and nothing else gets harder
-    a = between(at, size); vec3 n = vec3(0.); for (int i = 0; i < 4; i++) n += texture(tIn, at + (i < 2 ? vec2(float(i) * 2. - 1., 0.) : vec2(0., float(i) * 2. - 5.)) * px).rgb;
-    a = clamp(a + clamp(dot(a - n * .25, vec3(.299, .587, .114)) * uFine * (1. - .7 * corner), -.07, .07), 0., 1.);
-  } else {
+  // the sum has the dots of the screen: only where the air trembles does one look between them
+  if (uCalm > .5) a = uShimmer > .08 ? between(at, size) : texelFetch(tIn, ivec2(gl_FragCoord.xy), 0).rgb;
+  else {
     // Between our dots and those of the screen lies no whole number. Four reads a third of a dot away from the place keep fine things equally sharp everywhere, one read would not
     for (int i = 0; i < 4; i++) a += texture(tIn, at + (vec2(i & 1, i >> 1) * 2. - 1.) * px * (.36 + .7 * corner)).rgb * .25;
   }
-  a = max(opened(a) - uVeil, 0.); b = max(opened(b * .25) - uVeil, 0.);
+  b *= .25; if (uCode < .5) { a = bend(a); b = bend(b); }
+  // the electronics make edges a little harder; and a video signal carries colour more coarsely than brightness
+  float ya = dot(a, vec3(.299, .587, .114)), yb = dot(b, vec3(.299, .587, .114));
+  a = clamp(a + ((b - yb) - (a - ya)) * .65 + clamp((ya - yb) * uSharp, -.08, .08), 0., .999);
+  a = max(straight(a) - uVeil, 0.); b = max(straight(b) - uVeil, 0.);
   // the electronics lift what differs from its surroundings, so that walls in sun and shade stand apart even through two kilometres of air
   float own = log2(max(dot(b, vec3(.2126, .7152, .0722)), 1e-7)), lift = exp2(clamp(own - log2(max(exp2(around(uvAt)) - dot(uVeil, vec3(.2126, .7152, .0722)), 1e-7)), -2.2, 1.6) * uLocal);
   vec3 k = uExposure * uWhite * lift, glow = texture(tGlow, uvAt).rgb * uGlow;
   // light of the sun that strays about in the lens: a warm breath over the side of the picture that looks towards it
   glow += uGlare.rgb * uGlare.a * max(.5 + dot(v, uSide), 0.);
-  vec3 c = curve((a + glow) * k), wide = curve((b + glow) * k);
-  float edge = dot(c - wide, vec3(.299, .587, .114));
-  // a video signal carries colour more coarsely than brightness
-  c += ((wide - dot(wide, vec3(.299, .587, .114))) - (c - dot(c, vec3(.299, .587, .114)))) * .65;
-  c += clamp(edge * uSharp, -.12, .12);
-  c *= 1. - .16 * dot(v, v);
+  vec3 c = curve((a + glow) * k) * (1. - .16 * dot(v, v));
   // grain of the sensor: more in the dark parts when the gain is up, with a little colour
   vec3 n = grain(floor(gl_FragCoord.xy), fract(uTime * 7.13) * 91.7);
   c += (n.z * 1.9 + n * .9) * uNoise * mix(1.25, .6, smoothstep(0., .8, dot(c, vec3(.3, .6, .1))));
@@ -144,15 +144,15 @@ export class DayCamera {
   private readonly down = new Pass('down', downShader, { tIn: { value: null } })
   private readonly up = new Pass('up', upShader, { tIn: { value: null } }, { blending: THREE.AdditiveBlending, transparent: true })
   private readonly out = new Pass('day', dayShader, {
-    tIn: { value: null }, tGlow: { value: null }, uWhite: { value: new THREE.Vector3(1, 1, 1) }, ...packed, uCalm: { value: 0 }, uFine: { value: 0.25 }, uBite: { value: 0.36 }, uExposure: { value: 1 }, uSharp: { value: 0.55 }, uVeil: { value: new THREE.Vector3() }, uTime: { value: 0 },
+    sfGrain: shared.sfGrain, tIn: { value: null }, tGlow: { value: null }, uWhite: { value: new THREE.Vector3(1, 1, 1) }, ...packed, uCalm: { value: 0 }, uBite: { value: 0.36 }, uExposure: { value: 1 }, uSharp: { value: 0.55 }, uVeil: { value: new THREE.Vector3() }, uTime: { value: 0 },
     uNoise: { value: 0.012 }, uGlow: { value: 0.05 }, uColour: { value: 1.12 }, uBlack: { value: 0.012 }, uShimmer: { value: 0 }, uClock: { value: 0 }, tLocal: { value: null }, uLocal: { value: 0.2 }, /** colour and strength of stray sunlight, and where in the picture the sun is */ uGlare: { value: new THREE.Vector4() }, uSide: { value: new THREE.Vector2() },
   })
   /** no grain and no stray light, for a picture that has to be small as a file */
   clean = false
   /** the picture is a sum of many (calm.ts) and has all the dots of the screen */
   calm = false
-  /** for tests: how much it is sharpened, the finest things and everything; null: as usual */
-  sharp: [number, number] | null = null
+  /** for tests: how much it is sharpened; null: as usual */
+  sharp: number | null = null
   /** stops of light, and the light that lies over everything and is taken off as black */
   stops: number | null = null
   veil = 0
@@ -177,7 +177,7 @@ export class DayCamera {
     const { gain, key } = hour, late = Math.min(hour.night * 2.5, 1)
     // by day the shade is open and the air pale, as on photographs from up there; in the evening and at night it may be deep
     this.out.uniforms.uBite!.value = 0.24 + 0.12 * late
-    ;[this.out.uniforms.uFine!.value, this.out.uniforms.uSharp!.value] = this.sharp ?? [0.25, this.calm ? 0.5 : 0.55]; this.out.uniforms.uCalm!.value = this.calm ? 1 : 0
+    this.out.uniforms.uSharp!.value = this.sharp ?? (this.calm ? 0.66 : 0.55); this.out.uniforms.uCalm!.value = this.calm ? 1 : 0
     this.out.uniforms.uShimmer!.value = shimmer; this.out.uniforms.uClock!.value = time % 500
     if (measured) this.probe.look(renderer, picture.texture, still); else [this.stops, this.veil] = hour.start
     if (this.probe.fresh) {
@@ -256,7 +256,7 @@ void main() {
 export class ThermalCamera {
   private readonly probe: Probe
   private readonly detector: Target; private readonly half: Target; private readonly wide: Target; private readonly halo: Target; private readonly spare: Target
-  private readonly read = new Pass('detector', detectorShader, { tIn: { value: null }, uFrame: { value: 0 }, uGrain: { value: 0.075 }, ...packed })
+  private readonly read = new Pass('detector', detectorShader, { sfGrain: shared.sfGrain, tIn: { value: null }, uFrame: { value: 0 }, uGrain: { value: 0.075 }, ...packed })
   private readonly gauss = new Pass('gauss', gaussShader, { tIn: { value: null }, uStep: { value: new THREE.Vector2() }, uTop: { value: 1e4 } })
   private readonly out = new Pass('thermal', thermalShader, {
     tIn: { value: null }, tWide: { value: null }, tHalo: { value: null }, tCurve: { value: null }, uLow: { value: 0 }, uHigh: { value: 10 }, uDetail: { value: 0.5 }, uInvert: { value: 0 }, uFlash: { value: 0 }, uEnd: { value: 1 }, uShimmer: { value: 0 }, uClock: { value: 0 },
@@ -299,7 +299,8 @@ export class ThermalCamera {
       high = Math.max(high, Math.min(hot, middle + 13) * 0.75 + high * 0.25)
       high = Math.min(high, middle + 18); low = Math.max(low, middle - 8.5)
       const least = 9
-      if (high - low < least) { const c = (high + low) / 2; low = c - least * 0.45; high = c + least * 0.55 }
+      // A street at night differs by less than that. Then the middle of what is seen keeps its brightness: the few cold lawns that come into the picture or leave it must not change everything else
+      if (high - low < least) { low = THREE.MathUtils.clamp(middle - least * 0.47, high - least, low); high = low + least }
       const k = this.low === null || still ? 1 : 1 - Math.exp(-dt / (hold ? 6 : 0.35))
       this.low = (this.low ?? low) + (low - (this.low ?? low)) * k; this.high += (high - this.high) * k
       this.spread(k)

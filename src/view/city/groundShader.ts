@@ -194,12 +194,18 @@ void cPavers(inout Surface s, vec2 p, int layer, int kind) {
   // a low edge or a gap between two yards
   if (seam < 1.) { float line = 1. - smoothstep(.07 - px * .5, .07 + px * .5, seam); col = mix(col, plot.z < .5 ? vec3(.44, .42, .37) : vec3(.17, .15, .115), line * .8); col *= 1. - .22 * exp(-seam * 5.); }
   if (!yard && (style == 5 || style == 6)) { float band = cBump1(abs(fract(q.x / 5.4) - .5) * 5.4, .22); col = mix(col, vec3(.26, .235, .2), smoothstep(.3, .6, band) * .7); }
-  // feet, rain and time
-  col *= (.46 + .50 * a.r + .43 * a.g + .43 * b.g) * (.69 + .62 * c.r);
+  // feet, rain and time; but some of it was laid last year, or is washed every week, and is as plain as paper
+  float worn = mix(.12, 1.1, smoothstep(.34, .6, rnd.z * .6 + a.b * .4)); col *= mix(1.14, (.46 + .50 * a.r + .43 * a.g + .43 * b.g) * (.69 + .62 * c.r), worn);
+  // no square is in one piece: every few metres a field was taken up and laid again in another year, and here and there something was spilt. Without that paving looks empty from the air
+  {
+    vec2 cell = vec2(6.7, 4.9), g = q / cell + rnd.yz * 3., k2 = floor(g); vec4 h = cParts(cHash(uint(int(k2.x) + 4000), uint(int(k2.y) + 4000) + uint(rnd.w * 900.))), h2 = fract(h * 7.31); vec2 field = vec2(1.5, 1.2) + h2.xy * vec2(4.4, 3.2), f = (g - k2) * cell - h2.zw * (cell - field);
+    vec2 in2 = smoothstep(vec2(-px * .5), vec2(px * .5 + .01), f) * (1. - smoothstep(field - px * .5 - .01, field + px * .5, f)); float tone = h.x < .24 ? mix(.64, .84, h.y) : h.x < .36 ? mix(1.14, 1.30, h.y) : 1.; col *= mix(1., tone, in2.x * in2.y * min(worn * 1.4, 1.));
+    vec4 r; float spilt = max(cSpeck(p + 5.3, 3.3, .36, .42, r), cSpeck(p + 1.9, 1.7, .22, .17, r)); col *= 1. - .34 * spilt * (.5 + .5 * r.z) * worn;
+  }
   vec4 z = cAround(p);
   float soil = z.r * smoothstep(.25, .8, c.g * .7 + b.r * .5 + z.r * .35 - .2) + z.g * .35 * smoothstep(.45, .8, c.r);
   col = mix(col, vec3(.33, .265, .18) * (.85 + .3 * c.r), clamp(soil, 0., .75));
-  float stain = smoothstep(.54, .76, b.g * .5 + c.g * .5); col *= 1. - .40 * stain; float bleached = smoothstep(.60, .80, cN(p + 31., 19.).r); col = mix(col, vec3(.40, .37, .31), bleached * .28);
+  float stain = smoothstep(.54, .76, b.g * .5 + c.g * .5); col *= 1. - .40 * stain * worn; float bleached = smoothstep(.60, .80, cN(p + 31., 19.).r); col = mix(col, vec3(.40, .37, .31), bleached * .28);
   { vec4 r; float gum = max(cSpeck(p, .30, .22, .020, r), cSpeck(p + 2.1, 1.1, .16, .075, r)); col *= 1. - .40 * gum * (1. - smoothstep(.02, .06, px)); }
   cLitter(col, p, z.b, 1. - smoothstep(.1, .7, border));
   col *= 1. - .22 * (1. - smoothstep(.0, .35, border));

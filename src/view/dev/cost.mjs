@@ -12,7 +12,7 @@ await p.goto(`http://127.0.0.1:${srv.address().port}/?debug=1&quick&quality=${pr
 await p.evaluate(() => { window.__pid.start(1, 1); window.__pid.freeze() })
 for (const [name, look] of [['wide', { x: 0, z: 0, fov: 17, range: 2000, depression: 0.75, azimuth: 3.6 }], ['street', { x: 4, z: 14, fov: 2, range: 1800, depression: 0.75, azimuth: 3.6 }]]) {
   await p.evaluate((o) => window.__pid.look(o), look)
-  for (const without of ['', 'shade', 'calm']) for (const dots of [1.3, 1.65, 2]) {
+  for (const without of ['', 'shade', 'calm', 'shadow']) for (const dots of without ? [2] : [1.3, 1.65, 2]) {
     const ms = await p.evaluate(async ([w, d]) => {
       const v = window.__pid.view, gl = v.renderer.getContext(), px = new Uint8Array(4), draw = v.draw, wait = () => { v.renderer.setRenderTarget(null); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px) }; let state
       v.without = w; v.fix(d); v.draw = function (s, dt) { state = s; draw.call(this, s, dt) }

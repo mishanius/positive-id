@@ -199,7 +199,8 @@ float sfSunlight(vec3 P, vec3 n) {
   if (!sfInMap(P, k, q)) return 1.;
   vec4 m = sfShadowP[k];
   vec2 slope = sfSlope(n);
-  float z = q.z * m.z, turn = 6.2831853 * sfDither(gl_FragCoord.xy), lit = 0., bias = m.w * (.6 + .8 * length(slope));
+  // from read to read the arm of the spiral turns on by the golden angle
+  const mat2 ON = mat2(-.7373689, .6754903, -.6754903, -.7373689); float z = q.z * m.z, turn = 6.2831853 * sfDither(gl_FragCoord.xy), lit = 0.; vec2 arm = vec2(cos(turn), sin(turn)); float bias = m.w * (.6 + .8 * length(slope));
 #ifdef SF_HEAT
   bias += .05;
   float reach = max(.55, m.w * 2.5);
@@ -207,8 +208,8 @@ float sfSunlight(vec3 P, vec3 n) {
   bias += .003;
   float sum = 0., found = 0.;
   for (int i = 0; i < SF_SEARCH; i++) {
-    float t = (float(i) + .3) / float(SF_SEARCH), r = .9 * t * t + m.w * .7, a = turn + float(i) * 2.399963;
-    vec2 o = r * vec2(cos(a), sin(a));
+    float t = (float(i) + .3) / float(SF_SEARCH), r = .9 * t * t + m.w * .7;
+    vec2 o = r * arm; arm = ON * arm;
     float gap = z + dot(slope, o) - sfTap(k, q.xy + o * m.xy) * m.z;
     // only what is far enough away to reach over from there counts
     if (gap > bias && r < gap * sfSunWide + 1.6 * m.w) { sum += gap; found += 1.; }
@@ -217,8 +218,7 @@ float sfSunlight(vec3 P, vec3 n) {
   float reach = max(sum / found * sfSunWide, m.w * 1.35);
 #endif
   for (int i = 0; i < SF_SOFT; i++) {
-    float r = reach * sqrt((float(i) + .5) / float(SF_SOFT)), a = turn + float(i) * 2.399963;
-    vec2 o = r * vec2(cos(a), sin(a));
+    vec2 o = reach * sqrt((float(i) + .5) / float(SF_SOFT)) * arm; arm = ON * arm;
     lit += step(z + dot(slope, o) - sfTap(k, q.xy + o * m.xy) * m.z, bias);
   }
   return lit / float(SF_SOFT);
@@ -242,6 +242,8 @@ vec3 sfIrradiance(vec3 n) {
     + sfSh[6] * (3. * n.z * n.z - 1.) + sfSh[7] * (n.x * n.z) + sfSh[8] * (n.x * n.x - n.y * n.y));
 }
 vec3 sfReflection(vec3 r, float rough) {
+  // what is rough mirrors no picture of the sky, only its light from that side: that is most of the town, and angles are dear
+  if (rough > .78) return sfIrradiance(r);
   return textureLod(sfSky, vec2(atan(r.z, r.x) * .15915494 + .5, acos(clamp(r.y, -1., 1.)) * .31830989), sqrt(rough) * sfSkyLod).rgb;
 }
 
@@ -249,7 +251,7 @@ vec3 sfReflection(vec3 r, float rough) {
 float sfCloudShade(vec3 P) {
   if (sfClouds.x <= 0.) return 1.;
   vec2 p = (P.xz - sfSunDir.xz * (P.y / max(sfSunDir.y, .1)) + sfClouds.yz) * .0021;
-  return 1. - .25 * smoothstep(.86 - sfClouds.x * .55, 1.0 - sfClouds.x * .3, sfNoise(p) * .62 + sfNoise(p * 2.3 + 9.) * .27 + sfNoise(p * 5.1 + 4.) * .13);
+  return 1. - .25 * smoothstep(.86 - sfClouds.x * .55, 1.0 - sfClouds.x * .3, sfNoise(p) * .66 + sfNoise(p * 2.3 + 9.) * .36);
 }
 
 #ifndef SF_MOVES
@@ -262,20 +264,23 @@ float sfGrit(vec3 P) {
   return .5 + (mix(sfNoise(q), sfNoise(q * 2. + 5.1), f) - .5) / sqrt(f * f + (1. - f) * (1. - f));
 }
 
-/* sun, rain and dust: no two spots of a city have quite the same tone, and what stands upright is streaked downwards */
+/*
+ * sun, rain and dust: no two spots of a city have quite the same tone, and what stands upright is streaked downwards. And not every spot is equally worn: on real pictures from the air a
+ * third of all paving and a fifth of all open earth is as plain as paper, and the next piece is full of stains. The same restlessness everywhere is what gives a computer picture away
+ */
 vec3 sfWeather(vec3 P, vec3 c) {
   float wide = sfNoise(P.xz * .043 + 3.7), near = sfNoise(P * mix(vec3(.33), vec3(1.15, .07, 1.15), smoothstep(.7, .3, abs(vNormal.y))) + 7.9);
   // grass and earth change their colour from step to step, fresh and dry; grey things and sand much less
   float soil = smoothstep(.25, .42, 1. - min(c.r, min(c.g, c.b)) / max(max(c.r, max(c.g, c.b)), .01)) * smoothstep(.3, .7, abs(vNormal.y));
-  vec3 tone = (1. + (wide - .5) * .26 + (near - .5) * .3) * (1. + (1. - 2. * (wide * .4 + near * .6)) * (.4 + .6 * soil) * vec3(.11, 0., -.16));
+  float busy = smoothstep(.26, .74, wide); vec3 tone = (1. + (wide - .5) * .26 + (near - .5) * .3) * (1. + (1. - 2. * (wide * .4 + near * .6)) * (.4 + .6 * soil) * vec3(.11, 0., -.16));
 #ifndef SF_CROWN
   // tufts, stones and bare spots from half a metre to three: on real pictures from the air open earth is as restless as a roof, a lawn much less; and streets and squares have their stains and repairs
   if (P.y < .6 && vNormal.y > .5) {
     vec3 size = vec3(3.1, 1.3, .55), seen = smoothstep(vec3(.9), vec3(.3), sfPixel / size); vec2 a = mat2(.8, .6, -.6, .8) * P.xz, b = mat2(.35, .94, -.94, .35) * P.xz;
-    tone *= 1. + mix(.34, mix(.4, 1.2, smoothstep(.95, 1.3, c.r / max(c.g, .01))), soil) * dot(vec3(sfNoise(a / size.x), sfNoise(b / size.y + 31.), sfNoise(a / size.z + 7.)) - .5, seen * vec3(.75, .7, .6)) * vec3(1.05, .95, 1.);
+    tone *= 1. + mix(.34, mix(.3, 1.1, smoothstep(.95, 1.3, c.r / max(c.g, .01))), soil) * mix(.2, 1.5, busy) * dot(vec3(sfNoise(a / size.x), sfNoise(b / size.y + 31.), sfNoise(a / size.z + 7.)) - .5, seen * vec3(.75, .7, .6)) * vec3(1.05, .95, 1.);
   }
 #endif
-  return tone;
+  return tone * (1. + (sfGrit(P) - .5) * mix(.15, .6, busy));
 }
 #endif
 
@@ -453,7 +458,7 @@ ${heat ? /* glsl */ `
   float sfSun = sfFaces ? sfSunlight(vWorld, vNormal) : 0.;
 #endif
 #ifndef SF_MOVES
-  s.albedo *= sfWeather(vWorld, s.albedo) * (.75 + .5 * sfGrit(vWorld));
+  s.albedo *= sfWeather(vWorld, s.albedo);
 #endif
   sfOut = sfDayLight(s, V, sfSun);
 #ifdef SF_CUTOUT
