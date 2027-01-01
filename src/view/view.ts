@@ -10,7 +10,7 @@ import { Tracks } from './fx/tracks.ts'
 import { Join } from './join.ts'
 import { Lamps } from './lamps.ts'
 import { Pace } from './pace.ts'
-import { target, type Target } from './pass.ts'
+import { target, TEN, type Target } from './pass.ts'
 import { DayCamera, ThermalCamera } from './sensors.ts'
 import { ContactShade } from './shade.ts'
 import { CASTS, SunShadow } from './shadow.ts'
@@ -43,7 +43,7 @@ const LEVELS: Record<Quality | 'safe', { shadow: number; samples: number; slices
   safe: { shadow: 0, samples: 0, slices: 0, steps: 3, wide: 844 },
 }
 /**
- * The most dots with which a phone draws the city, two for each point of the page. Each takes 56 bytes of the chip's memory, and each dot of the screen 8 more for the sum of the last pictures
+ * The most dots with which a phone draws the city, two for each point of the page. Each takes 52 bytes of the chip's memory, and each dot of the screen 8 more for the sum of the last pictures
  * (calm.ts); there are 185 MB for everything. Added up over half a second they fill all the dots of the screen.
  */
 const DOTS = 1.15e6
@@ -130,9 +130,10 @@ export class GameView implements View {
     b.pass(this.day.last, 'day', 'screen')
     for (const p of this.day.passes) b.pass(p)
     this.shades()
-    for (const p of [this.join.passes[1]!, this.effects.volumes.march, this.effects.volumes.trails]) b.pass(p)
+    b.pass(this.join.passes[1]!, 'day', 'ten')
+    for (const p of [this.effects.volumes.march, this.effects.volumes.trails]) b.pass(p)
     for (const p of this.thermal.passes) b.pass(p, 'heat', 'one')
-    b.pass(this.join.passes[2]!, 'heat')
+    b.pass(this.join.passes[2]!, 'heat', 'ten')
     b.pass(this.thermal.last, 'heat', 'screen')
     this.loader.early(this.phone, this.blocks)
     this.lamps = new Lamps(); this.tracks = new Tracks()
@@ -180,7 +181,7 @@ export class GameView implements View {
     const depth = new THREE.DepthTexture(w, h, this.phone ? THREE.UnsignedShortType : THREE.UnsignedIntType)
     depth.minFilter = depth.magFilter = THREE.NearestFilter
     this.light = target(w, h, { samples: level.samples, depthBuffer: true, depthTexture: depth })
-    this.joined = target(w, h)
+    this.joined = target(w, h, TEN)
     this.shade = level.slices ? new ContactShade(w, h, level.slices, level.steps, this.renderer.extensions.has('EXT_color_buffer_float')) : null
     // not on a machine that is too slow or has no second sample for a dot: there what moves would tremble
     const calm = level.samples && this.ease < 2, { screen } = this
@@ -237,7 +238,7 @@ export class GameView implements View {
 
   /** the steps of the contact shade are built like everything else: until they are there the picture does without */
   private shades(): void {
-    if (this.shade) for (const p of [this.shade.toZ, this.shade.shade, this.shade.blur, this.join.passes[0]!]) this.builder.pass(p)
+    if (this.shade) { for (const p of [this.shade.toZ, this.shade.shade, this.shade.blur]) this.builder.pass(p); this.builder.pass(this.join.passes[0]!, 'day', 'ten') }
     if (this.calm) this.builder.pass(this.calm.pass, 'day', 'ten')
   }
 
@@ -301,8 +302,9 @@ export class GameView implements View {
     const measured = this.builder.has('probe'), now = `${thermal} ${this.sky.now} ${measured}`, { position: [x, y, z], fov } = state.camera, { was } = this
     const fresh = now !== this.last || Math.hypot(x - was.x, y - was.y, z - was.z) > 60 || Math.abs(Math.log(fov / was.w)) > 0.5
     this.last = now; was.set(x, y, z, fov)
-    // the moment of a hit costs the page more than any other, and nobody shall see the picture change its dots then
-    if (fresh || this.effects.since < 4) this.pace.rest()
+    // the moment of a hit costs the page more than any other, and nobody shall see the picture change its dots then. And while shaders are being built, in the first ten seconds, pictures are
+    // late whatever their size: once the very first look at the town had a quarter fewer dots for that
+    if (fresh || this.effects.since < 4 || !this.builder.idle) this.pace.rest()
     r.info.reset(); this.drawn?.clear()
     this.aim(state)
     shared.sfClouds.value.y = -state.time * 6.5; shared.sfClouds.value.z = -state.time * 2.6
@@ -329,6 +331,8 @@ export class GameView implements View {
 
     const distance = this.camera.position.distanceTo(this.spot), busy = this.effects.busy && this.builder.has(thermal ? 'join BLASTS' : 'join DAY BLASTS'), j = this.join.uniforms
     let picture = this.light
+    // from here on ten bits for each colour are enough (calm.ts)
+    packed.uCode.value = thermal ? 2 : 1; packed.uGain.value = 2 ** this.sky.hour.start[0]
     const shade = !thermal && !this.without.includes('shade') && this.builder.has('join DAY') ? this.shade : null
     if (shade) {
       j.tShade.value = shade.draw(r, this.light, this.camera, distance, this.pixelsPerMetre(distance), this.frame % 64)
@@ -341,12 +345,12 @@ export class GameView implements View {
       picture = this.joined
     }
     // in the light of a hit everything changes from one picture to the next
-    if (calm) picture = calm.draw(r, picture, this.light, picture === this.joined, thermal, 2 ** this.sky.hour.start[0], fresh, this.effects.since); else packed.uCode.value = 0
+    if (calm) picture = calm.draw(r, picture, this.light, picture === this.joined, fresh, this.effects.since); else if (picture === this.light) packed.uCode.value = 0
     // stronger over warm ground, and only where the lens is long
     const shimmer = Math.min(1.5, 0.62 / state.camera.fov) * (thermal ? 0.7 : 1) * (0.5 + this.sky.hour.warm * 1.4) * (Math.min(this.width, this.height) / 1080)
     // the cloud of a hit must not make the rest of the picture brighter or darker
     const hold = this.effects.since < 7, settle = fresh || (this.still && !hold)
-    this.day.clean = this.thermal.clean = this.without.includes('grain')
+    this.day.clean = this.thermal.clean = this.without.includes('grain'); this.day.calm = !!calm
     this.day.towards(this.camera)
     if (thermal) this.thermal.draw(r, picture, null, state.camera.mode === 'bhot', dt, this.frame, settle, this.effects.blind, state.time, shimmer, hold)
     else this.day.draw(r, picture, null, this.sky.white, this.sky.hour, dt, state.time + this.frame * 0.013, settle, shimmer, hold, measured)

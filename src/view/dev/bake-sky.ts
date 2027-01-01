@@ -97,6 +97,12 @@ export function bakeSky(renderer: THREE.WebGLRenderer, time: TimeOfDay): string 
   let level = new Float32Array(w * hh * 3), lw = w, lh = hh
   for (let y = 0; y < hh * 4; y++) for (let x = 0; x < W; x++) for (let c = 0; c < 3; c++) level[((y >> 2) * w + (x >> 2)) * 3 + c]! += read[(y * W + x) * 4 + c]! / 16
 
+  // away from a low sun the sky is deep blue; the small model of the air above, and its clouds, leave it grey and a little red
+  if (time === 'dusk') for (let y = 0; y < hh; y++) for (let x = 0; x < w; x++) {
+    const b = (1 - (y + 0.5) / hh) * Math.PI, a = ((x + 0.5) / w - 0.5) * 2 * Math.PI, to = Math.max(Math.cos(a) * Math.sin(b) * direction.x + Math.cos(b) * direction.y + Math.sin(a) * Math.sin(b) * direction.z, 0) ** 3
+    ;[0.52, 0.8, 1.22].forEach((t, k) => { level[(y * w + x) * 3 + k]! *= t + (1 - t) * to })
+  }
+
   const sh = Array.from({ length: 9 }, () => new THREE.Vector3()), ring = new THREE.Vector3(), all = new THREE.Vector3(), c = new THREE.Vector3()
   let rings = 0, alls = 0
   for (let y = 0; y < hh; y++) {

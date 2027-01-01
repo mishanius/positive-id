@@ -3,6 +3,7 @@
  * the light of the flash, heat that stays, and the shadow of the smoke are laid on by position, so that they lie on everything alike.
  */
 import * as THREE from 'three'
+import { PACK, packed } from './calm.ts'
 import { SHADE } from './fx/cloud.ts'
 import { Pass, type Target } from './pass.ts'
 import { shared } from './surface.ts'
@@ -10,8 +11,8 @@ import { shared } from './surface.ts'
 export const MARKS = 12, SMOKES = 6
 const sunny = new THREE.Vector3()
 
-const shader = /* glsl */ `
-uniform sampler2D tColour, tDepth; uniform vec4 uLens;
+const shader = PACK + /* glsl */ `
+uniform sampler2D tColour, tDepth; uniform vec4 uLens; uniform float sfFrame;
 #ifdef DAY
 uniform sampler2D tShade; uniform float uSame, uStrength; uniform vec3 uVeil;
 #endif
@@ -97,11 +98,12 @@ void main() {
 #endif
   }
 #endif
-  o = vec4(c.rgb, open);
+  o = vec4(shut(tone(c.rgb)) + dice(sfFrame) / 1023., open);
 }`
 
 export class Join {
   readonly uniforms = {
+    ...packed, sfFrame: shared.sfFrame,
     tColour: { value: null as THREE.Texture | null }, tDepth: { value: null as THREE.Texture | null }, tShade: { value: null as THREE.Texture | null }, tSmoke: { value: null as THREE.Texture | null }, tCloud: { value: null as THREE.Texture | null }, uWindow: { value: new THREE.Vector4(0, 0, 1, 1) }, uPart: { value: new THREE.Vector2(1, 1) }, uCloudy: { value: 0 }, uLens: { value: new THREE.Vector4() },
     uSame: { value: 1 }, uStrength: { value: 1 }, /** light of the air between the camera and the ground */ uVeil: { value: new THREE.Vector3() }, uEye: { value: new THREE.Vector3() }, uAhead: { value: new THREE.Vector3() }, uRight: { value: new THREE.Vector3() }, uUp: { value: new THREE.Vector3() },
     /** the last blast: where, and how bright its light still is */

@@ -105,7 +105,8 @@ export class Water {
         s.normal = normalize(vec3(-g.x, 1., -g.y));
         // of every wave one sees the side that looks at the camera: it mirrors the deep blue high up and not the pale sky over the horizon
         vec2 eye = cameraPosition.xz - p; float low = smoothstep(1., .25, cameraPosition.y / length(eye)); s.normal = normalize(s.normal + .2 * low * vec3(normalize(eye), 0.).xzy);
-        s.roughness = clamp(sqrt(sqrt(.0004 + lost * (sfSunDir.y < .3 ? .2 : .55))), .05, .5);
+        // a low sun is drawn flash by flash (below): spread evenly over the water its gold would turn the sea brown
+        s.roughness = sfSunDir.y < .3 ? .06 : clamp(sqrt(sqrt(.0004 + lost * .55)), .05, .5);
         // sand shines through where it is shallow, and clouds of it hang in the water
         float cloud = CALM(p * .012 + 3.), reef = smoothstep(.52, .68, CALM(vec2(p.x * .022, p.y * .011) + 70.)) * smoothstep(20., 60., off) * smoothstep(420., 160., off), silt = CALM(vec2(p.x * .03, p.y * .008) + 20.); vec3 shallow = vec3(.105, .155, .14), mid = mix(vec3(.02, .088, .092), vec3(.01, .09, .12), low), sea = mix(vec3(.005, .034, .044), vec3(.002, .056, .108), low); // dark and green from straight above, blue from the side: both measured
         s.albedo = mix(mix(shallow, mid, smoothstep(6., 60., off + 40. * (silt - .5))), sea, clamp(deep * 1.3 - .1 + .5 * (cloud - .5), 0., 1.)) * (.85 + .3 * cloud) * (1. - .45 * reef);

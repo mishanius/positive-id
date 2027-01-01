@@ -85,7 +85,7 @@ void main() {
 }`
 
 const dayShader = SHIMMER + GRAIN + OPEN + /* glsl */ `
-uniform sampler2D tIn, tGlow, tLocal; uniform vec3 uWhite, uVeil; uniform float uFine, uBite, uExposure, uSharp, uTime, uNoise, uGlow, uColour, uBlack, uLocal; uniform vec4 uGlare; uniform vec2 uSide;
+uniform sampler2D tIn, tGlow, tLocal; uniform vec3 uWhite, uVeil; uniform float uCalm, uFine, uBite, uExposure, uSharp, uTime, uNoise, uGlow, uColour, uBlack, uLocal; uniform vec4 uGlare; uniform vec2 uSide;
 /* straight for most of the range, like video; only the last part of the highlights bends over, and very bright things lose their colour */
 vec3 curve(vec3 c) {
   float peak = max(c.r, max(c.g, c.b)), knee = .72;
@@ -111,7 +111,7 @@ void main() {
   vec2 size = vec2(textureSize(tIn, 0)), px = 1. / size, at = shimmer(uvAt, size), v = uvAt - .5; float corner = dot(v, v) * 2.; corner *= corner; // 1 in the corners: no lens is as sharp there as in the middle
   vec3 a = vec3(0.), b = vec3(0.);
   for (int i = 0; i < 4; i++) { vec2 q = vec2(i & 1, i >> 1) * 2. - 1.; b += texture(tIn, at + q * px * (1.5 + .7 * corner)).rgb; }
-  if (uCode > .5) {
+  if (uCalm > .5) {
     // the sum has the dots of the screen. It is made of dots half as large again: what that takes from the finest things is given back here, and nothing else gets harder
     a = between(at, size); vec3 n = vec3(0.); for (int i = 0; i < 4; i++) n += texture(tIn, at + (i < 2 ? vec2(float(i) * 2. - 1., 0.) : vec2(0., float(i) * 2. - 5.)) * px).rgb;
     a = clamp(a + clamp(dot(a - n * .25, vec3(.299, .587, .114)) * uFine * (1. - .7 * corner), -.07, .07), 0., 1.);
@@ -144,11 +144,13 @@ export class DayCamera {
   private readonly down = new Pass('down', downShader, { tIn: { value: null } })
   private readonly up = new Pass('up', upShader, { tIn: { value: null } }, { blending: THREE.AdditiveBlending, transparent: true })
   private readonly out = new Pass('day', dayShader, {
-    tIn: { value: null }, tGlow: { value: null }, uWhite: { value: new THREE.Vector3(1, 1, 1) }, ...packed, uFine: { value: 0.25 }, uBite: { value: 0.36 }, uExposure: { value: 1 }, uSharp: { value: 0.55 }, uVeil: { value: new THREE.Vector3() }, uTime: { value: 0 },
+    tIn: { value: null }, tGlow: { value: null }, uWhite: { value: new THREE.Vector3(1, 1, 1) }, ...packed, uCalm: { value: 0 }, uFine: { value: 0.25 }, uBite: { value: 0.36 }, uExposure: { value: 1 }, uSharp: { value: 0.55 }, uVeil: { value: new THREE.Vector3() }, uTime: { value: 0 },
     uNoise: { value: 0.012 }, uGlow: { value: 0.05 }, uColour: { value: 1.12 }, uBlack: { value: 0.012 }, uShimmer: { value: 0 }, uClock: { value: 0 }, tLocal: { value: null }, uLocal: { value: 0.2 }, /** colour and strength of stray sunlight, and where in the picture the sun is */ uGlare: { value: new THREE.Vector4() }, uSide: { value: new THREE.Vector2() },
   })
   /** no grain and no stray light, for a picture that has to be small as a file */
   clean = false
+  /** the picture is a sum of many (calm.ts) and has all the dots of the screen */
+  calm = false
   /** for tests: how much it is sharpened, the finest things and everything; null: as usual */
   sharp: [number, number] | null = null
   /** stops of light, and the light that lies over everything and is taken off as black */
@@ -160,7 +162,7 @@ export class DayCamera {
   /** stray light of the sun: the more, the more the camera looks towards it, and on that side of the picture */
   towards(camera: THREE.Camera): void {
     const e = camera.matrixWorld.elements, s = shared.sfSunDir.value, c = shared.sfSunColor.value, on = (i: number) => e[i]! * s.x + e[i + 1]! * s.y + e[i + 2]! * s.z, k = Math.max(0.5 - 0.5 * on(8), 0)
-    ;(this.out.uniforms.uSide!.value as THREE.Vector2).set(on(0), on(4)); (this.out.uniforms.uGlare!.value as THREE.Vector4).set(c.x, c.y, c.z, this.clean ? 0 : 0.018 * k * k)
+    ;(this.out.uniforms.uSide!.value as THREE.Vector2).set(on(0), on(4)); (this.out.uniforms.uGlare!.value as THREE.Vector4).set(c.x, c.y, c.z, this.clean ? 0 : 0.018 * k * k * Math.min(1, s.y * 2.2))
   }
 
   /** the steps before the last one, and the last one, which draws to the page */
@@ -175,7 +177,7 @@ export class DayCamera {
     const { gain, key } = hour, late = Math.min(hour.night * 2.5, 1)
     // by day the shade is open and the air pale, as on photographs from up there; in the evening and at night it may be deep
     this.out.uniforms.uBite!.value = 0.24 + 0.12 * late
-    ;[this.out.uniforms.uFine!.value, this.out.uniforms.uSharp!.value] = this.sharp ?? [0.25, packed.uCode.value ? 0.5 : 0.55]
+    ;[this.out.uniforms.uFine!.value, this.out.uniforms.uSharp!.value] = this.sharp ?? [0.25, this.calm ? 0.5 : 0.55]; this.out.uniforms.uCalm!.value = this.calm ? 1 : 0
     this.out.uniforms.uShimmer!.value = shimmer; this.out.uniforms.uClock!.value = time % 500
     if (measured) this.probe.look(renderer, picture.texture, still); else [this.stops, this.veil] = hour.start
     if (this.probe.fresh) {

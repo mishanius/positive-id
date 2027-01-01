@@ -269,10 +269,10 @@ vec3 sfWeather(vec3 P, vec3 c) {
   float soil = smoothstep(.25, .42, 1. - min(c.r, min(c.g, c.b)) / max(max(c.r, max(c.g, c.b)), .01)) * smoothstep(.3, .7, abs(vNormal.y));
   vec3 tone = (1. + (wide - .5) * .26 + (near - .5) * .3) * (1. + (1. - 2. * (wide * .4 + near * .6)) * (.4 + .6 * soil) * vec3(.11, 0., -.16));
 #ifndef SF_CROWN
-  // tufts, stones and bare spots from half a metre to three: on real pictures from the air open earth is as restless as a roof, a lawn much less
-  if (soil > .01 && P.y < .6) {
+  // tufts, stones and bare spots from half a metre to three: on real pictures from the air open earth is as restless as a roof, a lawn much less; and streets and squares have their stains and repairs
+  if (P.y < .6 && vNormal.y > .5) {
     vec3 size = vec3(3.1, 1.3, .55), seen = smoothstep(vec3(.9), vec3(.3), sfPixel / size); vec2 a = mat2(.8, .6, -.6, .8) * P.xz, b = mat2(.35, .94, -.94, .35) * P.xz;
-    tone *= 1. + soil * mix(.4, 1.2, smoothstep(.95, 1.3, c.r / max(c.g, .01))) * dot(vec3(sfNoise(a / size.x), sfNoise(b / size.y + 31.), sfNoise(a / size.z + 7.)) - .5, seen * vec3(.75, .7, .6)) * vec3(1.05, .95, 1.);
+    tone *= 1. + mix(.34, mix(.4, 1.2, smoothstep(.95, 1.3, c.r / max(c.g, .01))), soil) * dot(vec3(sfNoise(a / size.x), sfNoise(b / size.y + 31.), sfNoise(a / size.z + 7.)) - .5, seen * vec3(.75, .7, .6)) * vec3(1.05, .95, 1.);
   }
 #endif
   return tone;
