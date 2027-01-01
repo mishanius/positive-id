@@ -15,7 +15,7 @@ from layout import FOOT, Layout, width_of_pavement
 from things import SPACE, SPECIES, WALL, Places, Things, kerb_points
 
 FINE = 3            # corners in a quarter circle
-MOST_TREES = 12500
+MOST_TREES = 11200
 MOST_CARS = 3000
 
 
@@ -51,8 +51,6 @@ class Belt(Layout):
         self.asphalt = union([self.street, self.drives])
         self.lots = pick(lambda a: a['amenity'] == 'parking' and a['parking'] not in ('underground', 'multi-storey')
                          ).difference(union([off_walls, self.asphalt, self.pavement, self.strips]))
-        self.rows, _ = parking.in_lots(net, self.lots, self.low, self.walls, self.pavement, BELT)
-        self.lots = union([self.lots] + [b.rect for b in self.rows]).difference(union([self.asphalt, self.pavement]))
 
         self.sand = pick(lambda a: a['natural'] in ('beach', 'sand', 'scrub') and a.shape.distance(self.water) < 500).difference(self.water)
         self.court = pick(lambda a: a['leisure'] == 'pitch' and a.shape.area < 2500)
@@ -62,12 +60,14 @@ class Belt(Layout):
         squares = [w.shape for w in areas('highways') if w['highway'] in ('pedestrian', 'footway')] + [a.shape for a in land if a['place'] == 'square']
         self.plaza = union(squares + [h.p.buffer(6, join_style='mitre') for h in mine if h.kind == 'commercial'])
         self.fresh, self.paved, self.tar = survey.ground(survey.facts()['ring']['raster'], tar=True)
+        self.tracks = survey.tracks()
         # the asphalt yards that the map does not know are car parks as well
         taken = union([self.asphalt, self.pavement, self.strips, self.lots, self.islands, self.path, self.plaza, self.walls.buffer(1.5, quad_segs=1), self.court,
                        self.playground, self.sand, self.water, self.lake])
-        yards = union([p for p in polygons(self.tar.difference(taken).intersection(BELT).buffer(-4, quad_segs=2).buffer(4, quad_segs=2)) if p.area > 500])
-        self.rows += parking.in_lots(net, yards, self.low, self.walls, self.pavement, BELT)[0]
-        self.lots = union([self.lots, yards])
+        yards = [p for p in polygons(self.tar.difference(taken).intersection(BELT).buffer(-4, quad_segs=2).buffer(4, quad_segs=2)) if p.area > 500]
+        self.lots = union([self.lots, *yards])
+        self.rows, _ = parking.in_lots(net, self.lots, self.low, self.walls, self.pavement, BELT)
+        self.lots = union([self.lots] + [b.rect for b in self.rows]).difference(union([self.asphalt, self.pavement]))
 
     def keep_clear(self, nodes: list, edges: list) -> None:
         """Where people walk nothing may stand."""
@@ -91,6 +91,7 @@ class Belt(Layout):
             ('pavement', easy(self.pavement, 0.35)),
             ('plaza', easy(self.plaza)),
             ('path', easy(self.path, 0.3)),
+            ('path', self.tracks),
             ('sand', easy(self.sand, 1.0)),
             ('grass', self.fresh),
             ('plaza', self.paved),
@@ -98,12 +99,13 @@ class Belt(Layout):
             ('soil', BELT),
         ]
 
-    def cars(self, way) -> list:
-        """Places for parked cars, the ones that are filled first at the beginning. `way`: where cars drive."""
+    def cars(self, way, taken) -> list:
+        """Places for parked cars, the ones that are filled first at the beginning. `way`: where cars drive, `taken`: where buses stand."""
         ground = union([self.strips, self.lots, self.asphalt]).intersection(ROUND.buffer(-4)).buffer(0.1)
         for s in (ground, self.walls):
             shapely.prepare(s)
-        return parking.by_importance([b for b in self.rows + self.bays if ground.contains(b.rect) and not self.walls.intersects(b.rect) and way.distance(b.rect) > 1.0],
+        outside = [b for b in self.rows + self.bays if max(abs(b.x), abs(b.y)) > NEAR + 3 and ground.contains(b.rect)]
+        return parking.by_importance([b for b in outside if not self.walls.intersects(b.rect) and way.distance(b.rect) > 1.0 and not taken.intersects(b.rect)],
                                      MOST_CARS, NEAR)
 
 
@@ -134,24 +136,25 @@ class Planter:
         self.closed = r.mask(union([belt.court, belt.playground, belt.water.intersection(ROUND.buffer(50)), belt.lake]))
         self.plant()
 
-    def tree(self, x, y, kind, scale, path_gap=0.7, road_gap=0.35, spacing=None) -> bool:
+    def tree(self, x, y, kind, scale, path_gap=0.7, road_gap=0.35, spacing=None, colour=0) -> bool:
         away = math.hypot(x, y)
         if away > RING or max(abs(x), abs(y)) < 680.5 or not self.places.free(x, y, spacing or SPACE[kind] * max(scale, 0.75)):
             return False
         i, j = self.r.cell(x, y)
-        if self.closed[i, j] or self.from_wall[i, j] < WALL[kind] * 0.75 or self.road.contains(Point(x, y)) or self.l.in_the_way(Point(x, y), min(path_gap, 0.6)):
+        if self.closed[i, j] or self.from_wall[i, j] < max(1.6, WALL[kind] * 0.75) or self.road.contains(Point(x, y)) or self.l.in_the_way(Point(x, y), min(path_gap, 0.6)):
             return False
         self.places.put(x, y, spacing or SPACE[kind] * max(scale, 0.75))
-        self.trees.append((x, y, SPECIES.index(kind), round(scale, 1), round(seed_of(x, y, 11) * 6.2, 1)))
+        self.trees.append((x, y, SPECIES.index(kind), round(scale, 1), round(seed_of(x, y, 11) * 6.2, 1), colour))
         return True
 
     def plant(self) -> None:
         b = self.l
         for isle in polygons(b.islands):
-            if b.is_green(isle):
-                Things.plant_island(self, isle)
+            grows = survey.strip(isle)
+            if b.is_green(isle) and grows not in ('trees', 'few'):
+                Things.plant_island(self, isle, 0.5 if grows == 'mixed' else 1.0)
         self.count['islands'] = len(self.trees)
-        for t in survey.crowns(ring=True):
+        for t in survey.crowns(ring=True) + survey.bushes():
             if len(self.trees) < MOST_TREES:
                 Things.fit(self, *t)
         self.count['crowns'] = len(self.trees) - self.count['islands']

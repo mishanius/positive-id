@@ -24,6 +24,8 @@ export class Radio {
   /** what the last missile did, collected for a moment before anybody speaks about it */
   private blast: { armed: number; unarmed: number; car: boolean; wait: number } | null = null
   private announced = false
+  /** how often it has been said that the laser follows by itself; and when somebody last stood too close */
+  private taught = 0; private warnedAt = -99
   /** seconds since the map was spoken about, and since the camera looked into a marked area; and how fresh the newest report was */
   private spoken = 99; private astray = 0; private fresh = 1
   private warned = false
@@ -57,6 +59,7 @@ export class Radio {
       if (w.phase === 'playing' && s.mode !== w.mode) play.push('film')
       this.lock(s, say, play)
       this.flight(s, events, dt, say, play)
+      if (s.danger?.unarmed && this.clock - this.warnedAt > 20) { this.warnedAt = this.clock; say.push(cue(2, ['civilians'], 0.4, 1.5)) }
       if (fresh('WEAPON CONFIRMED')) say.push(cue(2, ['weapon', 'eyes'], 0.1))
       this.areas(s, dt, say)
       if (fresh('WAVE')) say.push(cue(1, ['wave'], 0.2, 4))
@@ -110,12 +113,12 @@ export class Radio {
     if (s.lock.state === 'locked' && !m.inFlight && !s.confirmed) { this.held += dt; if (this.held > 3.5 && !this.hands) { this.hands = true; say.push(cue(0, ['hands'])) } }
 
     if (m.inFlight && !w.flying) { play.push('laser', 'launch'); say.push(cue(3, ['away1', 'away2'], 0.35)); this.announced = false }
-    if (m.inFlight && m.tgo < 6.9 && m.tgo > 6 && !this.announced) { this.announced = true; if (!s.laser.blocked && s.lock.state !== 'blocked') say.push(cue(1, ['hold1', 'hold2'], 0, 0.8)) }
+    if (m.inFlight && m.tgo < 6.9 && m.tgo > 6 && !this.announced) { this.announced = true; this.stay(s, say) }
     if (m.inFlight && w.flying && m.tgo <= 5.2 && m.tgo + dt > 5.2) say.push(cue(2, ['five'], 0, 0.3))
 
     for (const e of events) {
-      if (e.type === 'impact') { play.push('impact'); this.blast ??= { armed: 0, unarmed: 0, car: false, wait: 0.9 } }
-      if (e.type === 'wreck' && this.blast) this.blast.car = true
+      // a parked car may burn beside a man: the target was a car only when the missile came down on one
+      if (e.type === 'impact') { play.push('impact'); this.blast ??= { armed: 0, unarmed: 0, car: e.surface === 'vehicle', wait: 0.9 } }
       if (e.type === 'death' && this.blast) { if (e.armed) this.blast.armed++; else this.blast.unarmed++ }
     }
     const b = this.blast
@@ -128,6 +131,13 @@ export class Radio {
     const more = b.unarmed ? 2.6 : 0.3
     if (b.armed && (s.armed.left === 1 || s.armed.left === 2)) say.push(cue(1, [s.armed.left === 1 ? 'left1' : 'left2'], more, 4))
     if (m.left === 1 && s.armed.left > 0) say.push(cue(1, ['last'], more + 0.4, 5))
+  }
+
+  /** In the middle of the flight: with a lock there is nothing to do but wait, which has to be said only twice; by hand it is always worth a word. */
+  private stay(s: HudState, say: Cue[]): void {
+    if (s.laser.blocked || s.lock.state === 'blocked') return
+    if (s.lock.state !== 'locked') say.push(cue(1, ['hold'], 0, 0.8))
+    else if (this.taught < 2) { this.taught++; say.push(cue(1, ['wait'], 0, 0.8)) }
   }
 
   /** The pilot answers when the player asks for another side: the circle has changed its direction. */

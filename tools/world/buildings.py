@@ -77,6 +77,8 @@ def zones() -> dict:
     }
 
 
+# the stage house of the open-air theatre, measured in the picture from above (x, y north)
+STAGE = shapely.geometry.polygon.orient(Polygon([(-126.0, 51.0), (-167.0, 36.0), (-158.0, 7.0), (-115.0, 22.0)]), 1.0)
 # the quarter of small houses behind the beach: x, y (north) from and to; tiled roofs come in clusters there
 VILLAS = (-20.0, -60.0, 205.0, 690.0)
 CHOICE = {'tower': [0, 5, 0, 3, 0, 4], 'slab': [1, 2, 1, 4, 3, 1, 6, 2, 0, 4], 'villa': [0, 1, 1, 2, 6], 'public': [1, 0, 2, 3],
@@ -229,8 +231,7 @@ def load() -> list[House]:
                 raw += [(q, {'building': 'commercial', 'building:levels': '3'}, near) for q in rest]
             elif near or p.area > 36:
                 raw.append((p, f.tags, near))
-    stage = next(a.shape.centroid for a in areas('land') if a['amenity'] == 'theatre' and a.shape.area > 4600)
-    raw.append((shapely.set_precision(stage.buffer(11.5, quad_segs=5), 0.01), {'building': 'public', 'building:levels': '2'}, True))
+    raw.append((STAGE, {'building': 'public', 'building:levels': '2', 'height': '10'}, True))
     # nothing twice: a known tower keeps its ground, then the larger outline
     tall = lambda t: number(t.get('building:levels')) or 0
     raw.sort(key=lambda r: (-(tall(r[1]) if tall(r[1]) >= 8 else 0), -r[0].area))
@@ -249,9 +250,13 @@ def load() -> list[House]:
         kept[i] = union(parts)
         for q in parts:
             out.append(House(q, tags, near))
-    in_order = sorted(out, key=lambda h: (not h.near, round(h.centre.y), h.centre.x))       # their numbers in city.json, which the survey uses
+    # the numbers of the houses in city.json, which the survey and the baked looks use, must never change: the stage house keeps the place in the list
+    # that it had when it was still drawn round, in the middle of the theatre
+    theatre = next(a.shape.centroid for a in areas('land') if a['amenity'] == 'theatre' and a.shape.area > 4600)
+    place = lambda h: theatre if h.p.equals(STAGE) else h.centre
+    in_order = sorted(out, key=lambda h: (not h.near, round(place(h).y), place(h).x))
     for i, h in enumerate(in_order):
-        h.fact = survey.house(i, h.centre)
+        h.fact = survey.house(i, place(h))
     for h in out:
         decide(h, zone)
     alike(out)

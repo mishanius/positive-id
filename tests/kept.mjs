@@ -1,6 +1,6 @@
 /**
- * The game is kept on the phone: a later visit takes nothing over the line but the page itself, it starts without a line and
- * with one that does not answer, and a new version is there at once.      DIST=<built page> CHROME=<browser> node kept.mjs
+ * How fast the game starts, in one line to compare between releases. And it is kept on the phone: a later visit takes nothing over the line but
+ * the page itself, it starts without a line and with one that does not answer, and a new version is there at once.      DIST=<built page> CHROME=<browser> node kept.mjs
  */
 import { chromium } from 'playwright-core'
 import fs from 'node:fs'
@@ -8,6 +8,8 @@ import http from 'node:http'
 import path from 'node:path'
 
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.woff2': 'font/woff2' }
+/** milliseconds before every answer, as on the public server; and how many answers a phone may wait for before it can start */
+const WAIT = 300, ANSWERS = 8
 let line = 'good', version = '', asked = [], waiting = []
 // a new version: other names for the pack and the build, everything else as it was
 const fresh = (name, text) => (version && /index\.html$|sw\.js$/.test(name) ? text.toString().replace(/first-\w{8}/g, `first-${version}`).replace(/BUILD = '\w+'/, `BUILD = '${version}'`).replace('<html', `<html data-version="${version}"`) : text)
@@ -16,7 +18,7 @@ const server = http.createServer((q, s) => {
   const name = q.url.split('?')[0].replace(/^\/game\//, '').replace(/^$/, 'index.html'), at = path.join(process.env.DIST, name.replace(/first-\w{8}/, fs.readdirSync(path.join(process.env.DIST, 'packs')).find((f) => f.startsWith('first-')).slice(0, -4)))
   asked.push(name)
   const send = () => fs.readFile(at, (e, d) => { s.writeHead(e ? 404 : 200, { 'content-type': TYPES[path.extname(at)] ?? 'application/octet-stream', 'cache-control': 'max-age=600' }); s.end(e ? '' : fresh(name, d)) })
-  if (line === 'slow') waiting.push(q.socket); else send()
+  if (line === 'slow') waiting.push(q.socket); else setTimeout(send, WAIT)
 }).listen(0, '127.0.0.1')
 await new Promise((r) => server.once('listening', r))
 
@@ -34,7 +36,8 @@ async function visit(name, wait = 0) {
   await page.goto(`http://127.0.0.1:${server.address().port}/game/?debug=1`, { waitUntil: 'commit', timeout: 60000 })
   await page.waitForFunction(() => window.__pid, null, { timeout: 60000 })
   await page.evaluate(() => window.__pid.ready)
-  const before = [...asked]
+  // the page itself knows best what it has asked for before the start button worked
+  const before = await page.evaluate(() => ['index.html', ...performance.getEntriesByType('resource').filter((r) => r.startTime < window.guard.run.load.total * 1000).map((r) => new URL(r.name).pathname.replace('/game/', ''))])
   const seen = await page.evaluate(() => ({ line: document.querySelector('#quiet').textContent, version: document.documentElement.dataset.version ?? '', load: window.guard.run.load }))
   // the worker of a new version takes over some seconds after the menu stands
   const names = () => page.evaluate(async () => (navigator.serviceWorker.controller ? caches.keys() : []))
@@ -46,9 +49,11 @@ async function visit(name, wait = 0) {
 }
 const first = await visit('first visit', 30000)
 check(!/kept/.test(first.line) && Object.values(first.kept)[0] > 10, 'the first visit comes over the line, and is kept afterwards')
-check(first.before.filter((f) => /^(people|textures|vehicles|trees|props|world)\//.test(f)).length === 0, 'everything before the start came in the pack')
+check(first.before.filter((f) => !/^packs\/more/.test(f)).length <= ANSWERS, `a phone asks for few things before the start: ${first.before.join(' ')}`)
+check(!first.before.some((f) => /^(city|people|sky|textures|vehicles|trees|props|world)\//.test(f)), 'and everything of the city comes in the pack')
 const second = await visit('second visit')
 check(/kept on this phone/.test(second.line) && !second.asked.some((f) => /pack|assets/.test(f)), 'the second visit takes program and pack from the phone')
+const START = `START: first visit ${first.load.total.toFixed(2)} s, later visit ${second.load.total.toFixed(2)} s, with ${WAIT} ms before every answer`
 line = 'none'
 check(/Loaded/.test((await visit('no line')).line), 'it starts without a line')
 line = 'slow'
@@ -63,4 +68,5 @@ const last = await visit('the new version again')
 check(last.version === version && /kept/.test(last.line), 'the next visit takes the new one from the phone')
 await browser.close(); server.close()
 console.log(bad ? `${bad} BAD` : 'all good')
+console.log(START)
 process.exit(bad ? 1 : 0)

@@ -42,6 +42,8 @@ export interface HudActions {
   sound(on: boolean): void
   /** with a place (0..1 from the top left of the picture): lock what is there, the tap of a finger. Without: lock what is under the cross, or let go */
   lock(x?: number, y?: number): void
+  /** the second of two quick taps at the same place, instead of a second lock(): closer to where the first one was */
+  twice?(): void
   fire(): void
   mode(m: SensorMode): void
   /** held buttons: 1 or -1 while the finger is down, 0 when it is lifted */
@@ -59,7 +61,7 @@ export interface HudActions {
 export class Hud {
   readonly settings: Settings
   private store = new Store()
-  private sight = new Sight()
+  private sight = new Sight((x, z) => this.go(x, z))
   private map = new SmallMap((x, z) => this.go(x, z))
   private hints = new Hints(this.store)
   private panel: Panel
@@ -74,14 +76,17 @@ export class Hud {
   private wait = 0
   /** what the counts, the map and the buttons take from the picture at the sides and at the top */
   private air = { x: 74, y: 250 }
+  /** seconds for which the warning about somebody in the ring still stands */
+  private care = 0
   private before = { killed: 0, flying: false, locked: false }
 
   constructor(private root: HTMLElement, private on: HudActions) {
     this.settings = this.store.settings
-    this.panel = new Panel(on, () => this.stop())
+    const circle = on.circle
+    this.panel = new Panel({ ...on, circle: (d) => { if (d) this.hints.done('fly'); circle(d) } }, () => this.stop())
     const whole = (then: () => void): void => { this.whole(); then() }
     this.menu = new Menu({ ...on, start: (n) => whole(() => on.start(n)), resume: () => whole(() => on.resume()) }, this.store, () => this.touch)
-    this.play = el('div.play', this.shade, this.map.root, this.panel.root, this.hints.root, this.sight.root)
+    this.play = el('div.play', this.shade, this.map.root, this.map.place, this.panel.root, this.hints.root, this.sight.root)
     root.classList.add('hud')
     root.append(this.play, this.menu.root)
     fingers(root, () => this.phase === 'playing', on, (what, x, y) => {
@@ -118,16 +123,20 @@ export class Hud {
     if (s.phase !== 'playing') return
     const near = nearness(s.fov, this.root.clientWidth, this.root.clientHeight)
     this.sight.frame(s, near, dt)
+    if (this.map.moving) this.map.draw(s, outlook(s), dt)
     this.wait -= dt
     if (this.wait > 0) return
     this.wait = 0.05
-    this.sight.words(s)
-    this.panel.update(s, near)
     const look = outlook(s)
     this.areas = s.hints ?? []
-    this.map.draw(s, look)
+    // who walks along the edge of the ring must not make the warning flicker
+    this.care = s.danger?.unarmed ? 0.8 : s.danger ? Math.max(0, this.care - 0.05) : 0
+    if ((s.lock.state === 'blocked' || s.laser.blocked) && !this.store.learned('blocked')) { this.store.learn('blocked'); this.hints.fly() }
+    this.sight.words(s, this.care > 0)
+    this.panel.update(s, near, this.store.learned('blocked'), this.care > 0)
+    if (!this.map.moving) this.map.draw(s, look, dt)
     this.sight.point(look, s.lock.state === 'locked' || s.lock.state === 'blocked' || s.missiles.inFlight, this.air)
-    this.hints.update(s, look)
+    this.hints.update(s, look, this.tall(s))
     this.feel(s)
   }
 
@@ -137,11 +146,17 @@ export class Hud {
     this.phase = s.phase; this.mission = s.mission.number; this.wait = 0
     flag(this.root, 'playing', s.phase === 'playing')
     if (fresh) {
-      this.hints.begin(this.touch)
+      this.hints.begin(this.touch, s.armed.left)
       this.before = { killed: s.unarmedKilled, flying: false, locked: false }
     }
     this.menu.show(s)
     this.size()
+  }
+
+  /** How large a standing person is in the picture, in CSS pixels. */
+  private tall(s: HudState): number {
+    const { depression, range } = s.sight
+    return ((1.75 * Math.cos(depression) + 0.3) / (2 * range * Math.tan((s.fov * Math.PI) / 360))) * this.root.clientHeight
   }
 
   /** the marked areas, and which one the key Tab went to last */

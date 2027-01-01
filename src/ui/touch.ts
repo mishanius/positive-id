@@ -2,11 +2,13 @@ import type { HudActions } from './hud.ts'
 
 /**
  * Fingers on the picture. One drags the city like a map: the ground sticks to it. Two zoom round their middle. A short tap
- * locks what it touches. Fingers on a button are none of our business, they have their own listeners.
+ * locks what it touches, at once; a second one right after it comes closer. Fingers on a button are none of our business, they have their own listeners.
  */
 export function fingers(own: HTMLElement, playing: () => boolean, on: HudActions, did: (what: 'look' | 'zoom' | 'tap', x: number, y: number) => void): void {
   const down = new Map<number, { x: number; y: number }>()
   let since = 0, way = 0, tap = false
+  /** the last short tap: a second one near it and soon after it belongs to it */
+  let first: { x: number; y: number; at: number } | null = null
 
   const middle = (): { x: number; y: number; far: number } => {
     const [a, b = a] = [...down.values()]
@@ -33,8 +35,9 @@ export function fingers(own: HTMLElement, playing: () => boolean, on: HudActions
     if (!ours) return
     const now = middle(), dx = now.x - before.x, dy = now.y - before.y
     way += Math.hypot(dx, dy)
+    // a finger trembles while it taps, and a drag lets go of a locked man: so it is only a drag when it has really moved
     if (way > 9) tap = false
-    if (dx || dy) { on.pan(-dx, -dy, now.x, now.y); if (!tap) did('look', now.x, now.y) }
+    if (!tap && (dx || dy)) { on.pan(-dx, -dy, now.x, now.y); did('look', now.x, now.y) }
     if (down.size > 1 && before.far > 0 && now.far > 0) {
       on.zoom(now.far / before.far, now.x / innerWidth, now.y / innerHeight)
       did('zoom', now.x, now.y)
@@ -47,7 +50,11 @@ export function fingers(own: HTMLElement, playing: () => boolean, on: HudActions
     let last: { x: number; y: number } | undefined
     for (const t of e.changedTouches) if (down.has(t.identifier)) { last = { x: t.clientX, y: t.clientY }; down.delete(t.identifier) }
     if (last && !down.size && tap && e.type === 'touchend' && playing() && e.timeStamp - since < 350) {
-      on.lock(last.x / innerWidth, last.y / innerHeight)
+      const twice = on.twice && first && since - first.at < 300 && Math.hypot(last.x - first.x, last.y - first.y) < 40
+      if (twice) on.twice!()
+      else on.lock(last.x / innerWidth, last.y / innerHeight)
+      // a third tap starts anew
+      first = twice ? null : { ...last, at: e.timeStamp }
       did('tap', last.x, last.y)
     }
     if (!down.size) tap = false

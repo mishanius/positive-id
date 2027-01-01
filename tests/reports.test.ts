@@ -84,10 +84,11 @@ test('a tap on the small map flies there in 0.6 s, lets go, and shows the area; 
   for (let i = 0; i < 38; i++) game.step()
   assert.ok(Math.hypot(drone.target[0] - 200, drone.target[2] + 150) < 1, `${drone.target}`)
   for (let i = 0; i < 20; i++) game.step()
-  assert.ok(Math.abs(drone.short - 8) < 0.2, `${drone.short}`)
+  assert.ok(Math.abs(drone.short - 3.5) < 1, `${drone.short}`)
   drone.pose({ x: 0, z: 0, short: 20 }); game.step(); game.goto(-100, 100)
   for (let i = 0; i < 40; i++) game.step()
-  assert.ok(Math.abs(drone.short - 20) < 0.01, 'a wide view stays wide')
+  for (let i = 0; i < 20; i++) game.step()
+  assert.ok(Math.abs(drone.short - 3.5) < 1, 'from far away too')
   drone.mark = { kind: 'person', id: sim.armed.men[0].id }; drone.state = 'locked'
   sim.missile.launch(drone.position, drone.target); game.goto(300, 300); game.step()
   assert.notEqual(drone.mark, null)
@@ -95,9 +96,10 @@ test('a tap on the small map flies there in 0.6 s, lets go, and shows the area; 
 
 test('a mission begins over the area of an armed man, and in mission 1 he can be seen within 40 seconds', () => {
   for (let seed = 1; seed <= 12; seed++) {
-    const game = begin(1, seed), { sim } = game, { drone } = sim, here = game.hud.hints!.find((a) => Math.hypot(a.x - drone.target[0], a.z - drone.target[2]) < 2)
-    assert.ok(here, `seed ${seed}`)
-    const man = sim.armed.men.find((p) => far(p, here) < here.r)!
+    const game = begin(1, seed), { sim } = game, { drone } = sim, near = [...sim.armed.men].sort((a, b) => Math.hypot(a.x - drone.target[0], a.z - drone.target[2]) - Math.hypot(b.x - drone.target[0], b.z - drone.target[2])), man = near[0]
+    // close, but the player has to find him himself
+    const off = Math.hypot(man.x - drone.target[0], man.z - drone.target[2])
+    assert.ok(off > 5 && off < 45 && drone.short < 5, `seed ${seed}: ${off.toFixed(0)} m, ${drone.short} degrees`)
     let seen = 0
     for (let i = 0; i < 60 * 40; i++) { game.step(); if (i % 60 === 0 && !town.world.between(...drone.position, man.x, man.y + 1.2, man.z, true)) seen++ }
     assert.ok(seen >= 10, `seed ${seed}: seen for ${seen} of 40 s`)

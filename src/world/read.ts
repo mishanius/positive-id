@@ -41,7 +41,7 @@ const TURN = 2 * Math.PI
 
 interface Head {
   stamp: string; unit: number; props: string[]; sheet: { half: number; cell: number; n: number; levels: number[] }
-  origin?: CityData['origin']; half?: number; species?: string[]; reach?: number; sea?: number; lake?: number
+  origin?: CityData['origin']; half?: number; species?: string[]; reach?: number; sea?: number; lake?: number; names?: CityData['names']
   columns: [name: string, count: number, bytes: number, order: number, signed: number][]
 }
 
@@ -67,6 +67,8 @@ class Columns {
     if (c.bytes !== 1 || c.order || c.signed) throw new Error(`${name} is not a row of bytes`)
     return this.data.slice(c.start, c.start + c.count)
   }
+
+  has(name: string): boolean { return this.at.has(name) }
 
   get(name: string): Int32Array {
     const c = this.at.get(name)
@@ -103,18 +105,24 @@ function* houses(c: Columns, to: Building[], near: boolean): Generator<void> {
 
 function* trees(c: Columns, to: CityData['trees']): Generator<void> {
   const unit = c.head.unit, many = c.get('tree.of'), x = c.get('tree.x'), z = c.get('tree.z'), scale = c.get('tree.scale'), turn = c.get('tree.turn')
+  const green = c.get('tree.green'), red = c.get('tree.red'), blue = c.get('tree.blue'), full = (v: number): number => (v << 3) | (v >> 2)
   yield
-  for (let k = 0, i = 0; k < many.length; k++) for (let j = 0; j < many[k]; j++, i++) { to.push([x[i] / unit, z[i] / unit, k, scale[i] / 40, (turn[i] / 64) * TURN]); if (i % 2500 === 2499) yield }
+  for (let k = 0, i = 0; k < many.length; k++) for (let j = 0; j < many[k]; j++, i++) { to.push([x[i] / unit, z[i] / unit, k, scale[i] / 40, (turn[i] / 64) * TURN, (full(green[i] + red[i]) << 16) | (full(green[i]) << 8) | full(green[i] + blue[i])]); if (i % 2500 === 2499) yield }
 }
 
 function props(c: Columns, to: CityData['props']): void {
-  const { unit, props: names } = c.head, many = c.get('prop.of'), x = c.get('prop.x'), z = c.get('prop.z'), heading = c.get('prop.heading')
-  for (let k = 0, i = 0; k < many.length; k++) for (let j = 0; j < many[k]; j++, i++) to.push([names[k], x[i] / unit, z[i] / unit, (heading[i] / 256) * TURN])
+  const { unit, props: names } = c.head, many = c.get('prop.of'), x = c.get('prop.x'), z = c.get('prop.z'), heading = c.get('prop.heading'), high = c.get('prop.high'), y = c.get('prop.y'), first = to.length, turn = high.length || c.has('prop.high') ? 1024 : 256
+  for (let k = 0, i = 0; k < many.length; k++) for (let j = 0; j < many[k]; j++, i++) to.push([names[k], x[i] / unit, z[i] / unit, (heading[i] / turn) * TURN])
+  // the few that do not stand on the ground
+  high.forEach((i, n) => { (to[first + i]! as (string | number)[]).push(y[n]! / 100) })
 }
 
 function bays(c: Columns, to: CityData['parking']): void {
   const unit = c.head.unit, x = c.get('bay.x'), z = c.get('bay.z'), heading = c.get('bay.heading')
   for (let i = 0; i < x.length; i++) to.push([x[i] / unit, z[i] / unit, (heading[i] / 1024) * TURN])
+  // where a bus stands
+  const busX = c.get('bus.x'), busZ = c.get('bus.z'), turn = c.get('bus.heading')
+  for (let i = 0; i < busX.length; i++) to.push([busX[i] / 10, busZ[i] / 10, turn[i] / 100, 1])
 }
 
 function* lanes(c: Columns, to: Lane[]): Generator<void> {
@@ -197,7 +205,7 @@ function surface(c: Columns, name: string, y: number): Surface {
 export function* readCentre(file: ArrayBuffer): Generator<void, Centre> {
   const c = new Columns(file), { head } = c
   const city: CityData = {
-    origin: head.origin!, half: head.half!, buildings: [], trees: [], species: head.species!, props: [], parking: [], lanes: [], walks: { nodes: [], edges: [] }, areas: [], entrances: [], curbs: [], marks: [], ground: [],
+    origin: head.origin!, half: head.half!, buildings: [], trees: [], species: head.species!, props: [], parking: [], lanes: [], walks: { nodes: [], edges: [] }, areas: [], entrances: [], curbs: [], marks: [], ground: [], names: head.names ?? [],
   }
   yield* houses(c, city.buildings, true)
   yield* trees(c, city.trees)
@@ -207,8 +215,8 @@ export function* readCentre(file: ArrayBuffer): Generator<void, Centre> {
   yield
   yield* walks(c, city.walks)
   yield
-  const kind = c.get('area.kind'), x = c.get('door.x'), z = c.get('door.z'), heading = c.get('door.heading'), house = c.get('door.house')
-  shapes(c, 'area', 10).forEach((p, i) => city.areas.push({ kind: AREAS[kind[i]], p }))
+  const kind = c.get('area.kind'), colour = c.get('area.colour'), x = c.get('door.x'), z = c.get('door.z'), heading = c.get('door.heading'), house = c.get('door.house')
+  shapes(c, 'area', 10).forEach((p, i) => city.areas.push({ kind: AREAS[kind[i]], p, ...(colour[i] ? { colour: colour[i] } : {}) }))
   for (let i = 0; i < x.length; i++) city.entrances.push([x[i] / 100, z[i] / 100, heading[i] / 1000, house[i]])
   const sea = surface(c, 'sea', head.sea!), lakes = surface(c, 'lake', head.lake!)
   yield

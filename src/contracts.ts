@@ -27,13 +27,15 @@ export interface CityData {
   /** which build of the map this is, 12 characters */
   stamp?: string
   buildings: Building[]
-  /** x, z, index into `species`, scale, turn */
-  trees: [number, number, number, number, number][]
+  /** x, z, index into `species`, scale (real width of the crown / width of the model), turn, colour of the crown in the sun as 0xRRGGBB, 0 when unknown */
+  trees: [number, number, number, number, number, number?][]
   species: string[]
-  /** name of a model in public/props, x, z, heading */
-  props: [string, number, number, number][]
-  /** parking bays: x, z, heading */
-  parking: [number, number, number][]
+  /** name of a model, x, z, heading, and the height of its foot where it does not stand on the ground (boats on the water, crowns on towers) */
+  props: [string, number, number, number, number?][]
+  /** parking bays: x, z, heading; with a fourth number 1 a bus stands there, always */
+  parking: [number, number, number, number?][]
+  /** plain words for places (never real names): text, x, z, radius in metres */
+  names?: [string, number, number, number][]
   lanes: Lane[]
   walks: { nodes: [number, number][]; /** node a, node b, kind */ edges: [number, number, WalkKind][] }
   areas: Area[]
@@ -62,6 +64,8 @@ export interface Building {
   seed: number
   /** true inside the playable square plus a margin: full detail; false: scenery out to the horizon */
   near: boolean
+  /** a landmark model of its own draws this house; here it is only the walls that stop people and missiles */
+  own?: boolean
 }
 
 export interface Lane {
@@ -83,6 +87,8 @@ export type WalkKind = 0 | 1 | 2 | 3
 export interface Area {
   kind: 'park' | 'plaza' | 'beach' | 'playground' | 'court' | 'schoolyard' | 'parking' | 'market'
   p: number[]
+  /** the surface of a sports ground as measured, 0xRRGGBB; only for kind 'court', missing where nobody has looked */
+  colour?: number
 }
 
 export type GroundLayer =
@@ -259,6 +265,11 @@ export interface HudState {
   /** true while the cross rests on an armed person at a zoom where the weapon can be seen; the radio confirms it once */
   confirmed?: boolean
   lock: { state: 'off' | 'locked' | 'blocked' | 'lost'; /** on screen, 0..1 from the top left */ x: number; y: number; w: number; h: number; /** seconds the view has been blocked */ blockedFor: number }
+  /**
+   * While something is locked: the circle on the ground in which the blast kills, as an ellipse on the screen (its middle and its whole width and
+   * height, 0..1 from the top left), and how many unarmed people are in it or one step away.
+   */
+  danger?: { x: number; y: number; w: number; h: number; unarmed: number }
   laser: { on: boolean; blocked: boolean }
   missiles: { left: number; total: number; inFlight: boolean; tgo: number }
   armed: { left: number; total: number }

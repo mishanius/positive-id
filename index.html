@@ -6,7 +6,8 @@
 <script>
   // A phone asks for all that it needs before the start in one piece, and at once: before the program itself is here. The rest comes later. The build writes the names.
   var PACK = '', MORE = ''
-  if (PACK && matchMedia('(pointer: coarse)').matches) window.pack = fetch(PACK)
+  // On a slow line the small things go first: the menu shall stand while the city comes.
+  if (PACK && matchMedia('(pointer: coarse)').matches) window.pack = fetch(PACK, { priority: 'low' })
 </script>
 <meta name="description" content="You are the camera operator of a drone over a coastal city. Find the armed men, be sure, and hold the laser.">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=overlays-content">
@@ -31,6 +32,7 @@
   #still { position: fixed; inset: 0; transition: opacity 400ms }
   #still img { width: 100%; height: 100%; object-fit: cover; display: block }
   #still.gone { opacity: 0 }
+  @keyframes wait { to { opacity: .6 } }
   #lost { position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; border: 0; padding: 24px; background: #04110e; color: #fff; font: 17px/1.5 'B612', system-ui, sans-serif; text-align: center }
   #quiet { position: fixed; z-index: 40; left: 16px; right: 16px; top: max(8px, env(safe-area-inset-top)); margin: 0; -webkit-user-select: text; user-select: text; color: #9fb3ad; font: 12px/1.4 'B612', system-ui, sans-serif; text-align: center }
   #record { position: fixed; z-index: 95; left: 0; bottom: 0; max-width: 100vw; max-height: 38vh; margin: 0; padding: 4px 6px; overflow: hidden; pointer-events: none; background: #000a; color: #cfe; font: 9px/1.35 ui-monospace, monospace; white-space: pre-wrap; word-break: break-word }
@@ -80,7 +82,12 @@
 <canvas id="picture"></canvas>
 <!-- the opening view as a still picture, until the living one is as good -->
 <picture id="still"><source media="(orientation: landscape)" srcset="/still/side.webp"><img src="/still/up.webp" alt=""></picture>
-<div id="hud"></div>
+<!-- the title where the menu will show it, until the program is here -->
+<div id="hud" class="hud"><div class="menu"><section class="page title">
+  <header><h1>POSITIVE ID</h1><p>Find them. Be sure. Hold the laser.</p></header>
+  <button class="main" disabled style="margin-bottom: 72px; background: #8b9d97; font-size: 14px; animation: wait 900ms ease-in-out infinite alternate">Loading ...</button>
+</section></div></div>
+<script>if (matchMedia('(pointer: coarse)').matches) document.getElementById('hud').classList.add('touch')</script>
 <p id="quiet" hidden></p>
 <button id="lost" hidden>The picture was lost. Tap to go on.</button>
 <script type="module" src="/src/main.ts"></script>

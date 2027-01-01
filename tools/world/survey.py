@@ -7,9 +7,9 @@ import math
 import numpy as np
 import shapely
 from scipy.ndimage import distance_transform_edt, gaussian_filter, zoom
-from shapely.geometry import Polygon, box
+from shapely.geometry import LineString, Point, Polygon, box
 
-from geo import HERE, NEAR, polygons
+from geo import HERE, NEAR, areas, polygons, seed_of, union
 
 WIDER = 1.4         # the circles of the survey lie inside the crowns; so much wider they cover the green best
 
@@ -35,21 +35,115 @@ def house(number: int, centre) -> dict:
 
 
 def crowns(ring=False) -> list[tuple]:
-    """The widest first: x, y (north) of the trunk, width, kind of tree."""
-    rows = [(x, z, w, 'round', colour, 1) for x, z, w, colour in facts()['ring']['trees']] if ring else facts()['trees']
-    return [(x, -z, min(w * WIDER, 11.0) if kind != 'bush' else w, species(w * WIDER, kind, colour))
+    """The widest first: x, y (north) of the trunk, width, kind of tree, and its colour in the sun."""
+    if ring:
+        rows = [(x, z, w, 'round', colour, 1) for x, z, w, colour in facts()['ring']['trees']]
+    else:       # what is dark on sand and bare earth but not green is dry scrub: the survey doubts it, on such ground it is likely
+        rows = [(x, z, w, 'bush', colour, 0.7) if kind != 'palm' and 0.35 <= sure < 0.6 and w < 3.6 and wild(x, -z) else (x, z, w, kind, colour, sure)
+                for x, z, w, kind, colour, sure in facts()['trees']]
+    return [(x, -z, min(w * WIDER, 11.0) if kind == 'round' else w, species(x, -z, w * WIDER, kind, colour), five_bits(colour))
             for x, z, w, kind, colour, sure in sorted(rows, key=lambda t: -t[2]) if sure >= (0.7 if kind == 'bush' else 0.6)]
 
 
-def species(width: float, kind: str, colour: str) -> str:
-    """Dark crowns are ficus, small grey ones olives."""
-    if kind == 'bush':
-        return kind
-    if kind == 'palm':
-        return 'washington_palm' if width < 5 else 'date_palm'
+def bushes() -> list[tuple]:
+    """The bushes on the bare plots around the square, like `crowns`, but the nearest first."""
+    return [(x, -z, w, 'bush', five_bits(colour)) for x, z, w, colour in sorted(facts()['ring']['bushes'], key=lambda t: math.hypot(t[0], t[1])) if w >= 1.4]
+
+
+@functools.cache
+def _strips() -> tuple:
+    lines = [LineString([(x, -z) for x, z in s['p']]) for s in facts()['strips']]
+    return lines, shapely.STRtree(lines)
+
+
+def strip(isle) -> str | None:
+    """What people on the street see in a green strip between two carriageways: palms, trees, mixed or few; None where nobody has looked."""
+    lines, tree = _strips()
+    seen: dict = {}
+    for i in tree.query(isle, predicate='dwithin', distance=3.0):
+        s = facts()['strips'][i]
+        if s['where'] == 'strip' and s.get('grows'):
+            seen[s['grows']] = seen.get(s['grows'], 0) + lines[i].intersection(isle.buffer(3.0)).length
+    return max(seen, key=seen.get) if seen and max(seen.values()) > 4 else None
+
+
+def palm_rows() -> list[tuple]:
+    """Rows of palms beside the streets: the line, on its right side 1 and on its left -1, and how full the row is."""
+    lines, _ = _strips()
+    return [(line, side, 1.0 if s.get(way) == 'palms' else 0.5) for line, s in zip(lines, facts()['strips']) if s['where'] == 'street'
+            for way, side in (('right', 1), ('left', -1)) if s.get(way) in ('palms', 'mixed')]
+
+
+def buses() -> list[tuple]:
+    """Parked buses in rows: x, y (north) and the direction of the front, as (dx, dy). The survey has seen most of them as two boxes of 5.6 m in line."""
+    boxes = facts()['buses']
+    turn = [math.radians(np.median([b for u, v, b in boxes if math.hypot(u - x, v - z) < 16])) for x, z, _ in boxes]
+    lines, out = [], []
+    for (x, z, _), a in zip(boxes, turn):
+        dx, dy = math.sin(a), -math.cos(a)
+        at, off = x * dx - z * dy, -x * dy - z * dx         # along the bus, and across
+        home = [q for q in lines if q[0] == a and any(abs(at - u) < 7 and abs(off - v) < 1.3 for u, v in q[1])]
+        for q in home:
+            lines.remove(q)
+        lines.append((a, [(at, off)] + [t for q in home for t in q[1]]))
+    for a, line in lines:
+        dx, dy = math.sin(a), -math.cos(a)
+        first, last, off = min(u for u, _ in line) - 2.8, max(u for u, _ in line) + 2.8, np.mean([v for _, v in line])
+        n = max(1, round((last - first) / 12.2))
+        for k in range(n):
+            u = first + (k + 0.5) * (last - first) / n
+            out.append((u * dx - off * dy, u * dy + off * dx, dx, dy))
+    return out
+
+
+def court(x: float, y: float) -> int | None:
+    """The colour of the sports ground at this place, 0xRRGGBB, as far as the survey knows it."""
+    near = [(math.hypot(c['x'] - x, -c['z'] - y), c['colour']) for c in facts().get('courts', [])]
+    return int(min(near)[1][1:], 16) if near and min(near)[0] < 15 else None
+
+
+def tracks():
+    """Paths that feet and wheels have worn into open ground. The dark ones are left out: the ground knows no darker path."""
+    return shapely.union_all([LineString([(x, -z) for x, z in t['p']]).simplify(0.4).buffer(t['width'] / 2, quad_segs=2) for t in facts()['tracks'] if t['tone'] == 'light'])
+
+
+def five_bits(colour: str) -> int:
+    """0xRRGGBB with 32 steps a channel, as the packed file keeps it."""
+    return sum(((v >> 3) << 3 | v >> 5) << 8 * k for k, v in enumerate(reversed(bytes.fromhex(colour[1:]))))
+
+
+@functools.cache
+def _parks():
+    shape = union([a.shape for a in areas('land') if a['leisure'] in ('park', 'garden') or a['landuse'] in ('forest', 'recreation_ground', 'cemetery')])
+    shapely.prepare(shape)
+    return shape
+
+
+def wild(x: float, y: float) -> bool:
+    """In a park, or on dry grass, bare earth and sand."""
+    r = facts()['ground' if max(abs(x), abs(y)) < 688 else 'ring']['raster']
+    i, j = int((-y - r['z0']) // r['cell']), int((x - r['x0']) // r['cell'])
+    return 0 <= i < len(r['rows']) and 0 <= j < len(r['rows'][i]) and r['rows'][i][j] in 'dbDBS' or _parks().contains(Point(x, y))
+
+
+def species(x: float, y: float, width: float, kind: str, colour: str) -> str:
+    """What the colour and the place say; what they do not say goes by the shares that are usual in the city."""
+    if kind != 'round':
+        return {'palm': 'date_palm'}.get(kind, kind)
     r, g, b = (int(colour[i:i + 2], 16) for i in (1, 3, 5))
-    light = 0.299 * r + 0.587 * g + 0.114 * b
-    return 'olive' if width < 7 and light > 98 and g - (r + b) / 2 < 0.15 * light else 'ficus' if light < 97 else 'broadleaf'
+    light, dice, open_ground = 0.299 * r + 0.587 * g + 0.114 * b, seed_of(x, y, 28), wild(x, y)
+    grey = light > 98 and g - (r + b) / 2 < 0.15 * light
+    if width >= 6:
+        if light < 97:
+            return 'ficus'
+        if open_ground:
+            return 'eucalyptus' if dice < 0.25 else 'pine' if dice < 0.4 else 'broadleaf'
+        return 'sycamore' if width >= 8.5 and dice < 0.15 else 'pine' if width < 9 and dice > 0.88 else 'broadleaf'
+    if grey:
+        return 'olive'
+    if open_ground:
+        return 'broadleaf'
+    return 'ficus' if light < 97 else 'pine' if dice < 0.1 else 'cypress' if dice < 0.16 else 'broadleaf'
 
 
 GROUND = {'L': 1, 'D': 1, 'P': 2, 'A': 3, 'B': 4}       # grass, green or dry; paved; asphalt; bare earth. Nobody sees what lies under roofs

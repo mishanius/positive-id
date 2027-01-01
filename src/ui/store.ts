@@ -17,9 +17,9 @@ export interface Settings {
 const KEY = 'positive-id'
 const ORDER = 'DCBAS'
 
-interface Saved { settings: Settings; best: Record<string, Grade>; learned: string[] }
+interface Saved { settings: Settings; best: Record<string, Grade>; /** the first steps that have been taken once; a new name when they change, so that everybody sees the new ones */ steps: string[] }
 
-const fresh = (): Saved => ({ settings: { quality: 'auto', sound: true, mouseSpeed: 1, invertZoom: false, fps: 30, fullScreen: true }, best: {}, learned: [] })
+const fresh = (): Saved => ({ settings: { quality: 'auto', sound: true, mouseSpeed: 1, invertZoom: false, fps: 30, fullScreen: true }, best: {}, steps: [] })
 
 /** Settings and best grades, kept in the browser. Without storage (private window) they live as long as the page. */
 export class Store {
@@ -34,9 +34,9 @@ export class Store {
 
   get settings(): Settings { return this.data.settings }
 
-  /** the hints of the first mission that have been followed once */
-  learned(what: string): boolean { return this.data.learned.includes(what) }
-  learn(what: string): void { if (!this.learned(what)) { this.data.learned.push(what); this.save() } }
+  /** what the player has done once and need not be told again */
+  learned(what: string): boolean { return this.data.steps.includes(what) }
+  learn(what: string): void { if (!this.learned(what)) { this.data.steps.push(what); this.save() } }
 
   best(mission: number): Grade | undefined { return this.data.best[mission] }
 

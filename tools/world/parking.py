@@ -23,15 +23,41 @@ class Bay:
 
 
 def by_importance(bays: list[Bay], most: int, near=None) -> list[tuple[int, Bay]]:
-    """The places that hold a car first: whole rows and whole stretches of street, with `near` those closest to the square before the others, and one
-    place in twelve only at the end. With each the class it is in, 0 to 9, so that the map can keep neighbours together inside a class."""
-    def rank(b: Bay) -> float:
+    """The places that hold a car first: whole rows and whole stretches of street, with `near` those closest to the square before the others. One place
+    in eight comes only at the end, so that every row keeps a few free ones for cars that look for a place. With each the class it is in, 0 to 9: inside
+    a class the map keeps neighbours together."""
+    rows: dict[tuple, list] = {}
+    for b in bays:
         size = 42.0 if b.street else 30.0
-        i, j, way = b.x // size, b.y // size, round(math.atan2(b.dy, b.dx) * 2) if b.street else 9
-        far = max(0.0, math.hypot(i * size, j * size) - near) / 700.0 if near else 0.0
-        return far + (0.75 if b.street else 0.9) * seed_of(i * 7 + way, j * 5 - way, 12) + 2.0 * (seed_of(b.x, b.y, 13) < 0.085)
-    best = sorted(bays, key=rank)[:most]
-    return [(10 * i // len(best), b) for i, b in enumerate(best)]
+        rows.setdefault((b.x // size * size, b.y // size * size, round(math.atan2(b.dy, b.dx) * 2) if b.street else 9), []).append(b)
+
+    def rank(row: tuple) -> float:
+        x, y, way = row
+        return (max(0.0, math.hypot(x, y) - near) / 700.0 if near else 0.0) + (0.9 if way == 9 else 0.75) * seed_of(x + way, y - way, 12)
+    best = [b for row in sorted(rows, key=rank) for b in rows[row]][:most]
+
+    def free(b: Bay) -> bool:
+        """Along a street always two together: a car needs the place in front to get in."""
+        if not b.street:
+            return seed_of(b.x, b.y, 13) < 0.12
+        f = 1 if (b.dx, b.dy) > (0, 0) else -1
+        k = math.floor((b.x * b.dx + b.y * b.dy) * f / (2 * ALONG))
+        return seed_of(b.x // 40 * 3 + k * 7, b.y // 40 * 5 - k * 3, 13) < 0.16
+    first = [b for b in best if not free(b)]
+    return [(9 * i // len(first), b) for i, b in enumerate(first)] + [(9, b) for b in best if free(b)]
+
+
+def for_buses(places: list[tuple], ground, way, walls) -> list[Bay]:
+    """Bays of 12 m where a bus stands in reality: only on asphalt, off the lanes, and none on another."""
+    for s in (ground, walls):
+        shapely.prepare(s)
+    out: list[Bay] = []
+    for x, y, dx, dy in places:
+        b = Bay(x, y, dx, dy, 12.1, 2.65, False)
+        if (b.rect.intersection(ground).area > 0.8 * b.rect.area and way.distance(b.rect) > 1.2 and not walls.intersects(b.rect)
+                and not any(b.rect.intersects(o.rect) for o in out)):
+            out.append(b)
+    return out
 
 
 def on_streets(net, street, drives_line, walls, crossings, islands) -> list[Bay]:

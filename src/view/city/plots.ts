@@ -10,9 +10,9 @@ interface Side { ax: number; az: number; bx: number; bz: number; l: number; plot
 
 const REACH = 640, CELL = 1
 
-/** `seeds`: the number of the piece that every corner belongs to, for each layer (ground.ts) */
+/** `seeds`: the number of the piece that every corner belongs to, for each entry in the map's list of ground */
 export async function plots(
-  w: MeshWriter, data: CityData, bin: ArrayBuffer, seeds: (layer: number) => Uint16Array | undefined, layerAt: (x: number, z: number) => number, breathe: () => Promise<void> | undefined,
+  w: MeshWriter, data: CityData, bin: ArrayBuffer, seeds: (entry: number) => Uint16Array | undefined, layerAt: (x: number, z: number) => number, breathe: () => Promise<void> | undefined,
 ): Promise<Range[]> {
   // where people walk, to within a metre and a half
   const n = (2 * REACH) / CELL, walked = new Uint8Array(n * n)
@@ -26,9 +26,9 @@ export async function plots(
   await breathe()
 
   const blocks = new Map<number, Side[]>(), ends = new Map<string, number>(), at = (x: number, z: number): string => `${x.toFixed(1)},${z.toFixed(1)}`
-  for (const g of data.ground) {
+  for (const [entry, g] of data.ground.entries()) {
     if (g.layer !== 'grass' && g.layer !== 'soil') continue
-    const v = new Float32Array(bin, g.vertexByte, g.vertices * 3), ix = new Uint32Array(bin, g.indexByte, g.indices), seed = seeds(LAYER[g.layer]), once = new Map<number, number>()
+    const v = new Float32Array(bin, g.vertexByte, g.vertices * 3), ix = new Uint32Array(bin, g.indexByte, g.indices), seed = seeds(entry), once = new Map<number, number>()
     for (let t = 0; t < ix.length; t++) { const a = ix[t]!, b = ix[t - (t % 3) + ((t + 1) % 3)]!, key = Math.min(a, b) * 4e6 + Math.max(a, b); if (once.has(key)) once.set(key, -1); else once.set(key, t) }
     await breathe()
     for (const t of once.values()) {

@@ -24,7 +24,7 @@ let game: Game | null = null, hands: Hands | null = null
 let button: -1 | 0 | 1 = 0
 
 const page = document.querySelector<HTMLElement>('#hud')!
-const actions: HudActions & { goto(x: number, z: number): void } = {
+const actions: HudActions & { goto(x: number, z: number): void; twice(): void } = {
   start: (mission) => { sound.unlock(); if (game) game.start(mission); else waiting.wish = mission },
   resume: () => { sound.unlock(); game?.resume(); hands?.capture(); awake() },
   restart: () => game?.restart(),
@@ -48,7 +48,10 @@ const actions: HudActions & { goto(x: number, z: number): void } = {
   },
   pause: () => game?.pause(),
   goto: (x, z) => game?.goto(x, z),
+  twice: () => game?.twice(),
 }
+// the title that stood here while the program came
+page.replaceChildren()
 const hud = new Hud(page, actions)
 
 // ------------------------------------------------------------------------------------------ quality and the size of the picture
@@ -114,6 +117,8 @@ const more = pack && MORE ? new Pack(pack.done.then(() => soon(fetch(MORE))), { 
 async function load(): Promise<void> {
   const page = performance.now() / 1000, { net, unpack, end } = watch({ base, packs: [pack, more].filter((p) => p !== null), phone, gently: guard.safe })
   choose(hud.settings.quality)
+  // the menu and the still picture are painted before the page gets busy
+  await breathe()
   // the chip first of all: it works on the shaders while the files are on their way
   view.begin(canvas)
   // the net gives the first part of the bar, the work the rest

@@ -12,12 +12,23 @@ import { roofPlan } from '../src/view/city/roof.ts'
 import { Sections } from '../src/view/city/sections.ts'
 import { caster, distant, simple, things, wide } from '../src/view/city/simple.ts'
 import { inputs, made, MAP, OUT, STEPS, type Step } from '../tools/city/inputs.ts'
+import { looksOf } from '../tools/city/looks.ts'
+import { bare } from '../tools/city/tracks.ts'
 import { SectionWriter } from '../tools/city/write.ts'
+import { LOOK_BYTES, readLook, writeLook } from '../src/view/city/looks.ts'
 
 const data: CityData = JSON.parse(fs.readFileSync(`${MAP}/city.json`, 'utf8')), open = (name: string): Sections => { const b = fs.readFileSync(`${OUT}/${name}.bin`); return new Sections(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer, name) }
 
+const looks = looksOf(data, JSON.parse(fs.readFileSync(`${MAP}/facts.json`, 'utf8')), 1720)
+
 for (const step of Object.keys(STEPS) as Step[]) test(`public/city is not older than what it is made of: ${step}`, () => {
   assert.equal(made()[step], inputs(step), `the city has to be finished again: ${STEPS[step].how}`)
+})
+
+test('the small picture of the ground shows something', () => {
+  const b = fs.readFileSync(`${OUT}/over.bin`), blocks = new Set<string>()
+  for (let i = 16; i < 16 + 128 * 128 * 16; i += 16) blocks.add(b.toString('latin1', i, i + 16))
+  assert.ok(blocks.size > 8000, `only ${blocks.size} of 16384 blocks differ: it was painted before the ground had been loaded`)
 })
 
 test('a list comes back from the file as it was', () => {
@@ -29,6 +40,28 @@ test('a list comes back from the file as it was', () => {
   assert.equal(s.head.stamp, 'here')
   for (const [k, a] of Object.entries(lists)) { assert.deepEqual(s.get(k), a, k); assert.deepEqual(s.get(`${k} raw`), a, `${k} raw`) }
   assert.deepEqual(s.get('apart'), lists.u8)
+})
+
+test('what has been seen of a house comes back from its 20 bytes', () => {
+  let seen = 0
+  for (const l of looks) {
+    if (!l) continue
+    const b = new Uint8Array(LOOK_BYTES), again = new Uint8Array(LOOK_BYTES); writeLook(l, b, 0); writeLook(readLook(b, 0), again, 0)
+    assert.deepEqual(again, b); if (l.wall && l.balconies) seen++
+  }
+  assert.ok(seen > 1500, `${seen} houses have a look`)
+})
+
+test('a track goes back to the land around it, and wheels run along all of it', () => {
+  // a field of 200 m with a path of 3 m across it, and another path that nobody has driven
+  const strip = (x0: number, z0: number, x1: number, z1: number): number[] => [x0, 0, z0, x0, 0, z1, x1, 0, z1, x1, 0, z0], at = [strip(-100, -100, 100, -1.5), strip(-100, 1.5, 100, 40), strip(-100, 43, 100, 100), strip(-100, -1.5, 100, 1.5), strip(-100, 40, 100, 43)]
+  const v = Float32Array.from(at.flat()), quads = (list: number[]): number[] => list.flatMap((q) => [0, 1, 2, 0, 2, 3].map((k) => q * 4 + k)), ix = Uint32Array.from([...quads([0, 1, 2]), ...quads([3, 4])])
+  const bin = new Uint8Array(v.byteLength + ix.byteLength); bin.set(new Uint8Array(v.buffer)); bin.set(new Uint8Array(ix.buffer), v.byteLength)
+  const map = { ground: [{ layer: 'soil', vertexByte: 0, vertices: 20, indexByte: v.byteLength, indices: 18 }, { layer: 'path', vertexByte: 0, vertices: 20, indexByte: v.byteLength + 72, indices: 12 }] } as unknown as CityData
+  const { data: after, runs } = bare(map, bin.buffer, [{ p: [[-90, 0], [0, 0.3], [90, 0]], width: 3.2, tone: 'light' }])
+  assert.deepEqual(after.ground.map((g) => [g.layer, g.indices]), [['soil', 18], ['path', 6], ['soil', 6]])
+  assert.ok(Math.abs(runs.reduce((a, r) => a + r.length, 0) - 180) < 1); assert.ok(runs.every((r) => r.layer === 'soil' && r.length < 18.1))
+  assert.deepEqual([runs.filter((r) => r.first).length, runs.filter((r) => r.last).length], [1, 1])
 })
 
 test('the page counts the same lines as the maps that point to them', () => {
@@ -66,7 +99,7 @@ test('the outline tools keep the order of the corners', () => {
 test('every house near by can be built, in all forms, with sound triangles', () => {
   const prints = new Footprints(data.buildings), plans = findPlans(data.buildings), doors: Site['doors'] = new Map()
   for (const [x, z, heading, i] of data.entrances) doors.set(i, [...(doors.get(i) ?? []), { x, z, heading }])
-  const site: Site = { built: (x, z) => prints.at(x, z) >= 0, soft: () => true, plan: (i) => plans[i]!, doors }
+  const site: Site = { built: (x, z) => { const i = prints.at(x, z); return i < 0 ? 0 : data.buildings[i]!.h }, soft: () => true, plan: (i) => plans[i]!, look: (i) => looks[i] ?? {}, doors }
   const w = new MeshWriter()
   let near = 0, close = 0, far = 0, most = 0, ms = 0, items = 0
   const forms = { wide: 0, simple: 0, things: 0, shadowFar: 0, shadowNear: 0 }
@@ -92,11 +125,11 @@ test('the houses around the centre are sound and light', () => {
   const start = performance.now()
   data.buildings.forEach((b, i) => {
     if (b.near || Math.max(Math.abs(b.p[0]!), Math.abs(b.p[1]!)) > (data.reach ?? 1600)) return
-    w.reset(); t.reset(); outer(w, t, b, i, plans[i]!); if (n % 7 === 0) sound(w, b.p, b.h, i)
+    w.reset(); t.reset(); outer(w, t, b, i, plans[i]!, looks[i] ?? {}); if (n % 7 === 0) sound(w, b.p, b.h, i)
     n++; seen += w.indices / 3; dark += t.indices / 3; most = Math.max(most, w.indices / 3)
   })
   console.log({ outer: n, triangles: seen, mean: Math.round(seen / n), most, shadow: dark, ms: Math.round(performance.now() - start) })
-  assert.ok(seen / n < 75)
+  assert.ok(seen / n < 105)
 })
 
 /** no NaN, normals agree with the winding, nothing far outside the outline */

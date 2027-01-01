@@ -8,6 +8,8 @@
   --own: #3df2c9; --warn: #ffb938; --red: #ff4b3a; --ink: #03110e;
   --glass: rgb(3 14 12 / .46);
   --u: 12px; --p: 1px;
+  /* the side of the small map */
+  --map: calc(132 * var(--p));
   /* what the notch, the round corners and the home bar take away */
   --nt: env(safe-area-inset-top, 0px); --nr: env(safe-area-inset-right, 0px); --nb: env(safe-area-inset-bottom, 0px); --nl: env(safe-area-inset-left, 0px);
   --edge: 14px;
@@ -17,7 +19,8 @@
   -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
   touch-action: none; overscroll-behavior: none; -webkit-text-size-adjust: 100%; text-size-adjust: 100%;
 }
-.hud:not(.touch) { --edge: calc(var(--u) * 2); }
+.hud.wide { --map: calc(120 * var(--p)); }
+.hud:not(.touch) { --edge: calc(var(--u) * 2); --map: calc(180 * var(--p)); }
 .hud *, .hud ::before, .hud ::after { box-sizing: border-box; }
 
 .play { position: absolute; inset: 0; visibility: hidden; --halo: rgb(0 0 0 / .82);
@@ -67,11 +70,25 @@
 .message[data-tone='warn'] { color: var(--warn); }
 .message[data-tone='bad'] { color: #ff8a7d; }
 
-.guide { position: absolute; left: 0; top: 0; width: 0; height: 0; opacity: 0; color: var(--warn); transition: opacity 200ms; }
-.guide.show { opacity: 1; }
-.guide svg { left: -12px; top: -12px; width: 24px; height: 24px; }
+/* the arrow is small, the place for the finger is not */
+.guide { position: absolute; left: 0; top: 0; width: calc(56 * var(--p)); height: calc(52 * var(--p)); margin: calc(-22 * var(--p)) calc(-28 * var(--p)); padding: 0; border: 0; background: none; font: inherit; text-shadow: inherit; opacity: 0; visibility: hidden; color: var(--warn); transition: opacity 200ms; touch-action: none; cursor: pointer; }
+.guide.show { opacity: 1; visibility: inherit; pointer-events: auto; }
+.guide.down { color: #fff; }
+.guide svg { left: calc(16 * var(--p)); top: calc(10 * var(--p)); width: calc(24 * var(--p)); height: calc(24 * var(--p)); }
 .guide path { fill: currentColor; stroke: rgb(0 0 0 / .75); stroke-width: 2.4; paint-order: stroke; }
-.guide span { position: absolute; left: -4em; width: 8em; top: 13px; text-align: center; white-space: nowrap; }
+.guide span { position: absolute; left: 0; right: 0; top: calc(35 * var(--p)); text-align: center; white-space: nowrap; }
+
+/* the ground that the blast reaches: thin and quiet, until somebody is in it */
+.reach { left: 0; top: 0; width: 2px; height: 2px; margin: -1px; opacity: 0; color: rgb(255 255 255 / .72); will-change: transform; }
+.is-round .reach { opacity: 1; }
+.is-close .reach { color: var(--warn); }
+.reach .line { stroke-width: 1.4px; }
+.reach .ink { stroke-width: 3.2px; stroke: rgb(0 0 0 / .45); }
+.is-close .reach .line { stroke-width: 2.4px; }
+
+/* sideways the camera buttons begin just below: the message comes closer to the ring, and gives way only to the line of the laser */
+.wide.touch .sight .message { top: calc(var(--y) + var(--size) + .9em); font-size: 1.1em; line-height: 1.2; }
+.wide.touch .sight.is-lit .message { top: calc(var(--y) + var(--size) + 2.4em); }
 
 .touched { position: absolute; width: 56px; height: 56px; margin: -28px; border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px rgb(0 0 0 / .5); animation: touched 360ms cubic-bezier(.2, .9, .2, 1) both; }
 @keyframes touched { from { transform: scale(.35); opacity: 1; } to { transform: none; opacity: 0; } }
@@ -109,6 +126,7 @@
 .fire .ready { stroke: #fff; }
 .panel .fire.aimed { color: var(--ink); }
 .fire.aimed::before { background: var(--own); }
+.fire.aimed.care::before { background: var(--warn); }
 .fire.down::before { background: #fff; }
 .panel .fire.down { color: var(--ink); }
 .fire.flying b { font-size: calc(30 * var(--p)); line-height: 1; }
@@ -121,7 +139,10 @@
 .film button { width: calc(62 * var(--p)); }
 .film button + button { margin-left: -1px; }
 .film button.chosen { background: #fff; border-color: #fff; color: var(--ink); z-index: 1; }
-.touch .film span { display: none; }
+.touch .film button { line-height: 1.15; }
+.touch .film span { display: block; }
+.turn { visibility: hidden; opacity: 0; transition: opacity 240ms; }
+.turn.show { visibility: inherit; opacity: 1; }
 .turn { position: absolute; left: var(--l); bottom: calc(var(--b) + 58 * var(--p)); display: flex; gap: calc(10 * var(--p)); }
 .turn button { display: flex; align-items: center; justify-content: center; gap: calc(7 * var(--p)); width: calc(64 * var(--p)); }
 .panel .turn svg { height: calc(15 * var(--p)); margin: 0; }
@@ -136,14 +157,15 @@
 .thumb { position: absolute; left: calc(14 * var(--p)); top: 0; width: calc(42 * var(--p)); height: calc(26 * var(--p)); display: grid; place-items: center; background: #fff; color: var(--ink); font-size: calc(12 * var(--p)); text-shadow: none; box-shadow: 0 0 0 1px rgb(0 0 0 / .55); will-change: transform; }
 .lens.down .thumb { background: var(--own); }
 
-.map { position: absolute; right: var(--r); top: calc(var(--t) + 56 * var(--p)); width: calc(132 * var(--p)); height: calc(132 * var(--p)); background: rgb(3 14 12 / .5); pointer-events: auto; touch-action: none; cursor: pointer; }
+.map { position: absolute; right: var(--r); top: calc(var(--t) + 56 * var(--p)); width: var(--map); height: var(--map); background: rgb(3 14 12 / .5); pointer-events: auto; touch-action: none; cursor: pointer; }
+.place { position: absolute; right: var(--r); top: calc(var(--t) + 56 * var(--p) + var(--map) + 5 * var(--p)); width: var(--map); margin: 0; font-family: 'B612', sans-serif; text-align: right; opacity: 0; transition: opacity 200ms; }
+.place.show { opacity: 1; }
 .air { display: none; }
 
 /* sideways: the left thumb looks, the right thumb acts */
 .wide .film { left: auto; right: calc(var(--r) + 100 * var(--p)); }
 .wide .turn { bottom: var(--b); }
 .wide .lens { bottom: calc(var(--b) + 60 * var(--p)); top: calc(var(--t) + 72 * var(--p)); height: auto; max-height: calc(300 * var(--p)); margin-top: auto; }
-.wide .map { width: calc(120 * var(--p)); height: calc(120 * var(--p)); }
 
 /* ---------------------------------------------------------------- the hints of the first mission */
 .hints { position: absolute; left: var(--l); right: calc(var(--r) + 146 * var(--p)); top: calc(var(--t) + 58 * var(--p)); display: grid; justify-items: start; }
@@ -161,7 +183,6 @@
 .hud:not(.touch) :is(.pause, .turn, .unlock) { display: none; }
 .hud:not(.touch) .film button { width: auto; height: calc(34 * var(--p)); padding: 0 1em; }
 .hud:not(.touch) .lens { bottom: calc(var(--b) + 5em); top: auto; height: min(36vh, calc(300 * var(--p))); max-height: none; }
-.hud:not(.touch) .map { width: calc(180 * var(--p)); height: calc(180 * var(--p)); }
 .hud:not(.touch) .hints { left: var(--l); right: auto; top: calc(var(--t) + 48 * var(--p) + 2em); justify-items: start; gap: .7em; }
 .hud:not(.touch) .hints .area { grid-template-columns: auto; justify-items: start; gap: .1em; }
 .hud:not(.touch) .hints .area b { color: var(--warn); }

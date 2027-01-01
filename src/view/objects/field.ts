@@ -21,12 +21,17 @@ export interface Model {
   /** a ball around it at scale 1: height of the middle, radius */
   middle: number; radius: number
 }
-/** what stands somewhere, eight numbers each: x, y, z, turn, scale, one number 0..1 for all that is accidental about it, index of the model, 0 */
+/**
+ * What stands somewhere, eight numbers each: x, y, z, turn, scale, one number 0..1 for all that is accidental about it, index of the model, one more for
+ * its own use. In a field that `melts` the shader finds a share of 0.49 added to the index (this level is coming) or taken from it (it is going).
+ */
 export type Things = Float32Array
 
 const BLOCK = 100
 /** from this scale on every single thing is tested, below it whole blocks are taken */
 const SINGLE = 3
+/** where levels melt into each other: so far below and above a limit both are drawn, in this many steps */
+const MELT = 0.13, STEPS = 32
 interface List { meshes: THREE.Mesh<THREE.InstancedBufferGeometry>[]; data: THREE.InstancedInterleavedBuffer; count: number; mark: number; sent: number; triangles: number }
 interface Block { x: number; y: number; z: number; r: number; first: number; count: number; /** model, how many of it, next model ... */ share: number[] }
 
@@ -46,7 +51,7 @@ export class Field {
   private sight = new Uint8Array(0)
 
   /** `budget`: triangles in one picture; over it the simpler levels come sooner */
-  constructor(private readonly models: Model[], limit: number, private readonly name: string) {
+  constructor(private readonly models: Model[], limit: number, private readonly name: string, private readonly melts = false) {
     this.budget = new Budget(limit)
     this.least = Math.min(...models.map((m) => (m.levels.length > m.from.length && m.levels.at(-1) ? 0 : m.from.at(-1)!)))
     const made = new Map<object, List>()
@@ -142,15 +147,20 @@ export class Field {
         const see = scale > SINGLE ? this.sight[i]! : seen
         if (!see) continue
         const o = i * 8, model = all[o + 6]!, { from } = models[model]!
+        const s = scale / stretch, lists = this.lists[model]!
         // what only throws its shadow into the picture may be simple
         let level = see === 1 ? 1 : 0
-        while (level < from.length && scale / stretch < from[level]!) level++
-        const l = this.lists[model]![level]
-        if (!l) continue
-        if ((l.count + 1) * 8 > l.data.array.length) this.room(l, l.count * 2)
-        const to = l.data.array, k = l.count++ * 8
-        for (let j = 0; j < 8; j++) to[k + j] = all[o + j]!
-        l.mark = (Math.imul(l.mark, 31) + i) | 0
+        while (level < from.length && s < from[level]!) level++
+        if (this.melts && see === 2) {
+          const fine = level > 0 && s > from[level - 1]! * (1 - MELT) ? level - 1 : level < from.length && s < from[level]! * (1 + MELT) ? level : -1
+          if (fine >= 0 && lists[fine] && lists[fine + 1]) {
+            const share = Math.round(((s / from[fine]! - 1) / MELT * 0.5 + 0.5) * STEPS) / STEPS
+            if (share > 0) this.put(lists[fine]!, i, share)
+            if (share < 1) this.put(lists[fine + 1]!, i, -share)
+            continue
+          }
+        }
+        if (lists[level]) this.put(lists[level]!, i, 0)
       }
     }
     for (const l of this.flat) {
@@ -159,6 +169,15 @@ export class Field {
       if (!l.count || mark === l.sent) continue
       l.sent = mark; l.data.clearUpdateRanges(); l.data.addUpdateRange(0, l.count * 8); l.data.needsUpdate = true
     }
+  }
+
+  /** one more copy of thing i in a list; `share` of its dots, or below 0 all but that share */
+  private put(l: List, i: number, share: number): void {
+    if ((l.count + 1) * 8 > l.data.array.length) this.room(l, l.count * 2)
+    const to = l.data.array, k = l.count++ * 8, o = i * 8
+    for (let j = 0; j < 8; j++) to[k + j] = this.all[o + j]!
+    if (Math.abs(share) < 1) to[k + 6]! += 0.49 * share
+    l.mark = (Math.imul(l.mark, 31) + i + share * STEPS * 65536) | 0
   }
 
   private seen(i: number): 0 | 1 | 2 {

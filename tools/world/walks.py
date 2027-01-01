@@ -145,7 +145,7 @@ class Walks:
         self.low = union([layout.asphalt, layout.strips, layout.lots])
         shapely.prepare(self.low)
         walls = layout.walls.buffer(WALL, join_style='mitre')
-        solid = union([layout.walls.buffer(WALL - 0.25, join_style='mitre'), layout.lake.buffer(0.3), layout.tree_beds.buffer(0.2)])
+        solid = union([layout.walls.buffer(WALL - 0.25, join_style='mitre'), layout.lake.buffer(0.3), layout.tree_beds.buffer(0.2), layout.seats.buffer(0.3)])
         shapely.prepare(solid)
         street = union([layout.street, layout.strips])
         frame = CLOSE.buffer(-4, join_style='mitre')
@@ -154,7 +154,7 @@ class Walks:
         blocked = union([street.buffer(0.2), walls, layout.water.buffer(3), layout.lake.buffer(0.6), layout.tree_beds.buffer(0.3)])
         shapes = [f.shape for f in layout.foot + layout.trails] + layout.beach_walk
         shapes += self.links_across(layout) + layout.aisles
-        blocked = union([blocked, layout.beds.buffer(0.5)])
+        blocked = union([blocked, layout.beds.buffer(0.5), layout.seats.buffer(0.6)])
         foot = [part for s in shapes for part in lines(s.intersection(frame).difference(blocked))]
         base = [l.simplify(0.12) for l in kerb if l.length > 3] + [l.simplify(0.15) for l in foot if l.length > 2.5]
 

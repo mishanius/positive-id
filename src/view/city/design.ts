@@ -4,6 +4,7 @@
  */
 import type { Building } from '../../contracts.ts'
 import { boxAround, clean, mainAxis, signedArea } from './poly.ts'
+import type { Look } from './looks.ts'
 import { hash, Rand } from './rand.ts'
 import type { RGB } from './mesh.ts'
 
@@ -41,10 +42,13 @@ export interface Style {
   railColour: RGB
   balcony: number
   ground: 'flats' | 'open' | 'shops' | 'solid'
-  /** 0 white paint, 1 bitumen sheets, 2 gravel, 3 concrete tiles, 4 reddish-brown paint */
+  /** 0 white paint, 1 bitumen sheets, 2 gravel, 3 concrete tiles, 4 reddish-brown paint; and its colour on the whole */
   deck: 0 | 1 | 2 | 3 | 4
+  top: RGB
   /** old house: every flat has changed its own windows, closed its balcony, hung up its air conditioner */
   mixed: boolean
+  /** 0..1: share of the balconies that have been closed with windows */
+  closed: number
   /** 0..1: how long ago it was painted */
   grime: number
 }
@@ -77,13 +81,15 @@ export interface Design {
 
 /** What the grammar has to know about the surroundings. */
 export interface Site {
-  /** is there a house at this point */
-  built(x: number, z: number): boolean
+  /** how high the house at this point is, 0 where there is none */
+  built(x: number, z: number): number
   /** at home: may a garden lie here (grass or earth, no street, no pavement)? In the page the gardens are known: `garden` */
   soft?(x: number, z: number): boolean
   garden?(index: number): Garden | null
   /** seed of the first house with the same outline near by: houses of one estate are built from one plan */
   plan(index: number): number
+  /** what somebody has seen at the real house */
+  look(index: number): Look
   doors: Map<number, { x: number; z: number; heading: number }[]>
 }
 
@@ -104,35 +110,52 @@ const WALL: RGB[] = [lin(0.64, 0.62, 0.56), lin(0.58, 0.52, 0.405), lin(0.47, 0.
 const STONE: RGB[] = [lin(0.5, 0.43, 0.32), lin(0.46, 0.38, 0.27), lin(0.55, 0.5, 0.4), lin(0.44, 0.38, 0.29)]
 const BAND = lin(0.24, 0.24, 0.25)
 
-/** `plan`: what all houses of an estate share, `own`: how this one was painted and has aged */
-export function makeStyle(b: Building, r: Rand, own: Rand): Style {
+/** window frames, by what the survey calls them */
+const FRAMES: Record<NonNullable<Look['frames']>, RGB> = { white: lin(0.66, 0.65, 0.62), brown: lin(0.1, 0.062, 0.04), dark: lin(0.06, 0.065, 0.07), silver: lin(0.42, 0.43, 0.44) }
+const CLOSED = { none: 0.03, some: 0.34, most: 0.78 } as const
+/** the usual colours of tiled roofs */
+const CLAY: RGB[] = [[0.80, 0.66, 0.53], [0.72, 0.52, 0.39], [0.66, 0.41, 0.28], [0.52, 0.32, 0.24], [0.40, 0.28, 0.23], [0.63, 0.54, 0.46], [0.74, 0.47, 0.37], [0.47, 0.38, 0.32], [0.70, 0.58, 0.44], [0.58, 0.36, 0.26]]
+/** the usual colours of flat roofs, in the order of `deck` */
+const ROOFS: RGB[] = [lin(0.56, 0.54, 0.475), lin(0.3, 0.29, 0.245), lin(0.36, 0.34, 0.305), lin(0.42, 0.405, 0.38), lin(0.34, 0.21, 0.155)]
+const lightness = (c: RGB): number => 0.2126 * c[0] ** 2.2 + 0.7152 * c[1] ** 2.2 + 0.0722 * c[2] ** 2.2
+
+/** `plan`: what all houses of an estate share, `own`: how this one was painted and has aged, `look`: what somebody has seen */
+export function makeStyle(b: Building, r: Rand, own: Rand, look: Look): Style {
   const c = b.colour & 7, tall = b.floors > 9, old = b.kind === 'slab' && b.floors < 10 && r.chance(0.85)
   // houses of one estate were painted in different years: some have faded, some have been done again in a warmer or a paler colour
   const again = own.next(), base = b.kind === 'villa' || b.roof === 'tiled' ? own.pick([WALL[0]!, WALL[0]!, WALL[1]!, WALL[2]!, WALL[6]!, lin(0.5, 0.33, 0.24), lin(0.52, 0.42, 0.2), lin(0.42, 0.32, 0.24)]) : again < 0.62 ? WALL[c]! : mix(WALL[c]!, WALL[own.int(3)]!, own.range(0.35, 0.85))
-  const wall = shade(mix(base, [0.72, 0.68, 0.6], own.range(0, 0.14)), own.range(0.93, 1.035))
+  const thrown = shade(mix(base, [0.72, 0.68, 0.6], own.range(0, 0.14)), own.range(0.93, 1.035)), wall = look.wall ?? thrown
   const accents: RGB[] = [shade(wall, 0.86), lin(0.4, 0.39, 0.36), lin(0.36, 0.26, 0.17), lin(0.44, 0.27, 0.17), shade(wall, 0.8), lin(0.5, 0.42, 0.28), lin(0.3, 0.3, 0.3)]
   // bolder ones, from the seventies and from the last renovation
   const bold: RGB[] = [lin(0.40, 0.21, 0.12), lin(0.48, 0.35, 0.15), lin(0.21, 0.28, 0.34), lin(0.26, 0.31, 0.23), lin(0.15, 0.145, 0.14), lin(0.30, 0.19, 0.13), lin(0.42, 0.42, 0.40), lin(0.47, 0.30, 0.22)]
-  const loud = own.next(), accent = c === 5 ? BAND : loud < 0.34 ? own.pick(bold) : own.chance(0.6) ? accents[r.int(accents.length)]! : own.pick(accents)
-  const railDice = r.next()
-  const rail = tall ? (railDice < 0.45 ? 'glass' : railDice < 0.7 ? 'solid' : railDice < 0.88 ? 'half' : 'bars') : railDice < 0.66 ? 'solid' : railDice < 0.82 ? 'half' : railDice < 0.94 ? 'bars' : 'glass'
-  const deck = own.next(), tone = own.int(4)
+  // a second colour that nobody has seen is a quiet one
+  const loud = own.next(), dice = c === 5 ? BAND : loud < (look.wall ? 0.06 : 0.34) ? own.pick(bold) : own.chance(0.6) ? accents[r.int(accents.length)]! : own.pick(accents), accent = look.second ?? (look.wall && loud > 0.4 ? shade(wall, own.range(0.84, 0.95)) : dice)
+  const railDice = r.next(), rail = look.rail ?? (tall ? (railDice < 0.45 ? 'glass' : railDice < 0.7 ? 'solid' : railDice < 0.88 ? 'half' : 'bars') : railDice < 0.66 ? 'solid' : railDice < 0.82 ? 'half' : railDice < 0.94 ? 'bars' : 'glass')
+  const on = own.next(), tone = look.shutters ?? own.int(4), light = look.roof ? lightness(look.roof) : 0, floor = r.next()
+  // seven roofs of ten are whitened, every fourth one long ago; where the colour is known, it says what lies there
+  const deck = look.roof ? (look.roof[0] > look.roof[1] * 1.12 ? 4 : light > 0.4 || on < 0.45 ? 0 : light < 0.12 || on < 0.75 ? 1 : on < 0.9 ? 2 : 3)
+    : b.kind === 'commercial' || b.kind === 'industrial' ? (on < 0.6 ? 0 : 1) : on < 0.66 ? 0 : on < 0.82 ? 1 : on < 0.88 ? 2 : on < 0.92 ? 3 : 4
+  const mixed = look.closed ? look.closed !== 'none' && old : old
   return {
-    wall, accent, front: own.chance(0.22) ? lin(0.62, 0.61, 0.57) : own.chance(0.24) ? accent : wall, stone: shade(r.pick(STONE), own.range(0.95, 1.05)),
+    wall, accent, front: look.second && own.chance(0.6) ? look.second : own.chance(0.22) ? lin(0.62, 0.61, 0.57) : own.chance(0.24) ? accent : wall, stone: look.stone === 99 && look.wall ? wall : shade(r.pick(STONE), own.range(0.95, 1.05)),
     trim: c === 5 ? BAND : own.chance(0.5) ? shade(wall, 1.06) : own.pick([lin(0.62, 0.6, 0.54), lin(0.42, 0.4, 0.36), shade(wall, 0.87)]),
-    stoneFloors: c === 4 ? 1 + r.int(3) : tall && c !== 3 && c !== 7 && c !== 0 && r.chance(0.5) ? 99 : 0,
+    stoneFloors: look.stone ?? (c === 4 ? 1 + r.int(3) : tall && c !== 3 && c !== 7 && c !== 0 && r.chance(0.5) ? 99 : 0),
     band: c === 5 ? 2 : r.chance(0.36) ? 0 : r.chance(0.55) ? 2 : 1,
-    frame: old ? lin(0.62, 0.61, 0.58) : r.pick([lin(0.66, 0.65, 0.62), lin(0.36, 0.37, 0.38), lin(0.1, 0.075, 0.055), lin(0.06, 0.065, 0.07)]),
+    frame: look.frames ? FRAMES[look.frames] : old ? lin(0.62, 0.61, 0.58) : r.pick([lin(0.66, 0.65, 0.62), lin(0.36, 0.37, 0.38), lin(0.1, 0.075, 0.055), lin(0.06, 0.065, 0.07)]),
     shutter: SHUTTERS[tone]!, tone,
     rail,
     railColour: rail === 'glass' ? r.pick([lin(0.2, 0.25, 0.25), lin(0.3, 0.34, 0.33), lin(0.11, 0.15, 0.16)]) : r.pick([lin(0.6, 0.59, 0.56), lin(0.24, 0.25, 0.26), lin(0.09, 0.1, 0.11), lin(0.42, 0.4, 0.36)]),
     balcony: tall ? r.range(1.6, 2.05) : r.range(1.35, 1.8),
-    ground: b.kind === 'commercial' ? 'shops' : tall ? 'solid' : b.kind === 'slab' ? (r.chance(0.42) ? 'open' : 'flats') : 'flats',
-    // seven roofs of ten are whitened, every fourth one long ago
-    deck: b.kind === 'commercial' || b.kind === 'industrial' ? (deck < 0.6 ? 0 : 1) : deck < 0.66 ? 0 : deck < 0.82 ? 1 : deck < 0.88 ? 2 : deck < 0.92 ? 3 : 4,
-    mixed: old, grime: b.kind === 'tower' ? own.range(0.15, 0.5) : own.range(0.3, 1),
+    ground: look.ground ? ({ wall: 'solid', lobby: 'flats', shops: 'shops', flats: 'flats', columns: 'open' } as const)[look.ground] : b.kind === 'commercial' ? 'shops' : tall ? 'solid' : b.kind === 'slab' && floor < 0.1 ? 'open' : 'flats',
+    deck, top: look.roof ?? (b.roof === 'tiled' ? own.pick(CLAY) : shade(ROOFS[deck]!, deck === 1 && own.chance(0.16) ? 0.52 : own.range(0.8, 1.13))),
+    mixed, closed: look.closed ? CLOSED[look.closed] : mixed ? 0.45 : 0.04, grime: b.kind === 'tower' ? own.range(0.15, 0.5) : own.range(0.3, 1),
   }
 }
+/**
+ * What the shaders have to know about a house beside its colours, in eight bits: how dirty it is (0..3), the colour of its shutters (0..5), whether
+ * flats have changed their own things and most balconies are closed, dark window frames.
+ */
+export const habitsOf = (s: Style): number => Math.min(3, Math.floor(s.grime * 4)) + 4 * s.tone + (s.mixed ? 32 : 0) + (s.closed > 0.6 ? 64 : 0) + (lightness(s.frame) < 0.2 ? 128 : 0)
 
 // one letter a column, from the corner (or the stairs) inwards
 const TALL = ['BBBB', 'BBBB', 'BBBW', 'BWSW', 'WBBS', 'BWLS', 'BBWS', 'BBBS']
@@ -143,7 +166,7 @@ const LETTER: Record<string, Kind> = { B: K.balcony, W: K.window, S: K.small, L:
 
 export function makeDesign(b: Building, index: number, site: Site): Design {
   const plan = site.plan(index), r = new Rand(plan), p = clean(b.p), n = p.length
-  const own = hash(index, Math.floor(b.seed * 1e6)), style = makeStyle(b, r, new Rand(own))
+  const own = hash(index, Math.floor(b.seed * 1e6)), look = site.look(index), style = makeStyle(b, r, new Rand(own), look)
   const rise = Math.min(5.5, Math.max(2.7, (b.h - 1) / Math.max(1, b.floors))), base = 0.15, deck = base + rise * b.floors
   const area = signedArea(p)
 
@@ -162,7 +185,8 @@ export function makeDesign(b: Building, index: number, site: Site): Design {
     const turn = (ax: number, az: number, bx: number, bz: number) => -ax * bz + az * bx
     const px = ox - p[(i + n - 2) % n]!, pz = oz - p[(i + n - 1) % n]!, qx = p[(i + 4) % n]! - ex, qz = p[(i + 5) % n]! - ez
     const outer: [boolean, boolean] = [turn(px, pz, tx, tz) > 0.3 * Math.hypot(px, pz), turn(tx, tz, qx, qz) > 0.3 * Math.hypot(qx, qz)]
-    const at = (u: number, d: number): boolean => site.built(ox + tx * u + nx * d, oz + tz * u + nz * d)
+    // a low neighbour hides nothing: the tower goes on over the roof of the shops at its foot
+    const at = (u: number, d: number): boolean => site.built(ox + tx * u + nx * d, oz + tz * u + nz * d) > b.h * 0.55
     const hidden = at(length * 0.25, 0.7) && at(length * 0.5, 0.7) && at(length * 0.75, 0.7)
 
     const count = Math.max(1, Math.round(length / (b.kind === 'industrial' ? 5 : b.kind === 'commercial' ? 4.2 : b.kind === 'public' ? 3.6 : 3.2)))
@@ -172,7 +196,7 @@ export function makeDesign(b: Building, index: number, site: Site): Design {
       .map((d) => Math.min(count - 1, Math.max(0, Math.floor(d.u / w))))
     let kinds: Kind[]
     if (hidden || length < 1.7) kinds = Array(count).fill(K.blank)
-    else if (flats) kinds = flatColumns(count, length, longest, b.floors > 9, doorAt, pattern, outer)
+    else if (flats) kinds = flatColumns(count, length, longest, b.floors > 9, doorAt, pattern, outer, look.balconies)
     else if (b.kind === 'villa') kinds = letters(length > 7 ? 'WBWS'.slice(0, count) : r.pick(['WS', 'SW', '.W', 'W']), count, false)
     else if (b.kind === 'public') kinds = Array.from({ length: count }, (_, k) => (length < 6 ? K.blank : k % 5 === 4 ? K.blank : K.glass))
     else if (b.kind === 'commercial') kinds = Array.from({ length: count }, (_, k) => (length < 6 ? K.blank : hash(plan, i * 31 + k) % 5 === 0 ? K.blank : K.glass))
@@ -243,9 +267,18 @@ const letters = (s: string, count: number, mirror: boolean): Kind[] =>
 
 function flatColumns(
   count: number, length: number, longest: number, tall: boolean, doors: number[],
-  pattern: { tall: string; front: string; back: string; side: string; nook: string }, outer: [boolean, boolean],
+  pattern: { tall: string; front: string; back: string; side: string; nook: string }, outer: [boolean, boolean], seen?: Look['balconies'],
 ): Kind[] {
   if (length < 5.5 || (!outer[0] && !outer[1] && length < 9)) return letters(pattern.nook, count, false)
+  if (seen && length > longest * (tall ? 0.45 : 0.55)) {
+    // where the balconies are has been seen; stairs and windows between them follow the plan
+    const plain = letters(pattern.tall.replace(/B/g, 'W').replace(/WWW/, 'WSW'), count, true)
+    return plain.map((k, i) => {
+      if (!tall && doors.includes(i)) return K.stair
+      const in_ = (Math.min(i, count - 1 - i) + 0.5) / count
+      return seen === 'full' || (seen === 'middle' && in_ > 0.27) || (seen === 'sides' && in_ < 0.27) ? K.balcony : k
+    })
+  }
   if (tall) return letters(length > longest * 0.45 ? pattern.tall : pattern.side, count, true)
   if (length < 0.55 * longest && length < 15) return letters(pattern.side, count, true)
   if (doors.length || pattern.back === pattern.front) {
@@ -296,7 +329,7 @@ function holeOf(k: Kind, w: number, rise: number, win: { w: number; sill: number
 }
 
 /** Most balconies of old houses have been closed with sliding windows, each flat in its own way. h: hash of the flat */
-export const isClosed = (d: Design, h: number): boolean => (h & 255) / 255 < (d.style.mixed ? 0.56 : 0.04)
+export const isClosed = (d: Design, h: number): boolean => (h & 255) / 255 < d.style.closed
 
 /** What the people in one flat have done to their window or balcony: how far the shutter is down (0..1), and more by its bits. */
 export function shutterDown(h: number): number {

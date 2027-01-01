@@ -22,14 +22,14 @@ const SIZES = {
   tablet: { w: 768, h: 1024, dpr: 1, touch: true }, tabletside: { w: 1180, h: 820, dpr: 1, touch: true },
   laptop: { w: 1280, h: 720, dpr: 1 }, desk: { w: 1920, h: 1080, dpr: 1 }, big: { w: 2560, h: 1440, dpr: 1 },
 }
-const STATES = ['loading', 'waiting', 'menu', 'menu-how', 'menu-settings', 'menu-credits', 'brief', 'search', 'guide', 'sure', 'locked', 'blocked', 'lost', 'flight', 'flightblocked', 'hit', 'killed', 'late', 'report', 'empty', 'paused', 'won', 'lostunarmed', 'lostfuel']
+const STATES = ['loading', 'waiting', 'menu', 'menu-how', 'menu-settings', 'menu-credits', 'brief', 'start', 'search', 'guide', 'sure', 'locked', 'close', 'blocked', 'lost', 'flight', 'byhand', 'flightblocked', 'hit', 'killed', 'late', 'report', 'empty', 'paused', 'won', 'lostunarmed', 'lostfuel']
 const [sizes = 'upright', states = 'all', stills = 'bright'] = process.argv.slice(2)
 // what has to be seen: a state that hides something important is a fault, however tidy it looks
 const PLAY = ['.arm', '.pip', '.time', '.armed', '.count', '.killed i', '.film button', '.thumb', '.map', '.fire']
 const MUST = {
-  search: ['AMBER AREAS ON THE MAP: LOOK THERE'], guide: ['.guide svg', '.guide span'], sure: ['WEAPON CONFIRMED'], locked: ['LOCKED', 'WEAPON CONFIRMED', '.corner'], blocked: ['VIEW BLOCKED', '.corner'], lost: ['LOCK LOST'],
-  flight: ['LASER ON: KEEP IT ON TARGET', 'SEC', '.ring', '.corner'], flightblocked: ['LASER BLOCKED', 'VIEW BLOCKED', '.ring', '.corner'], hit: ['TARGET HIT'],
-  killed: ['UNARMED PERSON KILLED', '1 / 3'], late: ['1 ARMED LEFT', '3 / 3'], report: ['REPORT: ARMED MAN CLOSE TO YOUR CROSS'], empty: ['MISSED', '0 LEFT'],
+  start: ['3 ARMED MEN LEFT'], search: ['3 ARMED MEN LEFT'], guide: ['.guide svg', '.guide span'], sure: ['WEAPON CONFIRMED'], locked: ['LOCKED', 'WEAPON CONFIRMED', '.corner', '.reach .line'], close: ['SOMEBODY IS CLOSE', '.reach .line'], byhand: ['KEEP THE CROSS ON HIM.'], blocked: ['VIEW BLOCKED', '.corner'], lost: ['LOCK LOST'],
+  flight: ['THE LASER FOLLOWS HIM. WAIT.', 'SEC', '.ring', '.corner'], flightblocked: ['LASER BLOCKED', 'VIEW BLOCKED', '.ring', '.corner'], hit: ['TARGET HIT'],
+  killed: ['UNARMED PERSON KILLED', '1 / 3'], late: ['1 ARMED MAN LEFT', '3 / 3'], report: ['REPORT: ARMED MAN CLOSE TO YOUR CROSS'], empty: ['MISSED', '0 LEFT'],
 }
 const pick = (text, all) => (text === 'all' ? all : text.split(','))
 
@@ -58,6 +58,9 @@ const measure = ({ notch, touch, must }) => {
     if (!r.width || (scroller && (r.bottom > scroller.getBoundingClientRect().bottom + 1 || r.top < scroller.getBoundingClientRect().top - 1))) continue
     const size = parseFloat(getComputedStyle(e).fontSize); sizes.add(+size.toFixed(1))
     texts.push({ text: t.textContent.trim().slice(0, 40), colour: getComputedStyle(e).fill !== 'rgb(0, 0, 0)' && e.namespaceURI.includes('svg') ? getComputedStyle(e).fill : getComputedStyle(e).color, box: [r.left, r.top, r.right, r.bottom] })
+    // a word of the picture must not lie on a button
+    const on = e.closest('button, .lens, .map, label') ? null : boxes.find((b) => Math.min(r.right, b.r.right) - Math.max(r.left, b.r.left) > 1 && Math.min(r.bottom, b.r.bottom) - Math.max(r.top, b.r.top) > 3)
+    if (on) out.push(`on a button: ${t.textContent.trim().slice(0, 24)} / ${on.n}`)
     if (size < 11.95) out.push(`text ${t.textContent.trim().slice(0, 24)}: ${size}`)
     if (r.top < safe[0] - 0.5 || r.right > w - safe[1] + 0.5 || r.bottom > h - safe[2] + 0.5 || r.left < safe[3] - 0.5) out.push(`edge ${t.textContent.trim().slice(0, 24)}: ${[r.left, r.top, r.right, r.bottom].map((v) => v.toFixed(0))}`)
   }

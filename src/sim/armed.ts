@@ -245,9 +245,11 @@ export class Armed {
     }
   }
 
+  get easy(): boolean { return !this.band.skill }
+
   /** In the easy missions: he is locked, the missile is coming, and in a moment he would be behind a house. So he stops here and looks round the corner. */
   private stops(p: Person): boolean {
-    if (this.band.skill) return false
+    if (!this.easy) return false
     // the drone flies on meanwhile, and a house can slide in front of him: it counts what is seen now and at the end
     const s = Math.sin(p.heading), c = Math.cos(p.heading), { eye: a, then: b, world } = this
     const seen = (far: number): boolean => {

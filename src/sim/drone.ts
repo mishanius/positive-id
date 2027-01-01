@@ -21,11 +21,13 @@ export interface Control {
   lock: boolean
   /** a tap on the small map: fly there, and widen the view so that the area can be seen */
   go: boolean; goX: number; goZ: number
+  /** the view there, in degrees across the short side */
+  goWide: number
   fire: boolean
   circle: -1 | 0 | 1
 }
 export const still = (): Control => ({
-  panX: 0, panY: 0, drag: false, fromX: 0, fromY: 0, toX: 0, toY: 0, zoom: 1, pinch: 1, pinchX: 0, pinchY: 0, tap: false, tapX: 0, tapY: 0, lock: false, go: false, goX: 0, goZ: 0, fire: false, circle: 0,
+  panX: 0, panY: 0, drag: false, fromX: 0, fromY: 0, toX: 0, toY: 0, zoom: 1, pinch: 1, pinchX: 0, pinchY: 0, tap: false, tapX: 0, tapY: 0, lock: false, go: false, goX: 0, goZ: 0, goWide: 0, fire: false, circle: 0,
 })
 /** Forgets what happens only once; what is held down stays. */
 export function settle(c: Control): void { c.panX = c.panY = c.fromX = c.fromY = c.toX = c.toY = c.pinchX = c.pinchY = 0; c.zoom = c.pinch = 1; c.drag = c.tap = c.lock = c.go = c.fire = false }
@@ -64,12 +66,14 @@ export class Drone {
   blockedFor = 0
   /** direction of flight round the circle: 1 or -1 */
   way = 1
+  /** it almost stands while a missile needs the view: in the easy missions no house slides in front of the target */
+  steady = false
 
   private world: World
   /** height of the screen for a width of 1 */
   private shape = 9 / 16
   /** the narrowest view on this screen: a man is 110 to 150 CSS pixels tall there, on a phone as on a large screen */
-  private narrow = NARROW
+  narrow = NARROW
   /** the circle: middle, where on it, its size */
   readonly centre: [x: number, z: number] = [0, 0]
   private angle = 0; private radius = 1500
@@ -142,7 +146,7 @@ export class Drone {
   private fly(dt: number, circle: -1 | 0 | 1): void {
     this.time += dt
     if (circle) this.way = circle
-    const goal = circle ? FAST * circle : SPEED * this.way
+    const goal = circle ? FAST * circle : SPEED * this.way * (this.steady ? 0.2 : 1)
     this.speed += clamp(goal - this.speed, -70 * dt, 70 * dt)
     // the circle follows slowly where the camera looks, and is never quite the same
     const dx = this.goal[0] - this.centre[0], dz = this.goal[2] - this.centre[1], far = flat(dx, dz), step = Math.min(far / 9, 32) * dt
@@ -305,7 +309,7 @@ export class Drone {
       const at: Vec3 = [c.goX, 0, c.goZ]
       this.fence(at, this.goal)
       this.glideTo(at[0], this.world.ground.height(at[0], at[2]), at[2], JOURNEY)
-      if (this.zoom < 6) this.zoom = 8
+      this.zoom = clamp(c.goWide, this.narrow, WIDE)
     }
     if (c.lock || c.tap) {
       const x = c.tap ? c.tapX : 0, y = c.tap ? c.tapY : 0, m = c.lock && this.mark ? null : find(x, y, c.tap)

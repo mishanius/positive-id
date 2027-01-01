@@ -25,6 +25,7 @@ import { Ground, type Job } from './ground.ts'
 import { forget, MeshWriter } from './mesh.ts'
 import { Pieces } from './pieces.ts'
 import type { RoofItem } from './roof.ts'
+import { LOOK_BYTES, readLook, type Look } from './looks.ts'
 import { Sections } from './sections.ts'
 import { caster, simple, things } from './simple.ts'
 import { builds, early, skins, type Skins } from './skins.ts'
@@ -71,6 +72,7 @@ export class City {
   private site: Site | null = null
   private known = 0
   private readonly gardens = new Map<number, Garden>()
+  private readonly looks = new Map<number, Look>()
   private ready = false
   private renderer: THREE.WebGLRenderer | null = null
   /** what still has to go to the chip, one for every picture */
@@ -141,11 +143,13 @@ export class City {
         const [index, x, z, axis, u0, u1, v0, v1, walls, street, high, a, b] = [...list.subarray(i, i + 13)] as [number, number, number, number, number, number, number, number, number, number, number, number, number]
         this.gardens.set(index, { x, z, axis, u0, u1, v0, v1, walls: [(walls & 1) > 0, (walls & 2) > 0, (walls & 4) > 0, (walls & 8) > 0], street, high, a, b })
       }
+      const looks = fine.get<Uint8Array>('looks')
+      for (let i = 0; i < looks.length / LOOK_BYTES; i++) this.looks.set(i, readLook(looks, i * LOOK_BYTES))
       this.ready = true
       this.fences = fine.pieces('fences', this.skins.far, true); forget(this.fences.geometry); this.object.add(this.fences)
     }, ...(builds ? [] : [this.build(this.painterMesh(), bake), this.build(early(phone).later[0]!, near.material)]))
 
-    const ring = await file('ring'), numbers = ring.get<Float32Array>('numbers')
+    const ring = await file('ring'), numbers = ring.get<Float32Array>('numbers'), seen = ring.get<Uint8Array>('looks')
     this.jobs.push(...this.ground.ring(ring), () => { const sky = ring.pieces('horizon', this.skins.far, false); forget(sky.geometry); this.object.add(sky) })
     for (let k = 0, at = 0; at < numbers.length; k++) {
       const from = at
@@ -153,7 +157,7 @@ export class City {
       this.jobs.push(() => {
         const far = ring.pieces(`houses ${k}`, this.skins.far, false), dark = ring.pieces(`shadows ${k}`, this.skins.far, true)
         dark.layers.set(1); for (const m of [far, dark]) forget(m.geometry)
-        ring.ranges(`houses ${k}`).forEach((q, i) => this.house(numbers[from + i * 4 + 1]!, i, far, dark, q, numbers[from + i * 4 + 2]!, numbers[from + i * 4 + 3]!))
+        ring.ranges(`houses ${k}`).forEach((q, i) => { this.looks.set(numbers[from + i * 4 + 1]!, readLook(seen, (from / 4 + i) * LOOK_BYTES)); this.house(numbers[from + i * 4 + 1]!, i, far, dark, q, numbers[from + i * 4 + 2]!, numbers[from + i * 4 + 3]!) })
         this.object.add(far, dark)
       })
     }
@@ -169,6 +173,7 @@ export class City {
   }
   /** for tools/city: steps that paint the small picture of all the ground, anew and in this size */
   painter(px: number): ReturnType<Ground['pages']['paintOver']> { return this.ground.pages.paintOver(px) }
+  get pages(): Ground['pages'] { return this.ground.pages }
 
   /** builds a shader while the page goes on; what wears it stays away until then */
   private build(mesh: THREE.Mesh, material: THREE.Material): Job {
@@ -185,7 +190,7 @@ export class City {
   private survey(): void {
     const { buildings, entrances } = this.data, prints = new Footprints(buildings), plans = findPlans(buildings), doors: Site['doors'] = new Map()
     for (const [x, z, heading, i] of entrances) { const list = doors.get(i); if (list) list.push({ x, z, heading }); else doors.set(i, [{ x, z, heading }]) }
-    this.site = { built: (x, z) => prints.at(x, z) >= 0, plan: (i) => plans[i]!, doors, garden: (i) => this.gardens.get(i) ?? null }
+    this.site = { built: (x, z) => { const i = prints.at(x, z); return i < 0 ? 0 : buildings[i]!.h }, plan: (i) => plans[i]!, doors, garden: (i) => this.gardens.get(i) ?? null, look: (i) => this.looks.get(i) ?? {} }
     this.known = buildings.length
   }
 
@@ -198,8 +203,8 @@ export class City {
     this.spot.copy(spot)
     this.ground.setWide(middle < 1.5)
     if (this.fences) this.fences.visible = middle > 1.5
-    // again when the map has got its ring
-    if (this.ready && this.known !== this.data.buildings.length) this.survey()
+    // again when the map has got its whole ring: `reach` is the last thing that it brings
+    if (this.ready && (!this.site || (this.data.reach !== undefined && this.known !== this.data.buildings.length))) this.survey()
     if (this.renderer) {
       const { pages, bake } = this.skins
       this.jobs.shift()?.(this.renderer)

@@ -11,7 +11,7 @@ for (const [name, width, height] of [['up', 390, 844], ['side', 844, 390]]) {
   const p = await b.newPage({ viewport: { width, height }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 })
   p.on('pageerror', (e) => console.log('error:', e.message.slice(0, 300)))
   await p.goto(`http://127.0.0.1:${srv.address().port}/?debug=1`)
-  await p.evaluate(([look, tall]) => window.__pid.ready.then(() => { const g = window.__pid; g.freeze(); g.step(0.02); g.look({ ...look, fov: tall ? 17.2 : 8 }); g.view.without = 'grain'; g.view.fullSize(true) }), [look, height > width])
+  await p.evaluate(([look, tall]) => window.__pid.ready.then(() => { const g = window.__pid; g.freeze(); g.step(0.02); g.look({ ...look, fov: tall ? 17.2 : 8 }); g.view.without = 'grain'; g.view.fix(2) }), [look, height > width])
   // the clock stands, the picture is drawn on until the ground, the shaders and the brightness have settled
   await p.waitForTimeout(9000)
   for (let i = 0; i < 6; i++) await p.evaluate(() => window.__pid.picture())

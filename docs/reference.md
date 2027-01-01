@@ -85,7 +85,8 @@ Seven roundabouts; the boulevard along the coast runs from north to south throug
 ## 7. How to read `city.json`
 
 - `curbs`: walking along `p`, the raised side is on the **left** (seen from above). The stones hide the step of 0.14 m; `ground.bin` has no wall there.
-- **From the survey** (`tools/survey/facts.json`): roofs, floors where they are sure, trees, and what lies between the houses: `grass`, `plaza` (paved yards), `soil`.
+- **From the survey** (`tools/survey/facts.json`): roofs, floors where they are sure, trees and bushes, streets with palms, parked buses, worn tracks (`path`), and what lies between the houses: `grass`, `plaza` (paved yards), `soil`, around
+  the square also real asphalt yards (`parking`).
 - **Ground:** road and car parks 0, everything beside them 0.14, sand from 0.14 at its edges up to 0.5 and down to -0.3 at the water. It goes on under the houses. In the square no triangle crosses
   a line of the 100 m grid (x and z multiples of 100).
 - **Water:** the first mesh of the layer `water` is the sea, a **second one holds the lakes** (surface -0.35, calm, no surf). The largest lies in the park, x -352 to -226, z 127 to 286.
@@ -94,5 +95,7 @@ Seven roundabouts; the boulevard along the coast runs from north to south throug
 - `lanes`: `yield` never forms a circle. It lists the ways that cross or join this one and go first; look back from them for cars on their way there. Every lane has a `next`, nobody has to vanish.
   Turning places lie outside the square or at the ends of long dead ends.
 - `props`: lamps, bus stops, signs and bins look at the road; awnings and scaffolds away from their wall; traffic lights at the drivers who wait; benches where a sitting person looks.
-- `trees`: at scale 1 a ficus crown is 7.4 m wide, broadleaf 7, date palm 8, Washington palm 3.9, olive 5, bush 2. `scale` (0.5 to 1.9) makes it as wide as the real one; it already allows for the game drawing trees 0.88 times as large on average.
+- `trees`: `scale` (0.4 to 1.9) is the real width of the crown divided by the width of the model: ficus 7.2 m, broadleaf 6.2, date palm 7.4, Washington palm 3.5, olive 4.6, cypress 2.4, bush 1.84, eucalyptus 7, sycamore 9,
+  pine 6, bougainvillea 2.6. The sixth number is the colour of the crown in the sun, 0xRRGGBB with 32 steps a channel, 0 where nobody has measured it (palms and hedges set by rule).
+- `parking`: the order says what is filled first: whole rows and stretches of street, around the square the nearest ones; a few free places of every row come last. A fourth number 1: a bus stands there.
 - `areas` has one `market`: an open square between the shops of the centre (290, 487) with stalls under sunshades.

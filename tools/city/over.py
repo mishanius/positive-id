@@ -31,6 +31,7 @@ if __name__ == '__main__':
         # the first row of a file of blocks is the south
         a = np.asarray(Image.open(sys.argv[1]).convert('RGBA'))[::-1].copy() if len(sys.argv) > 1 else np.fromfile(paint(folder), np.uint8).reshape(SIDE, SIDE, 4).copy()
     assert a.shape == (SIDE, SIDE, 4)
+    assert a[..., :3].std() > 15, 'the picture is empty: it was painted before the ground had been loaded'
     a[..., 3] = 255
     size = write_blocks(f'{OUT}/over.bin', [a], BLOCK, True)
     subprocess.run(['node', '--experimental-strip-types', '--no-warnings', f'{ROOT}/tools/city/inputs.ts', 'over'], check=True)

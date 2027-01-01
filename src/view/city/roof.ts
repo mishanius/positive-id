@@ -175,7 +175,7 @@ export function roof(w: MeshWriter, d: Design, close: boolean): void {
   // the shader paints every section of a long roof in its own way: it needs the half length and their number
   w.e2 = Math.min(1, o.a / 64); w.e3 = d.sections / 8
   const inner = sound(p, 0.2), edge = inner && sound(p, 0.95)
-  const deck = (): void => { w.paint(MAT.deck, [0.7, 0.7, 0.7], s.deck, d.seed) }
+  const deck = (): void => { w.paint(MAT.deck, s.top, s.deck, d.seed) }
   deck()
   const floor = edge ?? inner ?? p, first = w.count
   for (let i = 0; i < n; i += 2) lie(floor[i]!, y, floor[i + 1]!, edge ? 0 : 0.35)
@@ -202,7 +202,7 @@ export function roof(w: MeshWriter, d: Design, close: boolean): void {
     for (let i = 0; i < n; i += 2) {
       const j = (i + 2) % n, l = Math.hypot(inner[j]! - inner[i]!, inner[j + 1]! - inner[i + 1]!), f = new Frame(w, inner[j]!, inner[j + 1]!, (inner[i]! - inner[j]!) / l, (inner[i + 1]! - inner[j + 1]!) / l)
       w.paint(MAT.plaster, s.deck === 0 ? [0.84, 0.83, 0.8] : s.wall, 1, d.seed); w.ao = 0.85; f.front(0, y, l, top - 0.05, 0, 0.8, 0.4); w.ao = 1
-      if (close) { w.paint(MAT.deck, [0.7, 0.7, 0.7], s.deck, d.seed); w.dirt = 0.7; f.front(0, y, l, y + 0.22, 0.012); w.dirt = 0 }
+      if (close) { w.paint(MAT.deck, s.top, s.deck, d.seed); w.dirt = 0.7; f.front(0, y, l, y + 0.22, 0.012); w.dirt = 0 }
       w.paint(MAT.coping, s.trim, 0, d.seed)
       const a = lie(out[i]!, top, out[i + 1]!, 0.25); lie(out[j]!, top, out[j + 1]!, 0.25); lie(lip[j]!, top, lip[j + 1]!, 0.25); lie(lip[i]!, top, lip[i + 1]!, 0.25); w.quad(a)
       const m = Math.hypot(out[j]! - out[i]!, out[j + 1]! - out[i + 1]!)
@@ -252,7 +252,7 @@ function head(w: MeshWriter, d: Design, h: Head, close: boolean): void {
   const f = new Frame(w, h.ox, h.oz, h.tx, h.tz, d.deck), s = d.style, v0 = h.from, v1 = h.high
   w.paint(MAT.plaster, h.paint, 1, d.seed); w.dirt = 0.4
   f.front(h.u0, v0, h.u1, v1, h.d1, 0.5, 0.5); f.back(h.u0, v0, h.u1, v1, h.d0); f.left(h.u0, h.d0, h.d1, v0, v1); f.right(h.u1, h.d0, h.d1, v0, v1)
-  w.paint(MAT.deck, [0.7, 0.7, 0.7], s.deck === 2 ? 1 : s.deck, hash(d.seed, 3) & 0xffff); w.dirt = 0.3; f.top(h.u0 + 0.1, h.u1 - 0.1, h.d0 + 0.1, h.d1 - 0.1, v1 + 0.02)
+  w.paint(MAT.deck, s.top, s.deck === 2 ? 1 : s.deck, hash(d.seed, 3) & 0xffff); w.dirt = 0.3; f.top(h.u0 + 0.1, h.u1 - 0.1, h.d0 + 0.1, h.d1 - 0.1, v1 + 0.02)
   w.paint(MAT.coping, s.trim, 0, d.seed); w.dirt = 0.3
   // an edge all round, a little higher than the roof of the box
   const e = 0.12, o = 0.05, r = v1 + 0.14
@@ -357,17 +357,16 @@ function tiledPlan(d: Design): RoofPlan {
 
 export const SLOPE = 0.52
 /** from pale orange to dark brown, as they come out of thirty years of sun; in the shader each roof gets its own patches */
-export const CLAY: RGB[] = [[0.80, 0.66, 0.53], [0.72, 0.52, 0.39], [0.66, 0.41, 0.28], [0.52, 0.32, 0.24], [0.40, 0.28, 0.23], [0.63, 0.54, 0.46], [0.74, 0.47, 0.37], [0.47, 0.38, 0.32], [0.70, 0.58, 0.44], [0.58, 0.36, 0.26]]
 
 function tiledRoof(w: MeshWriter, d: Design, close: boolean): void {
   const { rects, axis } = tiledRects(d), eave = 0.45, y0 = d.deck, s = d.style, plan = roofPlan(d)
-  const red = CLAY[(d.seed >>> 8) % CLAY.length]!
+  const red = d.style.top
   for (const q of rects) {
     // u along the longer side
     const long = q.a >= q.b, ang = long ? axis : axis + Math.PI / 2, half = Math.max(q.a, q.b), deep = Math.min(q.a, q.b)
     const f = new Frame(w, q.x, q.z, Math.cos(ang), Math.sin(ang), y0)
     if (q.kind === 'flat') {
-      w.paint(MAT.deck, [0.7, 0.7, 0.7], (d.seed >>> 12) % 3 === 0 ? 3 : 0, d.seed); w.dirt = 0.15; w.ao = 1; f.top(-half + 0.1, half - 0.1, -deep + 0.1, deep - 0.1, 0.02)
+      w.paint(MAT.deck, [0.75, 0.73, 0.69], (d.seed >>> 12) % 3 === 0 ? 3 : 0, d.seed); w.dirt = 0.15; w.ao = 1; f.top(-half + 0.1, half - 0.1, -deep + 0.1, deep - 0.1, 0.02)
       w.paint(MAT.plaster, s.wall, 1, d.seed); w.dirt = 0.5
       for (const [u0, u1, d0, d1] of [[-half, half, deep - 0.18, deep], [-half, half, -deep, -deep + 0.18], [-half, -half + 0.18, -deep + 0.18, deep - 0.18], [half - 0.18, half, -deep + 0.18, deep - 0.18]] as const) f.block(u0, u1, 0, 0.88, d0, d1)
       w.paint(MAT.coping, s.trim); w.dirt = 0.2

@@ -4,7 +4,7 @@
  * on the roof, a few faces each.
  */
 import type { Building } from '../../contracts.ts'
-import { isClosed, K, type Column, type Design, type Wall } from './design.ts'
+import { habitsOf, isClosed, K, type Column, type Design, type Wall } from './design.ts'
 import { Frame, MAT, type MeshWriter, type RGB } from './mesh.ts'
 import { boxAround, clean, mainAxis, triangulate } from './poly.ts'
 import { hash, part } from './rand.ts'
@@ -57,13 +57,13 @@ function strip(f: Frame, d: Design, a: Column, b: Column, from: number, to: numb
   const band = !s.band || stone || a.kind === K.balcony ? 0 : light > -0.05 ? 1 : light > -0.45 ? 3 : 2
   // 12: a balcony that is only drawn
   w.paint(MAT.facade, base, (drawn && a.kind === K.balcony ? 12 : a.kind) | (band << 4) | (skin << 6), a.seed)
-  // the shader needs the width of the column, and in steps of 2 beside uv.x: how dirty the house is (0..3), its shutters (0..3), whether they are mixed
-  const grime = w.grime, step = 2 * (Math.min(3, Math.floor(grime * 4)) + 4 * s.tone + (s.mixed ? 16 : 0))
+  // the shader needs the width of the column, and beside uv.x the habits of the house: whole numbers, and half a one across the column
+  const grime = w.grime, step = habitsOf(s) - 128
   w.grime = 1; w.dirt = Math.min(1, wide / 8)
   if (hole) { w.ao = hole[0] / wide; w.warm = hole[1] / d.rise; w.e2 = hole[2] / wide; w.e3 = hole[3] / d.rise } else { w.ao = 0; w.warm = 0; w.e2 = 0; w.e3 = 0 }
   const i = w.count, v0 = from === 0 ? (y0 - d.base) / d.rise : from
   const p = (u: number, y: number, s0: number, t: number): number => w.add(f.x(u, 0), y, f.z(u, 0), f.nx, 0, f.nz, s0, t)
-  p(a.u0, y0, step, v0); p(b.u1, y0, step + 1, v0); p(b.u1, y1, step + 1, to); p(a.u0, y1, step, to)
+  p(a.u0, y0, step, v0); p(b.u1, y0, step + 0.5, v0); p(b.u1, y1, step + 0.5, to); p(a.u0, y1, step, to)
   w.quad(i)
   w.ao = 1; w.warm = 0; w.e2 = 0; w.e3 = 0; w.dirt = 0; w.grime = grime
 }
@@ -146,7 +146,7 @@ export function wide(w: MeshWriter, d: Design): void {
   if (tiled) { roof(w, d, false); return }
   const { p } = d, plan = roofPlan(d), o = boxAround(p, plan.axis), c = Math.cos(plan.axis), k = Math.sin(plan.axis), n = p.length
   const lie = (x: number, y: number, z: number): number => w.add(x, y, z, 0, 1, 0, (x - o.x) * c + (z - o.z) * k, -(x - o.x) * k + (z - o.z) * c)
-  w.dirt = 0.12; w.paint(MAT.deck, [0.7, 0.7, 0.7], s.deck, d.seed)
+  w.dirt = 0.12; w.paint(MAT.deck, s.top, s.deck, d.seed)
   w.e2 = Math.min(1, o.a / 64); w.e3 = d.sections / 8
   const first = w.count, t = triangulate(p), lip = sound(p, 0.24)
   for (let i = 0; i < n; i += 2) lie(p[i]!, d.deck, p[i + 1]!)
@@ -164,7 +164,7 @@ export function wide(w: MeshWriter, d: Design): void {
     const f = new Frame(w, h.ox, h.oz, h.tx, h.tz, d.deck)
     w.paint(MAT.plaster, h.paint, 1, d.seed); w.dirt = 0.4; f.block(h.u0, h.u1, h.from, h.high, h.d0, h.d1)
     if (h.windows) { w.paint(MAT.glass, [0.5, 0.5, 0.5], 4, d.seed & 0xffff); w.dirt = 0; f.front(h.u0 + 0.6, h.from + 0.9, h.u1 - 0.6, h.high - 0.6, h.d1 + 0.02); f.back(h.u0 + 0.6, h.from + 0.9, h.u1 - 0.6, h.high - 0.6, h.d0 - 0.02) }
-    w.paint(MAT.deck, [0.7, 0.7, 0.7], s.deck, h.lift ? 3 : 1); w.dirt = 0.1; f.top(h.u0 + 0.12, h.u1 - 0.12, h.d0 + 0.12, h.d1 - 0.12, h.high + 0.03)
+    w.paint(MAT.deck, s.top, s.deck, h.lift ? 3 : 1); w.dirt = 0.1; f.top(h.u0 + 0.12, h.u1 - 0.12, h.d0 + 0.12, h.d1 - 0.12, h.high + 0.03)
   }
   w.dirt = 0
 }
@@ -247,7 +247,7 @@ export function things(w: MeshWriter, d: Design, rough: 0 | 1 | 2): void {
         w.warm = 0; w.dirt = 0
         break
       case 'satellite_dish':
-        if (rough === 2) break
+        if (rough === 2) { w.paint(MAT.metal, [0.78, 0.78, 0.77]); f.top(-0.42 * k, 0.42 * k, 0.05, 0.45 * k, 1.35 * k, 0.72 * k); break }
         w.paint(MAT.metal, [0.78, 0.78, 0.77]); f.top(-0.4 * k, 0.4 * k, 0.05, 0.42 * k, 1.35 * k, 0.72 * k); f.back(-0.03, 0, 0.03, 1, 0.12); f.front(-0.03, 0, 0.03, 1, 0.12)
         break
       case 'antenna':
@@ -298,12 +298,12 @@ export function distant(w: MeshWriter, b: Building): void {
   for (let i = 0; i < n; i += 2) {
     const ox = p[i]!, oz = p[i + 1]!, dx = p[(i + 2) % n]! - ox, dz = p[(i + 3) % n]! - oz, l = Math.hypot(dx, dz), columns = Math.min(60, Math.max(1, Math.round(l / 3.2)))
     if (l < 0.2) continue
-    w.dirt = Math.min(1, l / columns / 8); w.ao = b.floors / 255; w.warm = columns / 255; w.e2 = 1 / 255; w.e3 = 0
+    w.dirt = Math.min(1, l / columns / 8); w.ao = b.floors / 255; w.warm = columns / 255; w.e2 = 9 / 255; w.e3 = 0
     const at = (u: number, y: number): number => w.add(ox + dx * u, y, oz + dz * u, -dz / l, 0, dx / l, u * columns, (y - 0.15) / rise), a = at(0, -0.5)
     at(1, -0.5); at(1, b.h); at(0, b.h); w.quad(a)
   }
   w.calm()
-  w.paint(b.roof === 'tiled' ? MAT.tiles : MAT.farDeck, b.roof === 'tiled' ? [0.67, 0.46, 0.35] : [0.7, 0.7, 0.7], hash(seed, 1) % 4, seed)
+  w.paint(b.roof === 'tiled' ? MAT.tiles : MAT.farDeck, b.roof === 'tiled' ? [0.67, 0.46, 0.35] : ([[0.76, 0.75, 0.71], [0.62, 0.61, 0.57], [0.83, 0.82, 0.79], [0.55, 0.53, 0.49]] as RGB[])[(hash(seed, 1) >>> 8) & 3]!, hash(seed, 1) % 4 === 3 ? 1 : 0, seed)
   const first = w.count
   for (let i = 0; i < n; i += 2) w.add(p[i]!, b.h, p[i + 1]!, 0, 1, 0, (p[i]! - o.x) * cos + (p[i + 1]! - o.z) * sin, -(p[i]! - o.x) * sin + (p[i + 1]! - o.z) * cos)
   const t = triangulate(p)

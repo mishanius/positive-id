@@ -3,18 +3,26 @@
  * 60 triangles. Its windows and balconies are worked out by the shader (cWallOf in walls.ts), so it stays sharp when the camera comes close.
  */
 import type { Building } from '../../contracts.ts'
-import { makeStyle } from './design.ts'
+import { habitsOf, makeStyle } from './design.ts'
+import type { Look } from './looks.ts'
 import { Frame, MAT, type MeshWriter, type RGB } from './mesh.ts'
 import { boxAround, clean, edgeDistance, inside, mainAxis, triangulate } from './poly.ts'
 import { hash, part, Rand } from './rand.ts'
-import { CLAY, rectangles, slope, SLOPE, sound } from './roof.ts'
+import { rectangles, slope, SLOPE, sound } from './roof.ts'
 import { KIND } from './simple.ts'
 
+/** a dark plate that looks south, and a white tank behind its upper edge */
+function heater(w: MeshWriter, f: Frame, seed: number): void {
+  w.calm(); w.paint(MAT.panel, [0.09, 0.12, 0.2], 0, seed)
+  const up = 0.79, out = 0.6, a = w.add(f.x(-0.95, 1), f.y + 0.18, f.z(-0.95, 1), f.nx * out, up, f.nz * out, 0, 0); w.e2 = 1; w.add(f.x(0.95, 1), f.y + 0.18, f.z(0.95, 1), f.nx * out, up, f.nz * out, 1, 0); w.e3 = 1; w.add(f.x(0.95, -0.45), f.y + 1.25, f.z(0.95, -0.45), f.nx * out, up, f.nz * out, 1, 1); w.e2 = 0; w.add(f.x(-0.95, -0.45), f.y + 1.25, f.z(-0.95, -0.45), f.nx * out, up, f.nz * out, 0, 1); w.e3 = 0; w.quad(a)
+  w.paint(MAT.metal, [0.88, 0.88, 0.86]); w.warm = 0.3; f.top(-0.62, 0.62, -1, -0.5, 1.5); w.warm = 0
+}
+
 /** `t`: the shadow, positions only. The dice are those of makeDesign, so the house keeps its colours and its kind of roof when it comes close. */
-export function outer(w: MeshWriter, t: MeshWriter, b: Building, index: number, plan: number): void {
+export function outer(w: MeshWriter, t: MeshWriter, b: Building, index: number, plan: number, look: Look): void {
   const p = clean(b.p), n = p.length
   if (n < 6) return
-  const own = hash(index, Math.floor(b.seed * 1e6)), seed = own & 0xffff, r = new Rand(hash(own, 6)), s = makeStyle(b, new Rand(plan), new Rand(own)), tiled = b.roof === 'tiled'
+  const own = hash(index, Math.floor(b.seed * 1e6)), seed = own & 0xffff, r = new Rand(hash(own, 6)), s = makeStyle(b, new Rand(plan), new Rand(own), look), tiled = b.roof === 'tiled'
   const base = 0.15, rise = Math.min(5.5, Math.max(2.7, (b.h - 1) / Math.max(1, b.floors))), deck = base + rise * b.floors
   // the top of a tower stands back, once or twice
   const steps: { p: number[]; from: number; to: number }[] = [{ p, from: 0, to: b.floors }]
@@ -27,7 +35,7 @@ export function outer(w: MeshWriter, t: MeshWriter, b: Building, index: number, 
     }
   }
   const skin = b.kind === 'industrial' ? 3 : b.floors <= s.stoneFloors ? 1 : b.colour === 7 ? 2 : 0, light = s.trim[0] + s.trim[1] + s.trim[2] - (s.wall[0] + s.wall[1] + s.wall[2])
-  const code = KIND[b.kind] | ((s.band ? (light > -0.05 ? 1 : light > -0.45 ? 3 : 2) : 0) << 3) | (skin << 5), habits = Math.min(3, Math.floor(s.grime * 4)) + 4 * s.tone + (s.mixed ? 16 : 0)
+  const code = KIND[b.kind] | ((s.band ? (light > -0.05 ? 1 : light > -0.45 ? 3 : 2) : 0) << 3) | (skin << 5), habits = habitsOf(s)
   const axis = mainAxis(p), c = Math.cos(axis), k = Math.sin(axis), dir = (a: number, z: number): [number, number, number] => { const l = Math.hypot(a, z) || 1; return [a / l, z / l, l] }
 
   steps.forEach((step, level) => {
@@ -47,7 +55,7 @@ export function outer(w: MeshWriter, t: MeshWriter, b: Building, index: number, 
     // the roof with a wall round it: a light edge from above, and its inner side
     const o = boxAround(q, axis), lie = (m: MeshWriter, x: number, y: number, z: number): number => m.add(x, y, z, 0, 1, 0, (x - o.x) * c + (z - o.z) * k, -(x - o.x) * k + (z - o.z) * c), tri = triangulate(q), lip = sound(q, 0.24)
     const long = 2 * Math.max(o.a, o.b), sections = (b.kind === 'slab' || b.kind === 'tower') && b.floors < 10 && long > 26 ? Math.min(7, Math.max(2, Math.round(long / 17))) : 1
-    w.paint(MAT.deck, [0.7, 0.7, 0.7], s.deck, seed); w.dirt = 0.12; w.e2 = Math.min(1, o.a / 64); w.e3 = sections / 8
+    w.paint(MAT.deck, s.top, s.deck, seed); w.dirt = 0.12; w.e2 = Math.min(1, o.a / 64); w.e3 = sections / 8
     for (const [m, y] of [[w, roof], [t, roof - 0.05]] as const) { const first = m.count; for (let i = 0; i < n; i += 2) lie(m, q[i]!, y, q[i + 1]!); for (let i = 0; i < tri.length; i += 3) m.tri(first + tri[i]!, first + tri[i + 1]!, first + tri[i + 2]!) }
     w.e2 = 0; w.e3 = 0
     if (!lip) return
@@ -62,13 +70,16 @@ export function outer(w: MeshWriter, t: MeshWriter, b: Building, index: number, 
   w.calm()
   const top = steps[steps.length - 1]!.p, o = boxAround(top, axis)
   if (tiled) {
-    const clay = CLAY[(own >>> 8) % CLAY.length]!
-    for (const q of rectangles(p, axis) ?? [boxAround(p, axis)]) for (const m of [w, t]) {
+    const clay = s.top, parts = rectangles(p, axis) ?? [boxAround(p, axis)]
+    for (const q of parts) for (const m of [w, t]) {
       const long = q.a >= q.b, ang = long ? axis : axis + Math.PI / 2, a = Math.max(q.a, q.b) + 0.45, e = Math.min(q.a, q.b) + 0.45, h = e * SLOPE, ridge = a - e, f = new Frame(m, q.x, q.z, Math.cos(ang), Math.sin(ang), deck)
       m.paint(MAT.tiles, clay, 0, seed); m.dirt = 0.2
       slope(f, [-a, 0, e], [a, 0, e], [ridge, h, 0], [-ridge, h, 0]); slope(f, [a, 0, -e], [-a, 0, -e], [-ridge, h, 0], [ridge, h, 0]); slope(f, [a, 0, e], [a, 0, -e], [ridge, h, 0]); slope(f, [-a, 0, -e], [-a, 0, e], [-ridge, h, 0])
       m.dirt = 0
     }
+    // nobody here is without one: on the slope that looks south
+    const q = parts[0]!, turn = -(axis - Math.round(axis / (Math.PI / 2)) * (Math.PI / 2)), sx = Math.sin(turn), sz = Math.cos(turn), along = Math.abs(sx * c + sz * k) > 0.7, e = Math.min(q.a, q.b) + 0.45, reach = (along ? q.a : q.b) + 0.45 - e * 0.55
+    if (e > 2.4) { const o = r.range(-0.3, 0.3) * (along ? q.b : q.a); heater(w, new Frame(w, q.x + sx * reach + sz * o, q.z + sz * reach - sx * o, sz, -sx, deck + e * 0.55 * SLOPE - 0.2), seed); w.calm() }
     return
   }
   // a stair head, and what else stands up there
@@ -82,17 +93,31 @@ export function outer(w: MeshWriter, t: MeshWriter, b: Building, index: number, 
     for (const m of [w, t]) box(m, u, v, a, e, 0, tall ? 3.4 : 2.5)
     taken.push([u, v, Math.hypot(a, e)])
   }
-  const flats = b.kind === 'slab' || b.kind === 'tower' || b.kind === 'villa', south = -(axis - Math.round(axis / (Math.PI / 2)) * (Math.PI / 2)), want = !flats ? Math.min(6, 1 + Math.round((o.a * o.b) / 90)) : b.floors > 9 ? 3 : Math.min(5, 2 + Math.round((o.a * o.b) / 90))
-  for (let i = 0, done = 0; i < want * 5 && done < want; i++) {
-    const u = r.range(-1, 1) * (o.a - 1.6), v = r.range(-1, 1) * (o.b - 1.6)
-    if (!room(u, v, 1.3) || taken.some((q) => Math.hypot(q[0] - u, q[1] - v) < q[2] + 1.4)) continue
-    taken.push([u, v, 1]); done++
-    const f = new Frame(w, o.x + c * u - k * v, o.z + k * u + c * v, Math.cos(-south), Math.sin(-south), deck)
-    if (flats && b.floors <= 9) {
-      // the panel and the tank of a heater, looking south
-      w.calm(); w.paint(MAT.panel, [0.09, 0.12, 0.2], 0, hash(seed, i) & 0xffff)
-      const up = 0.79, out = 0.6, a = w.add(f.x(-0.95, 1), f.y + 0.18, f.z(-0.95, 1), f.nx * out, up, f.nz * out, 0, 0); w.e2 = 1; w.add(f.x(0.95, 1), f.y + 0.18, f.z(0.95, 1), f.nx * out, up, f.nz * out, 1, 0); w.e3 = 1; w.add(f.x(0.95, -0.45), f.y + 1.25, f.z(0.95, -0.45), f.nx * out, up, f.nz * out, 1, 1); w.e2 = 0; w.add(f.x(-0.95, -0.45), f.y + 1.25, f.z(-0.95, -0.45), f.nx * out, up, f.nz * out, 0, 1); w.e3 = 0; w.quad(a)
-      w.paint(MAT.metal, [0.88, 0.88, 0.86]); w.warm = 0.3; f.top(-0.62, 0.62, -1, -0.5, 1.5); w.warm = 0
-    } else { w.paint(MAT.ac, [0.78, 0.78, 0.75], 0, i); w.warm = 0.7; w.dirt = 0.3; const a = 0.5 + 0.7 * part(hash(seed, i), 0), e = 0.45 + 0.4 * part(hash(seed, i), 1); f.block(-a, a, 0, 0.8 + 0.7 * part(hash(seed, i), 2), -e, e); w.calm() }
+  // what makes these roofs: rows of water heaters along the house, all looking south, a white tank behind a dark plate; between them machines, tanks, a dish
+  const flats = b.kind === 'slab' || b.kind === 'tower' || b.kind === 'villa', south = -(axis - Math.round(axis / (Math.PI / 2)) * (Math.PI / 2)), area = o.a * o.b * 4, low = flats && b.floors < 10
+  const put = (u: number, v: number, need: number): Frame | null => {
+    if (Math.abs(u) > o.a - 1.2 || Math.abs(v) > o.b - 1.2 || !room(u, v, need) || taken.some((q) => Math.hypot(q[0] - u, q[1] - v) < q[2] + need)) return null
+    taken.push([u, v, 0.75])
+    return new Frame(w, o.x + c * u - k * v, o.z + k * u + c * v, Math.cos(-south), Math.sin(-south), deck)
+  }
+  if (low) {
+    const most = b.kind === 'villa' ? 2 : Math.min(14, 3 + Math.round(area / 48)), rows = o.b > 5 ? 2 : 1, every = r.range(2.3, 3.2), full = r.range(0.6, 0.95)
+    let done = 0
+    for (let row = 0; row < rows; row++) {
+      const v = rows === 1 ? r.range(-0.3, 0.3) * o.b : (row ? 1 : -1) * r.range(0.3, 0.6) * o.b
+      for (let u = -o.a + r.range(1.4, 3); u < o.a - 1.3 && done < most; u += every * r.range(0.9, 1.1)) {
+        const f = r.chance(full) ? put(u, v, 1.05) : null
+        if (f) heater(w, f, hash(seed, ++done) & 0xffff)
+      }
+    }
+  }
+  const more = !flats ? Math.min(9, 2 + Math.round(area / 260)) : low ? Math.min(5, 1 + r.int(2) + Math.round(area / 300)) : 4 + r.int(3)
+  for (let i = 0, done = 0; i < more * 4 && done < more; i++) {
+    const f = put(r.range(-1, 1) * (o.a - 1.3), r.range(-1, 1) * (o.b - 1.3), 0.9), kind = r.next()
+    if (!f) continue
+    done++; w.calm()
+    if (low && kind < 0.35) { w.paint(MAT.metal, [0.8, 0.8, 0.79]); f.top(-0.42, 0.42, 0.05, 0.45, 1.35, 0.7); continue }
+    const g = hash(seed, i + 50), tank = low && kind < 0.7, a = tank ? 0.55 : 0.5 + 0.7 * part(g, 0), e = tank ? 0.55 : 0.45 + 0.4 * part(g, 1)
+    w.paint(tank ? MAT.metal : MAT.ac, tank ? (part(g, 2) < 0.6 ? [0.84, 0.84, 0.82] : [0.2, 0.21, 0.22]) : [0.78, 0.78, 0.75], 0, i); w.warm = tank ? 0.15 : 0.7; w.dirt = 0.3; f.block(-a, a, 0, tank ? 1.2 : 0.8 + 0.7 * part(g, 2), -e, e); w.calm()
   }
 }

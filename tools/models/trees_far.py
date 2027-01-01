@@ -1,34 +1,59 @@
-"""Photographs the detailed trees for the far level and writes all files of the shapes (run trees.py first).
+"""Draws every tree leaf by leaf for the far level, and writes all files of the shapes (run trees.py first).
 
     tools/models/.venv/bin/python -I tools/models/trees_far.py [photos|files]
 
-Every shape is drawn from AZ directions round it and at two heights of the camera: 32 strips of nine pictures, all trees at the same number of dots a metre.
-Two pages without light, one above the other in one flat picture, as blocks for phones (far.bin) and as far.webp for computers:
-above  red = tone of the leaf (0..1.2), green = shade, blue = matter: under 0.2 wood, 0.3 dry leaf, 0.5 to 1 leaf from old to young
-below  red, blue = direction of the surface in the picture (right, up), green = cover
-trees.bin holds the simple shapes and, as `about`, where each strip lies and how large it is; trees_near.bin holds the detailed shapes.
+Every shape is seen from AZ directions round it at two heights of the camera, and once from straight above: strips of pictures, all trees at the same number
+of dots a metre. Two pages without light, one above the other in one flat picture, as blocks for phones (far.bin) and as far.webp for computers:
+above  red, green = root of how light a leaf is (its tone, and what finds its way between the others), blue = matter: 0.06 wood, 0.3 dry leaf or flower,
+       0.5 to 1 leaf from old to young
+below  red, blue = direction from which it is lit, in the picture (right, up), green = cover
+far.json says where each strip lies and how large it is, and how light a shape is in the sun, seen from above; trees.bin holds the two meshes for near by.
 """
 import json, math, os, sys
+from concurrent.futures import ProcessPoolExecutor
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
+from scipy.ndimage import gaussian_filter, uniform_filter
 
 HERE = os.path.dirname(os.path.abspath(__file__)); OUT = os.path.join(HERE, '..', '..', 'public', 'trees'); CACHE = os.path.join(HERE, 'cache'); sys.path[:0] = [HERE, os.path.join(HERE, '..', 'pack')]
 from blocks import write_blocks
 from buffers import write_meshes
+from crowns import SHAPES, plant, unit
 
-AZ, EL, EDGE = 9, (36, 57), 3
+AZ, EL, EDGE, FINE = 9, (36, 57), 3, 4
 # dots a metre: the largest at which the pictures are shown (FROM in src/view/objects/trees.ts), low things from nearer by
-DOTS, DOTS_LOW = 8.5, 14
+DOTS, DOTS_LOW = 6.7, 11
+# the power that turns the numbers of the picture into light again (LIGHT in trees.ts)
+LIGHT = 1.15
 
 
-def shapes(level):
-    raw = np.load(f'{CACHE}/trees.npz'); return {k[:-2][:-2]: tuple(raw[f'{k[:-2]}/{i}'] for i in range(5)) for k in raw.files if k.endswith(f'_{level}/0')}
+def strict(path, data):
+    """json that every browser reads (no NaN), beside its place and then moved"""
+    text = json.dumps(data, separators=(',', ':'), allow_nan=False); open(path + '.tmp', 'w').write(text); os.replace(path + '.tmp', path)
 
 
 def views():
-    """object space: right, up and towards the camera, for every column"""
+    """object space: right, up and towards the camera, for every picture of a shape; from above, up in the picture is -z"""
     for e in EL:
-        for k in range(AZ): a, h = 2 * math.pi * k / AZ, math.radians(e); to = np.array([math.sin(a) * math.cos(h), math.sin(h), math.cos(a) * math.cos(h)]); right = np.cross((0, 1, 0), to); right /= np.linalg.norm(right); yield np.array([right, np.cross(to, right), to])
+        for k in range(AZ): a, h = 2 * math.pi * k / AZ, math.radians(e); to = np.array([math.sin(a) * math.cos(h), math.sin(h), math.cos(a) * math.cos(h)]); right = unit(np.cross((0, 1, 0), to)); yield np.array([right, np.cross(to, right), to])
+    yield np.array([[1., 0, 0], [0, 0, -1], [0, 1, 0]])
+
+
+def draw(job):
+    """all pictures of one shape: strips (height, width, 5) of brightness, matter, direction x and y, cover; and their sizes in metres"""
+    kind, shape = job; p = plant(kind, shape); sky, n = p.light(p.middle, p.face); value = np.column_stack([p.bright(p.tone, sky), p.matter]); dots = DOTS_LOW if kind in ('bush', 'hedge', 'bougainvillea') else DOTS; V = list(views()); out = []
+    for some in (V[:AZ], V[AZ:2 * AZ], V[2 * AZ:]):
+        q = [p.quads @ R.T for R in some]; half = max(np.abs(v[..., 0]).max() for v in q); low, high = min(v[..., 1].min() for v in q), max(v[..., 1].max() for v in q)
+        if len(some) == 1: half = np.hypot(p.quads[..., 0], p.quads[..., 2]).max(); low, high = -half, half      # it is turned in its own plane
+        # whole blocks of eight dots for each picture, so that no block holds two trees
+        w, h = (math.ceil((size * dots + 2 * EDGE) / 8) * 8 for size in (2 * half, high - low)); strip = []
+        for R, v in zip(some, q):
+            x = ((v[..., 0] / half * .5 + .5) * (w - 2 * EDGE) + EDGE) * FINE; y = ((high - v[..., 1]) / (high - low) * (h - 2 * EDGE) + EDGE) * FINE; im = Image.new('I', (w * FINE, h * FINE)); d = ImageDraw.Draw(im); corners = np.stack([x, y], 2).reshape(len(v), 8).tolist()
+            for i in np.argsort(v[..., 2].mean(1)): d.polygon(corners[i], fill=int(i) + 1)
+            i = np.asarray(im); hit = i > 0; box = lambda a: a.reshape(h, FINE, w, FINE, -1).mean((1, 3)); cover = box(hit[..., None].astype(float)); every = np.column_stack([value, (n @ R.T)[:, :2] * .5 + .5]); full = box(np.where(hit[..., None], every[np.maximum(i - 1, 0)], 0)); full[..., 0] = gaussian_filter(full[..., 0], .6) / np.maximum(gaussian_filter(cover[..., 0], .6), 1e-6) * cover[..., 0]      # a photograph shows no single leaves from there
+            strip.append(np.dstack([full / np.maximum(cover, 1e-6), cover]))
+        out.append((np.hstack(strip), [round(float(v), 3) for v in (half, low, high)]))
+    return out
 
 
 def shelves(sizes, wide):
@@ -43,68 +68,26 @@ def shelves(sizes, wide):
 
 
 def photos():
-    import bpy
-    trees = shapes(0); V = list(views()); strips = []
-    for n, (p, *_) in trees.items():
-        dots = DOTS_LOW if n[:4] in ('bush', 'hedg') else DOTS
-        for e in range(len(EL)):
-            q = np.concatenate([p @ R.T for R in V[e * AZ:(e + 1) * AZ]]); half, low, high = np.abs(q[:, 0]).max(), q[:, 1].min(), q[:, 1].max()
-            # whole blocks of eight dots for each picture, so that no block holds two trees
-            strips.append(dict(name=n, e=e, size=[round(float(v), 3) for v in (half, low, high)], w=math.ceil((2 * half * dots + 2 * EDGE) / 8) * 8, h=math.ceil(((high - low) * dots + 2 * EDGE) / 8) * 8))
-    sizes = [(s['w'] * AZ, s['h']) for s in strips]; W = min(range(max(w for w, _ in sizes), 2049, 8), key=lambda w: w * shelves(sizes, w)[0]); H, places = shelves(sizes, W); info = {'page': [W, H], 'edge': EDGE, 'shapes': {}}
-    P, N, UV, C, T, D, at = [], [], [], [], [], [], 0
-    for i, s in enumerate(strips):
-        p, nn, uv, c, t = trees[s['name']]; half, low, high = s['size']; w, h = s['w'], s['h']; left, top = places[i]; info['shapes'].setdefault(s['name'], []).append([*s['size'], left, top, w, h])
-        # depth is flat and the reach of the shade short: both in the proportion for which the look was tuned, 74 dots for each tree
-        k = math.sqrt((w - 2 * EDGE) * (h - 2 * EDGE)) / 74
-        for col, R in enumerate(V[s['e'] * AZ:(s['e'] + 1) * AZ]):
-            q = p @ R.T; x = (q[:, 0] / half * .5 + .5) * (w - 2 * EDGE) + EDGE + left + col * w; y = (q[:, 1] - low) / (high - low) * (h - 2 * EDGE) + EDGE + H - top - h
-            P.append(np.column_stack([x, y, q[:, 2] * k])); N.append(nn @ R.T); UV.append(uv); C.append(c); T.append(t + at); D.append(np.full(len(p), 20 * k)); at += len(p)
-    P, N, UV, C, T, D = (np.concatenate(v) for v in (P, N, UV, C, T, D)); print(len(T), 'triangles', W, 'x', H, 'filled', round(sum(a * b for a, b in sizes) / W / H, 2))
-    bpy.ops.wm.read_factory_settings(use_empty=True); sc = bpy.context.scene; me = bpy.data.meshes.new('all'); me.vertices.add(len(P)); me.vertices.foreach_set('co', P.astype(np.float32).reshape(-1)); me.loops.add(len(T) * 3); me.loops.foreach_set('vertex_index', T.astype(np.int32).reshape(-1)); me.polygons.add(len(T)); me.polygons.foreach_set('loop_start', np.arange(len(T)) * 3); me.update()
-    me.attributes.new('n', 'FLOAT_VECTOR', 'POINT').data.foreach_set('vector', N.astype(np.float32).reshape(-1)); me.attributes.new('uvs', 'FLOAT_VECTOR', 'POINT').data.foreach_set('vector', np.column_stack([UV[:, 0], 1 - UV[:, 1], np.zeros(len(UV))]).astype(np.float32).reshape(-1)); me.attributes.new('c', 'FLOAT_VECTOR', 'POINT').data.foreach_set('vector', C[:, :3].astype(np.float32).reshape(-1)); me.attributes.new('m', 'FLOAT', 'POINT').data.foreach_set('value', C[:, 3].astype(np.float32)); me.attributes.new('d', 'FLOAT', 'POINT').data.foreach_set('value', D.astype(np.float32))
-    o = bpy.data.objects.new('all', me); sc.collection.objects.link(o); m = bpy.data.materials.new('m'); me.materials.append(m); m.use_nodes = True; t = m.node_tree; t.nodes.clear(); L = t.links.new
-    def node(kind, *ins, **kw):
-        n = t.nodes.new('ShaderNode' + kind)
-        for k, v in kw.items(): setattr(n, k, v)
-        for i, v in enumerate(ins):
-            if v is None: continue
-            if hasattr(v, 'node'): L(v, n.inputs[i])
-            else: n.inputs[i].default_value = v
-        return n
-    mt = lambda op, *a, clamp=False: node('Math', *a, operation=op, use_clamp=clamp).outputs[0]
-    attr = lambda k: node('Attribute', attribute_name=k); im = bpy.data.images.load(os.path.abspath(f'{OUT}/leaves.webp')); im.colorspace_settings.name = 'Non-Color'; tex = node('TexImage', attr('uvs').outputs['Vector'], image=im); d = node('SeparateColor', tex.outputs[0]).outputs; c = node('SeparateXYZ', attr('c').outputs['Vector']).outputs; matter = attr('m').outputs['Fac']; n = node('SeparateXYZ', attr('n').outputs['Vector']).outputs
-    leafy = mt('GREATER_THAN', matter, .6); see = mt('MAXIMUM', mt('GREATER_THAN', d[1], .42), mt('SUBTRACT', 1., leafy)); tone = mt('DIVIDE', mt('MULTIPLY', d[0], mt('MULTIPLY_ADD', c[2], .68, .62)), 1.2)
-    y = mt('ADD', mt('MULTIPLY', d[2], .6), mt('MULTIPLY', c[2], .55)); y = mt('MULTIPLY_ADD', mt('DIVIDE', mt('SUBTRACT', y, .45), .5, clamp=True), .5, .5)
-    dry = mt('MULTIPLY', leafy, mt('LESS_THAN', matter, .85)); wood = mt('LESS_THAN', matter, .4); blue = mt('ADD', mt('MULTIPLY', dry, .3), mt('ADD', mt('MULTIPLY', wood, .06), mt('MULTIPLY', y, mt('SUBTRACT', 1., mt('ADD', dry, wood)))))
-    # the light that finds its way between the leaves, over 2 m
-    ao = node('AmbientOcclusion', None, attr('d').outputs['Fac'], samples=8, only_local=False); shade = mt('MULTIPLY', c[0], mt('MULTIPLY_ADD', ao.outputs['AO'], .75, .3), clamp=True)
-    first = node('CombineColor', tone, shade, blue).outputs[0]; half = lambda v: mt('MULTIPLY_ADD', v, .5, .5); second = node('CombineColor', half(n[0]), half(n[2]), half(n[1])).outputs[0]
-    emit = node('Emission', first); mix = node('MixShader', see, node('BsdfTransparent').outputs[0], emit.outputs[0]); L(mix.outputs[0], node('OutputMaterial').inputs[0])
-    cam = bpy.data.cameras.new('c'); cam.type = 'ORTHO'; cam.ortho_scale = max(W, H); cam.clip_end = 400; co = bpy.data.objects.new('c', cam); co.location = (W / 2, H / 2, 200); sc.collection.objects.link(co); sc.camera = co
-    sc.render.engine = 'CYCLES'; sc.cycles.samples = 64; sc.cycles.use_denoising = False; sc.cycles.use_adaptive_sampling = False; sc.cycles.transparent_max_bounces = 128; sc.cycles.max_bounces = 0; sc.cycles.pixel_filter_type = 'BOX'; sc.cycles.filter_width = 1.; sc.render.film_transparent = True; sc.render.resolution_x, sc.render.resolution_y = W, H; sc.view_settings.view_transform = 'Raw'; sc.render.image_settings.file_format = 'OPEN_EXR'; sc.render.image_settings.color_depth = '32'; sc.render.image_settings.color_mode = 'RGBA'
-    out = []
-    for k, src in enumerate((first, second)):
-        L(src, emit.inputs[0]); f = os.path.abspath(f'{CACHE}/far_{k}.exr'); sc.render.filepath = f; bpy.ops.render.render(write_still=True); i = bpy.data.images.load(f); a = np.zeros(W * H * 4, np.float32); i.pixels.foreach_get(a); out.append(a.reshape(H, W, 4)[::-1])
-    a, b = out; cover = a[..., 3]; full = [v[..., :3] / np.maximum(v[..., 3:], 1e-4) for v in out]
-    from scipy.ndimage import uniform_filter
+    with ProcessPoolExecutor(4) as pool: drawn = [strip for shape in pool.map(draw, SHAPES) for strip in shape]
+    sizes = [strip.shape[1::-1] for strip, _ in drawn]; W = min(range(max(w for w, _ in sizes), 2049, 8), key=lambda w: w * shelves(sizes, w)[0]); H, places = shelves(sizes, W); page = np.zeros((H, W, 5)); names = [f'{kind}_{shape}' for kind, shape in SHAPES]; info = {'page': [W, 2 * H], 'edge': EDGE, 'shapes': {n: [] for n in names}}
+    for i, (strip, size) in enumerate(drawn): (x, y), (w, h) = places[i], sizes[i]; page[y:y + h, x:x + w] = strip; info['shapes'][names[i // 3]].append([*size, x, y, w // (AZ if i % 3 < 2 else 1), h])
+    cover = page[..., 4].copy(); full = page[..., :4]; c = cover.copy()
     for r in (1, 2, 4, 8): # what lies beside a tree takes its colour, so that no edge gets dark
-        w = uniform_filter(np.where(cover > .02, cover, 0), 2 * r + 1)[..., None]
-        for v in full: s = uniform_filter(np.where(cover[..., None] > .02, v * cover[..., None], 0), (2 * r + 1, 2 * r + 1, 1)); gap = (cover <= .02)[..., None] & (w > 1e-3); v[:] = np.where(gap, s / np.maximum(w, 1e-3), v)
-        cover = np.where((cover <= .02) & (w[..., 0] > 1e-3), .0201, cover)
-    cover = a[..., 3]; full[1][..., 1] = cover; far = [np.clip(v, 0, 1) for v in full]; bare = cover <= .02; hit = cover > .5
+        w = uniform_filter(np.where(c > .02, c, 0), 2 * r + 1)[..., None]; v = uniform_filter(np.where(c[..., None] > .02, full * c[..., None], 0), (2 * r + 1, 2 * r + 1, 1)); gap = (c <= .02)[..., None] & (w > 1e-3); full = np.where(gap, v / np.maximum(w, 1e-3), full); c = np.where((c <= .02) & (w[..., 0] > 1e-3), .0201, c)
     # where there is no tree at all, one quiet tone: it packs away
-    far[0][bare & (w[..., 0] <= 1e-3)] = far[0][hit].mean(0); far[1][bare & (w[..., 0] <= 1e-3)] = (.5, 0, .5)
-    np.savez(f'{CACHE}/far.npz', pages=(np.stack(far) * 255 + .5).astype(np.uint8), info=np.array(json.dumps(info)))
-    print('cover', round(float(cover.mean()), 3), 'tone', round(float(far[0][..., 0][hit].mean() * 1.2), 3), 'shade', round(float(far[0][..., 1][hit].mean()), 3))
+    hit = cover > .5; full = np.where((c <= .02)[..., None], [*full[hit, :2].mean(0), .5, .5], full); np.savez(f'{CACHE}/far.npz', page=(np.dstack([full, cover]) * 255 + .5).astype(np.uint8), info=np.array(json.dumps(info)))
+    print(W, 'x', H, 'filled', round(sum(a * b for a, b in sizes) / W / H, 2), 'cover', round(float(cover.mean()), 3), 'brightness', round(float((full[hit, 0] ** 2).mean() * 1.5), 3))
 
 
 def files():
-    raw = np.load(f'{CACHE}/far.npz'); (a, b), info = raw['pages'], json.loads(str(raw['info'])); cover = b[..., 1]
-    f = f'{OUT}/far.webp'; Image.fromarray(np.vstack([a, b])).save(f + '.tmp', 'WEBP', quality=80, method=6, use_sharp_yuv=True); os.replace(f + '.tmp', f); print('far.webp', os.path.getsize(f) // 1000, 'kB'); info['page'][1] = 2 * len(a)
+    raw = np.load(f'{CACHE}/far.npz'); page, info = raw['page'], json.loads(str(raw['info'])); bright, matter, x, y, cover = (page[..., i] for i in range(5)); full = np.vstack([np.dstack([bright, bright, matter]), np.dstack([x, cover, y])]); f = f'{OUT}/far.webp'; Image.fromarray(full).save(f + '.tmp', 'WEBP', quality=82, method=6, use_sharp_yuv=True); os.replace(f + '.tmp', f); print('far.webp', os.path.getsize(f) // 1000, 'kB')
+    # a dense crown is dark because of its shade, but the colour that the map knows has that in it already: so every shape says how light it is
+    info['light'] = {}
+    for name, (*_, (half, _, _, x0, y0, w, h)) in info['shapes'].items(): p = page[y0:y0 + h, x0:x0 + w].astype(float) / 255; n = p[..., 2:4] * 2 - 1; info['light'][name] = round(float((p[..., 4] * p[..., 0] ** LIGHT * 1.5 * np.sqrt(np.maximum(1 - (n ** 2).sum(2), .04))).sum() / p[..., 4].sum()), 4)
+    print('light', info['light'])
     # in the smaller levels every dot counts as much as it covers; after that the cover goes to its channel, in the lower half
-    lower = lambda v: np.arange(len(v))[:, None] >= len(v) / 2; size = write_blocks(f'{OUT}/far.bin', [np.vstack([np.dstack([v, cover]) for v in (a, b)])], (8, 8), False, True, last=lambda v, _: np.dstack([v[..., 0], np.where(lower(v), v[..., 3], v[..., 1]), v[..., 2], np.full_like(v[..., 3], 255)])); print('far.bin', size // 1000, 'kB')
-    write_meshes(f'{OUT}/trees.bin', {k: (*v, None) for k, v in shapes(1).items()}, 16, info, grain=16, turns=31, shades=51); write_meshes(f'{OUT}/trees_near.bin', {k: (*v, None) for k, v in shapes(0).items()}, 16, grain=32, turns=15, shades=31)
+    lower = lambda v: np.arange(len(v))[:, None] >= len(v) / 2; size = write_blocks(f'{OUT}/far.bin', [np.dstack([full, np.vstack([cover, cover])])], (8, 8), False, True, last=lambda v, _: np.dstack([v[..., 0], np.where(lower(v), v[..., 3], v[..., 1]), v[..., 2], np.full_like(v[..., 3], 255)])); print('far.bin', size // 1000, 'kB'); strict(f'{OUT}/far.json', info)
+    raw = np.load(f'{CACHE}/trees.npz'); write_meshes(f'{OUT}/trees.bin', {f'{k}_{s}_{level}': (*(raw[f'{k}_{s}_{level}/{i}'] for i in range(5)), None) for k, s in SHAPES for level in (1, 0)}, 16, grain=32, turns=15, shades=31)
 
 
 if __name__ == '__main__':

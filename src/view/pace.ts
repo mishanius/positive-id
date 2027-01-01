@@ -4,9 +4,11 @@
  */
 /** shares of the largest picture that makes sense on this screen */
 const SIZES = [0.4, 0.47, 0.55, 0.64, 0.74, 0.86, 1]
+/** at the start: a phone needs its memory and its chip for other things then */
+const START = 2
 
 export class Pace {
-  private at = 4
+  private at = START
   /** smoothed milliseconds, null while a new size settles in */
   cost: number | null = null
   private seen = 0
@@ -55,8 +57,10 @@ export class Pace {
       if (this.cost > this.room * 1.6) { this.tired = true; this.cost = null; this.seen = 0 }
       return false
     }
-    const next = SIZES[this.at + 1]
-    if (next && this.seen > 90 && this.cost * (next / SIZES[this.at]!) ** 2 < this.room * 0.85) return change(1)
-    return false
+    if (this.seen < 60) return false
+    // straight to the largest that is sure to fit: every change makes all pictures of the chip anew
+    let by = 0
+    while (this.at + by + 1 < SIZES.length && this.cost * (SIZES[this.at + by + 1]! / SIZES[this.at]!) ** 2 < this.room * 0.8) by++
+    return by > 0 && change(by)
   }
 }

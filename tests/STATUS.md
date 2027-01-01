@@ -1,39 +1,38 @@
 # State of the game part
 
-19:43 first playable version. 20:36 all missions, all tests of the plan.
+**Loading (1 January, 00:57):** a phone asks for 8 things before Start: the page, the program, the style, three fonts, the still picture and one pack (4.4 MB on the line, at most 5).
+First visit 2.4 s, later visits 1.15 s on the test computer with 300 ms before every answer; before the packs it was 28 s and 7 s.
+- `tools/pack/pack.mjs` puts the files together (lists FIRST and MORE), `src/load/pack.ts` reads them while they arrive, `src/game/guard.ts` answers every `fetch` from them.
+- 15 s without a byte: the pack is given up and every file is asked for alone. After a fall one thing at a time, and the city ends at the centre.
+- `public/sw.js` keeps the game on the phone: the page is asked for first (2.5 s), everything else comes from the phone; it starts without a line.
+- `src/world/read.ts` gives the centre first and the city around it while the menu stands; a mission that has begun goes on in the centre, the next one has all of it.
+- The still picture of the opening view (`public/still`) stands there until `view.complete`; it has to be made again when the map or the light of the menu changes.
+- `tests/gate.test.ts`: the pack is small, its files exist. `tests/kept.mjs` (browser): later visits, no line, a line that hangs, a new version; its last line compares releases.
 
-**22:20 The city around the square is alive (`tests/around.test.ts`):** the cross goes out to `reach`, the last 80 m get heavier and nobody ends outside; the drone follows. 55 more
-cars drive in the outer streets, 60 more people walk there up to 900 m from the middle, 1,100 more cars are parked. The map has no walkways outside, so `src/sim/pavements.ts` derives them
-from the ground: 21 km, every node on a pavement, none through a wall. Everybody keeps to his part of the city; armed men and their cars never leave the square. What is more than
+**The first minutes (01:12, `tests/first.test.ts`):** missions 1 and 2 begin at x10 beside the first man; two taps go four times closer; four seconds after a hit the camera glides out
+to x12 unless somebody touches it; a tap on the map or on the arrow ends at x8.6; a ring shows who stands too close to a locked man. The start is chosen so that the first man is in view for
+at least 34 of the first 40 seconds in mission 1. In missions 1 and 2 the drone almost stands still while a missile flies: 199 of 199 fair shots hit. A robot that plays with real
+touches needs 13 to 15 s for the first man, 20 to 27 s from one hit to the next, and kills nobody unarmed (01:35).
+
+**The city around the square is alive (`tests/around.test.ts`):** the cross goes out to `reach`, the last 80 m get heavier and nobody ends outside; the drone follows. 55 more
+cars drive in the outer streets, 60 more people walk there up to 900 m from the middle, 2,200 more cars are parked. The map brings their walkways. Everybody keeps to his part of the city; armed men and their cars never leave the square. What is more than
 900 m from the cross moves in every fourth step. Together 0.12 ms more a picture here, about 0.4 ms on a phone. Without `reach` in the map everything is as before.
 **Fairness:** in missions 1 and 2 a man who is locked while the missile flies stops at the corner when he would otherwise be behind a house at the end: 6 instead of 9 of 100
 locked shots miss on this map. The others cannot be saved by stopping, because the house slides in front of him while the drone flies on; there the rule stays.
 **Parking:** cars only use bays with room in front: of 101 manoeuvres two touch a neighbour, by less than 10 cm; before it was every fourth, up to a metre.
 
-**21:37 Hints on the small map are in (`src/game/reports.ts`, `tests/reports.test.ts`):** `HudState.hints` is filled in every mission: one area for each man or group (40 m), radius
+**Hints on the small map (`src/game/reports.ts`, `tests/reports.test.ts`):** `HudState.hints` is filled in every mission: one area for each man or group (40 m), radius
 80 m in missions 1 and 2, 100 m in 3 to 5, 120 m in Endless, 130 m for a driving car. In 389 reports of the test the man was outside his area 0.4% of the time, never longer
-than six seconds, and never nearer to its middle than 24% of the radius. `goto(x, z)` from the map: 0.6 s, lets go of a lock, widens to 8 degrees when it was closer than 6; not
-while a missile needs the locked target. A mission begins over the area of an armed man, 9 degrees wide, from a side where nothing hides him; in mission 1 he can be seen
-within the first 40 s in every test. Ten minutes in missions 1 and 2, eight in the others. Armed men are in the open 99%, 100% and 95% of the time in missions 1, 2 and 3.
+than six seconds, and never nearer to its middle than 24% of the radius. `goto(x, z)` from the map: 0.6 s, lets go of a lock, and shows three quarters of the area across the screen; not
+while a missile needs the locked target. Ten minutes in missions 1 and 2, eight in the others. Armed men are in the open 99%, 100% and 95% of the time in missions 1, 2 and 3.
 My spoken reports (ARMED MAN 180 M UP RIGHT) are gone: the areas say it better.
 
-**20:50 Guard against being closed by the phone (points 1, 2 and 4) is in and tested (`tests/play.mjs fall`):**
-the record `pid.run` names every step, every file and every shader; an unfinished start is followed by a light one (quality `safe`), and after two falls it stays light until the player changes the quality; a lost picture waits for a tap; every error is in the record and
-with `?debug=1` on the screen. `?quality=low` in the address chooses a quality for tests.
+**Guard against being closed by the phone (`tests/play.mjs fall`):** the record `pid.run` names every step; an unfinished start is followed by a light one (quality `safe`), after two
+falls it stays light until the player changes the quality; a lost picture waits for a tap; every error is in the record, on `last.html`, and with `?debug=1` on the screen.
+`?quality=low` in the address chooses a quality for tests.
 
-**21:01 Memory (point 3):** the parts of the picture load one after the other with an empty frame between them (`src/view/parts.ts`), and every copy of what the
-graphics chip has received is dropped at once (`src/view/release.ts`): 23 MB script heap and 27 MB array buffers at 390 x 844 in the menu, before 23 and 202.
-`tests/play.mjs heap` lists who holds what.
-
-**21:31 Menu first is in and checked in the browser (390 x 844):** the menu stands after 0.5 s and its start button fills up while the city loads; a tap is remembered;
-everything is ready after 10.5 s, in 211 named steps, without an error. On phones files are opened strictly one after the other with an empty frame between them, one
-picture unpacked at a time (`src/game/guard.ts`, `tests/guard.test.ts`); the record names `file`, `open`, `decode`, `upload 5.2 MB`, `shaders 12`. After a fall the line is
-`Light picture. Last stop: decode textures/roof_white_c.webp`; it can be selected and stays until a mission starts. A light start uses `quality=safe` and leaves out roof
-things, scenery further than 350 m, the unseen first hit and the warmth map. Phones start with `low`. `tests/play.mjs first` and `first safe` show both starts.
-
-- **21:42**: `npm run build` and all 40 tests of `npm test` are green (32 s). The build of 21:39 played mission 1 by touch from the menu to won, and started all six
-  missions on a phone screen, without an error in the console.
-- To repeat it: build, then `tests/play.mjs start | touch | touch-wide | mouse | all phone | close | poses | fall | first | first safe | heap | switch` (DIST, OUT and CHROME in the environment).
+- To repeat it: build, then `tests/play.mjs start | touch | touch-wide | mouse | all phone | close | poses | fall | first | first safe | heap | switch | outside phone` and `tests/kept.mjs`
+  (DIST, OUT and CHROME in the environment).
 
 | Test | Result |
 |---|---|

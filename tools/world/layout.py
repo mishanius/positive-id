@@ -11,6 +11,7 @@ import lanes
 import parking
 import roads
 import survey
+from buildings import STAGE
 from geo import CLOSE, NEAR, RING, ROUND, areas, lines, polygons, sea, seed_of, union, ways
 
 WORLD = box(-15000, -15000, 15000, 15000)
@@ -32,7 +33,9 @@ class Layout:
         """`net`: the streets of the square; `wide`: those of the whole city around, for the lanes."""
         self.net, self.wide, self.houses = net, wide, houses
         self.water = sea()
-        self.lake = union([a.shape for a in areas('land') if a['natural'] == 'water']).buffer(0).difference(self.water)
+        decks = union([w.shape.buffer(1.6, cap_style='flat') for w in ways('highways') if w['bridge'] == 'yes' and w['highway'] in FOOT])     # bridges are ground cut out of the water
+        self.lake = union([a.shape for a in areas('land') if a['natural'] == 'water']).buffer(0).difference(union([self.water, decks]))
+        self.water = self.water.difference(decks)
         self.far_roads = [r for r in roads.load(FAR_ROADS) if r.rank >= 2 or (r.line.length > 160 and not r.aisle)]
         near = [h for h in houses if h.near]
         self.walls = union([h.p for h in near])
@@ -81,11 +84,14 @@ class Layout:
         # ---- people's places
         self.scrub = union([p for p in polygons(pick(lambda a: a['natural'] == 'scrub')) if p.distance(self.water) < 420])
         self.beach = union([pick(lambda a: a['natural'] in ('beach', 'sand')), self.scrub]).difference(self.water)
-        self.court = pick(lambda a: a['leisure'] == 'pitch' and (a['sport'] or '') not in ('soccer',) and a.shape.area < 2500)
-        self.field = pick(lambda a: a['leisure'] == 'pitch' and ((a['sport'] or '') == 'soccer' or a.shape.area >= 2500))
+        # a canoe polo field lies on the lake, a skate park is smooth concrete, a field for eleven has a lawn; everything else is a court
+        pitch = lambda a: a['leisure'] == 'pitch' and a['sport'] != 'canoe_polo'
+        self.skate = pick(lambda a: pitch(a) and a['sport'] == 'skateboard')
+        self.field = pick(lambda a: pitch(a) and a.shape.area >= 3500)
+        self.court = pick(lambda a: pitch(a) and a['sport'] != 'skateboard' and a.shape.area < 3500)
         self.playground = pick(lambda a: a['leisure'] == 'playground')
         foot = [w for w in ways('highways') if w['highway'] in FOOT and w.shape.intersects(frame) and w['area'] != 'yes'
-                and w['footway'] not in ('sidewalk', 'crossing', 'traffic_island') and not (w['tunnel'] or w['bridge'])]
+                and w['footway'] not in ('sidewalk', 'crossing', 'traffic_island') and not w['tunnel']]
         self.foot = [f for f in foot if f['surface'] not in ('sand', 'dirt', 'unpaved', 'ground')]
         self.trails = [f for f in foot if f not in self.foot]
         by_id = {f.id: f for f in self.foot}
@@ -112,6 +118,7 @@ class Layout:
         homes = [h for h in near if h.kind in ('slab', 'tower', 'villa')]
         self.garden = union([h.p.buffer(16) for h in homes]).buffer(8).buffer(-8)
         self.fresh, self.paved = survey.ground(survey.facts()['ground']['raster'])
+        self.tracks = survey.tracks()
         self.theatre()
         self.door_paths = Polygon()
         self.lay_market(290.0, -487.0)
@@ -126,13 +133,13 @@ class Layout:
         return union([b for b in beds if walk.buffer(-0.8).contains(b)])
 
     def theatre(self) -> None:
-        """The round open-air theatre in the park: a roofed stage in the middle, a coloured ring of seats, a paved rim with paths like spokes."""
-        place = next(a.shape for a in areas('land') if a['amenity'] == 'theatre' and a.shape.area > 4600)
-        c, r = place.centroid, math.sqrt(place.area / math.pi)
-        spokes = union([LineString([(c.x + (r - 26) * math.cos(a), c.y + (r - 26) * math.sin(a)), (c.x + (r + 9) * math.cos(a), c.y + (r + 9) * math.sin(a))]).buffer(1.1)
-                        for a in np.arange(0.2, 2 * math.pi, math.pi / 5)])
-        self.seats = c.buffer(r - 6, quad_segs=12).difference(spokes)
-        self.rim = union([c.buffer(r, quad_segs=12), spokes]).difference(self.low)
+        """The open-air theatre in the park: a fan of seats that looks at the stage house, pale slabs around both; as measured in the pictures."""
+        def fan(r0: float, r1: float, half: float) -> Polygon:      # it opens to the south, turned 20 degrees to the east
+            turn = np.radians(20 + np.linspace(-half, half, 29))
+            ray = np.column_stack([np.sin(turn), -np.cos(turn)])
+            return Polygon(np.vstack([ray * r1, ray[::-1] * r0]) + (-137.0, 15.0))
+        self.seats = fan(14.0, 54.0, 56.0)
+        self.rim = union([fan(0.5, 59.0, 63.0), STAGE.buffer(5, quad_segs=3)]).difference(self.low)
 
     def lay_market(self, x: float, y: float) -> None:
         """The open square between the shops of the centre: aisles to stroll in, and stalls on both sides of them."""
@@ -189,9 +196,10 @@ class Layout:
             ('pavement', union([thin, self.refuges])),
             ('grass', self.islands.difference(thin).buffer(-0.45)),
             ('pavement', self.islands),
-            ('court', union([self.court, self.track, self.seats])),
-            ('plaza', self.rim),
+            ('court', union([self.court, self.track])),
+            ('plaza', union([self.rim, self.seats])),
             ('playground', self.playground),
+            ('plaza', self.skate),
             ('grass', self.beds),
             ('plaza', self.promenade),
             ('grass', self.tree_beds),
@@ -199,6 +207,7 @@ class Layout:
             ('plaza', self.plaza),
             ('path', union([self.path, self.door_paths])),
             ('pavement', self.apron),
+            ('path', self.tracks),
             ('sand', self.beach),
             ('grass', union([self.field, self.fresh])),
             ('plaza', self.paved),

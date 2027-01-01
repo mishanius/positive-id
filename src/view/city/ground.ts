@@ -5,7 +5,6 @@ import { kerbs, lineTable, type Lines } from './lines.ts'
 import { forget } from './mesh.ts'
 import type { Pages } from './pages.ts'
 import { Pieces, type Range } from './pieces.ts'
-import { hash } from './rand.ts'
 import type { Sections } from './sections.ts'
 import type { Skins } from './skins.ts'
 import { forgetTexture } from './textures.ts'
@@ -101,10 +100,10 @@ export class Ground {
 
 /** The rectangles that lie on the ground, or are painted on it: the file has their middle, direction and size, the shader wants four corners. */
 function marks(s: Sections, skins: Skins): Pieces {
-  const where = s.get<Float32Array>('marks.where'), turn = s.get<Uint16Array>('marks.turn'), size = s.get<Uint16Array>('marks.size'), what = s.get<Uint8Array>('marks.what'), n = what.length
+  const where = s.get<Float32Array>('marks.where'), turn = s.get<Uint16Array>('marks.turn'), size = s.get<Uint16Array>('marks.size'), what = s.get<Uint8Array>('marks.what'), seeds = s.get<Uint16Array>('marks.seed'), n = what.length
   const position = new Float32Array(n * 12), uv = new Float32Array(n * 8), color = new Uint8Array(n * 16), mat = new Uint8Array(n * 16), index = new Uint32Array(n * 6)
   for (let i = 0; i < n; i++) {
-    const a = (turn[i]! / 65536) * 2 * Math.PI, x = where[i * 2]!, z = where[i * 2 + 1]!, sx = Math.sin(a), sz = Math.cos(a), l = size[i * 2]!, b = size[i * 2 + 1]!, layer = what[i]! >> 4, seed = hash(i, 83)
+    const a = (turn[i]! / 65536) * 2 * Math.PI, x = where[i * 2]!, z = where[i * 2 + 1]!, sx = Math.sin(a), sz = Math.cos(a), l = size[i * 2]!, b = size[i * 2 + 1]!, layer = what[i]! >> 4, seed = seeds[i]!
     for (let k = 0; k < 4; k++) {
       const v = i * 4 + k, u = (k === 1 || k === 2 ? l : -l) / 1000, t = (k > 1 ? b : -b) / 1000
       position[v * 3] = x + sx * u + sz * t; position[v * 3 + 1] = layer === LAYER.asphalt || layer === LAYER.parking ? 0 : 0.14; position[v * 3 + 2] = z + sz * u - sx * t

@@ -12,8 +12,9 @@ import numpy as np
 from PIL import Image, ImageDraw
 from scipy.ndimage import uniform_filter
 
-HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.join(HERE, '..', '..'); sys.path.append(os.path.join(HERE, '..', 'pack'))
+HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.join(HERE, '..', '..'); sys.path[:0] = [HERE, os.path.join(HERE, '..', 'pack')]
 from blocks import resize, write_blocks
+from crowns import SHAPES, plant, unit
 
 OUT = os.path.join(ROOT, 'public', 'trees'); CACHE = os.path.join(HERE, 'cache')
 N, SS = 1024, 4
@@ -124,11 +125,10 @@ def draw():
 
 class Shape:
     def __init__(s): s.p, s.n, s.uv, s.c, s.t, s.at = [], [], [], [], [], 0
-    def add(s, p, n, uv, c, t): k = len(p); s.p.append(np.asarray(p, float)); s.n.append(np.asarray(n, float)); s.uv.append(np.asarray(uv, float)); s.c.append(np.broadcast_to(np.asarray(c, float), (k, 4)).copy()); s.t.append(np.asarray(t, int) + s.at); s.at += k
+    def add(s, p, n, uv, c, t): k = len(p); s.p.append(np.asarray(p, float)); s.n.append(np.broadcast_to(np.asarray(n, float), (k, 3)).copy()); s.uv.append(np.asarray(uv, float)); s.c.append(np.broadcast_to(np.asarray(c, float), (k, 4)).copy()); s.t.append(np.asarray(t, int) + s.at); s.at += k
     def arrays(s): n = np.concatenate(s.n); return np.concatenate(s.p), n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9), np.concatenate(s.uv), np.clip(np.concatenate(s.c), 0, 1), np.concatenate(s.t)
 
 
-def unit(v): v = np.asarray(v, float); return v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-9)
 def cell(k, u, v, edge=3): x, y, w, h = CELL[k]; return np.stack([(x + edge + np.asarray(u) * (w - 2 * edge)) / N, (y + edge + np.asarray(v) * (h - 2 * edge)) / N], -1)
 
 
@@ -142,196 +142,72 @@ def stem(sh, line, radii, sides, k, colour, turns=1., sway=0.):
     sh.add(p.reshape(-1, 3), ring.reshape(-1, 3), uv.reshape(-1, 2), c.reshape(-1, 4), t)
 
 
-class Crown:
-    """An even crown is a ball, a real one is a heap of lobes: big and small ones, high and low ones, with gaps between them. Everything is measured
-    against that heap: outside, normal, shade. All levels of a tree use the same heap, so nothing jumps when they change."""
-    def __init__(s, rng, middle, wide, high, lobes, lobe, flat=0.):
-        s.mid = np.array([0, middle, 0]); s.half = np.array([wide * rng.uniform(.9, 1.06), high, wide * rng.uniform(.84, 1.)]); c = []
-        for i in range(6000):
-            big = len(c) < max(3, lobes // 3); r = lobe * (rng.uniform(.85, 1.2) if big else rng.uniform(.42, .8)); v = unit(rng.normal(size=3) * (1, .8, 1)); v[1] = abs(v[1]) if rng.random() < .75 else v[1] * .6
-            out = rng.uniform(.6, 1.) if big else rng.uniform(.95, 1.25); q = v * (s.half - r) * out * (1, 1 - flat * (v[1] < 0), 1)
-            # lobes may stand apart: that is where the ground or the dark inside shows
-            if all(np.linalg.norm(q - o) > .74 * max(r, e) + .2 * min(r, e) for o, e in c): c.append((q, r))
-            if len(c) >= lobes: break
-        c.append((np.array([0, -high * .15, 0]), min(wide, high) * .42)); s.c = np.array([q for q, _ in c]); s.r = np.array([r for _, r in c]); s.tone = np.clip(rng.normal(.5, .2, len(c)), .1, .9)
-    def lobe(s, p): return (np.linalg.norm(np.asarray(p)[..., None, :] - s.mid - s.c, axis=-1) - s.r).argmin(-1)
-    def depth(s, p): return (np.linalg.norm(np.asarray(p)[..., None, :] - s.mid - s.c, axis=-1) - s.r).min(-1)     # over 0: outside
-    def normal(s, p, big=.4): q = np.asarray(p) - s.mid; k = s.lobe(p); return unit(unit(q - s.c[k]) * (1 - big) + unit(q / s.half) * big)
-    def reach_at(s, y):
-        """half the width at height y, for narrow trees"""
-        d = y - s.mid[1] - s.c[:, 1]; return float(np.sqrt(np.maximum(s.r ** 2 - d ** 2, 0)).max())
-    def reach(s, d):
-        """how far the skin is from the middle in direction d"""
-        t = np.linspace(.05, 1.5, 180) * s.half.max(); inside = s.depth(s.mid + np.asarray(d)[:, None] * t[None, :, None]) < 0; return t[np.where(inside.any(1), inside.shape[1] - 1 - inside[:, ::-1].argmax(1), 0)]
-    def shade(s, p, floor=.12):
-        """dark between and under the lobes, light on their tops"""
-        q = np.asarray(p); d = np.linalg.norm(q[..., None, :] - s.mid - s.c, axis=-1) - s.r; d.sort(-1); up = (q[..., 1] - s.mid[1]) / s.half[1]; own = np.clip(1 + d[..., 0] / (s.r.mean() * .5), 0, 1); next_ = np.clip(.3 + d[..., 1] / (s.r.mean() * .55), 0, 1)
-        return np.clip(floor + (1 - floor) * own * (.35 + .65 * next_) * np.clip(.62 + .42 * up, .2, 1), 0, 1)
+def quad(sh, at, across, along, half, n, k, c):
+    """a flat piece with a picture of leaves on it, `half` as wide and as long to each side"""
+    a, b = across * half, along * half; sh.add([at - a - b, at + a - b, at + a + b, at - a + b], n, cell(k, [0, 1, 1, 0], [0, 0, 1, 1]), c, [[0, 1, 2], [0, 2, 3]])
 
 
-def domes(sh, crown, count, sides, rings, shrink=1., dark=1., low=-.35):
-    """the lobes themselves as closed caps, for the inside and for the far levels: the largest and highest ones"""
-    order = np.argsort(-(crown.r + .35 * crown.c[:, 1] + .1 * np.linalg.norm(crown.c, axis=1)))[:count]
-    for k in order:
-        rng = np.random.default_rng(int(k) + 5); c, r = crown.mid + crown.c[k], crown.r[k] * shrink; el = np.linspace(low, math.pi / 2, rings + 2)[:-1]; a0 = rng.random() * 6.3; p = []
-        for i, e in enumerate(el): t = a0 + i * math.pi / sides + np.arange(sides) * 2 * math.pi / sides; q = r * rng.uniform(.84, 1.14, sides)[:, None]; p.append(c + q * np.column_stack([np.cos(e) * np.cos(t), np.full(sides, np.sin(e)), np.cos(e) * np.sin(t)]))
-        p = np.concatenate(p + [[c + (0, r * rng.uniform(.95, 1.1), 0)]]); top = len(p) - 1; t = []
-        for i in range(rings):
-            for j in range(sides): x, y, u, v = i * sides + j, i * sides + (j + 1) % sides, (i + 1) * sides + j, (i + 1) * sides + (j + 1) % sides; t += [[x, u, y], [y, u, v]]
-        t += [[rings * sides + j, top, rings * sides + (j + 1) % sides] for j in range(sides)]; m = unit(unit(p - c) * .8 + unit((p - crown.mid) / crown.half) * .2 + (0, .12, 0)); uv = np.column_stack([np.abs(((p[:, 0] - c[0]) * .42 + rng.random() * 2) % 2 - 1), np.abs(((p[:, 2] - c[2]) * .42 + rng.random() * 2) % 2 - 1)])
-        sh.add(p, m, cell('mass', uv[:, 0], uv[:, 1], 2), np.column_stack([crown.shade(c + (p - c) * .97) * dark, np.full(len(p), .5), np.full(len(p), crown.tone[k]), np.full(len(p), MASS)]), t)
+OCTA = np.array([(1, 0, 0), (0, 1, 0), (-1, 0, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)], float); SIDES = [(0, 1, 4), (1, 2, 4), (2, 3, 4), (3, 0, 4), (1, 0, 5), (2, 1, 5), (3, 2, 5), (0, 3, 5)]
+# picture of the leaves, half the size of a card against the clump, cards for a clump of middle size on both levels
+LEAVES = {'ficus': (['ficus0', 'ficus1'], .5, 40, 3), 'sycamore': (['ficus0', 'ficus1'], .5, 40, 4), 'broadleaf': (['broad0', 'broad1'], .56, 40, 4), 'eucalyptus': (['olive0', 'olive1'], .54, 40, 4), 'olive': (['olive0', 'olive1'], .56, 40, 4), 'pine': (['cypress0'], .54, 38, 4), 'cypress': (['cypress0'], .72, 16, 3), 'bush': (['bush0'], .66, 14, 2), 'bougainvillea': (['bush0'], .62, 14, 2)}
 
 
-def ball(crown, detail, shrink, low=-.75):
-    """a closed skin around the crown: the dark inside, and the whole crown from far away"""
-    g = (1 + 5 ** .5) / 2; v = unit(np.array([(-1, g, 0), (1, g, 0), (-1, -g, 0), (1, -g, 0), (0, -1, g), (0, 1, g), (0, -1, -g), (0, 1, -g), (g, 0, -1), (g, 0, 1), (-g, 0, -1), (-g, 0, 1)])).tolist()
-    f = [(0, 11, 5), (0, 5, 1), (0, 1, 7), (0, 7, 10), (0, 10, 11), (1, 5, 9), (5, 11, 4), (11, 10, 2), (10, 7, 6), (7, 1, 8), (3, 9, 4), (3, 4, 2), (3, 2, 6), (3, 6, 8), (3, 8, 9), (4, 9, 5), (2, 4, 11), (6, 2, 10), (8, 6, 7), (9, 8, 1)]
-    for _ in range(detail):
-        half, new = {}, []
-        def m(a, b):
-            k = (min(a, b), max(a, b))
-            if k not in half: half[k] = len(v); v.append(unit(np.add(v[a], v[b])).tolist())
-            return half[k]
-        for a, b, c in f: x, y, z = m(a, b), m(b, c), m(c, a); new += [(a, x, z), (b, y, x), (c, z, y), (x, y, z)]
-        f = new
-    v = np.array(v); f = np.array(f); f = f[v[f][..., 1].mean(1) > low]; used, inv = np.unique(f, return_inverse=True); v = v[used]; f = inv.reshape(-1, 3); return crown.mid + v * (crown.reach(v) * shrink)[:, None], v, f
-
-
-def cards(sh, crown, rng, count, size, kinds, tilt, inset=.0, low=-.55, big=.4, sway=1., lift=.35):
-    """leaf cards on the skin, evenly spread, more or less lying on it"""
-    k = np.arange(count * 6) + .5; y = 1 - 2 * k / len(k); a = k * 2.399963; d = np.stack([np.cos(a) * np.sqrt(1 - y * y), y, np.sin(a) * np.sqrt(1 - y * y)], 1); d = d[(y > low)]; d = d[rng.permutation(len(d))]; p = crown.mid + d * crown.reach(d)[:, None]
-    # points crowd where the skin is near: thin them by distance
-    order, keep = rng.permutation(len(p)), []; gap = size * .8
-    while len(keep) < count and gap > .02:
-        keep = []; tree = np.zeros((0, 3))
-        for i in order:
-            if not len(tree) or (np.linalg.norm(tree - p[i], axis=1) > gap).all(): keep.append(i); tree = p[keep]
-            if len(keep) == count: break
-        gap *= .93
-    bare = [(d[rng.integers(len(d))], rng.uniform(.18, .34)) for _ in range(4)]
-    for i in keep:
-        if any(np.linalg.norm(d[i] - v) < w for v, w in bare) and rng.random() < .8: continue
-        stray = rng.random() < .2; n = crown.normal(p[i], .25); s = size * (rng.uniform(.8, 1.2) if not stray else rng.uniform(.55, .85)) / 2; p[i] = p[i] + n * (size * rng.uniform(.3, .75) if stray else 0); t = unit(n + rng.normal(0, tilt, 3) + (0, lift, 0)); u = unit(np.cross(t, rng.normal(size=3))); w = np.cross(t, u); c = p[i] - n * (inset + s * .22); q = np.array([c - u * s - w * s, c + u * s - w * s, c + u * s + w * s, c - u * s + w * s]) - t * s * .16; mid = c + t * s * .1
-        # four corners bent down a little, so a card is no flat plate; two triangles are enough for that
-        m = unit(crown.normal(q, big) * .75 + n * .25 + t * .22); shade = crown.shade(q - n * inset * .5); tone = np.clip(crown.tone[crown.lobe(p[i])] + rng.normal(0, .14), 0, 1); kind = kinds[rng.integers(len(kinds))]
-        sh.add(q, m, cell(kind, [0, 1, 1, 0], [0, 0, 1, 1]), np.column_stack([shade, np.full(4, sway * .8), np.full(4, tone), np.full(4, LEAF)]), [[0, 1, 2], [0, 2, 3]])
-
-
-def skin(sh, crown, detail, shrink, dark, low=-.75):
-    p, d, f = ball(crown, detail, shrink, low); a = np.arctan2(d[:, 0], d[:, 2]) / math.pi; uv = np.column_stack([np.abs((a * 2.0) % 2 - 1), np.abs((p[:, 1] * .55) % 2 - 1)]); sh.add(p, crown.normal(p, .6), cell('mass', uv[:, 0], uv[:, 1], 2), np.column_stack([crown.shade(p) * dark, np.full(len(p), .5), np.full(len(p), .5), np.full(len(p), MASS)]), f)
-
-
-def broad(rng, level, middle, wide, high, trunk, lobes, lobe, kinds, size, counts, tilt=.55, core=.8, limbs=5, bark=BARK, flat=0., open_=False, detail=(2, 1, 1), lean=.0, low=-.55):
-    state = np.random.default_rng(rng); crown = Crown(state, middle, wide, high, lobes, lobe, flat); sh = Shape(); base = middle - high; fork = max(base * .85, .35); shift = np.array([state.normal(0, lean), 0, state.normal(0, lean)])
-    crown.mid[[0, 2]] += shift[[0, 2]]; top = crown.mid + (0, -high * .25, 0)
-    sides, k = ((8, 5), (5, 0), (3, 0), (0, 0))[level]
-    if trunk and sides: stem(sh, [(0, -.1, 0), shift * .3 + (0, fork * .55, 0), shift * .7 + (0, fork, 0), top], [trunk * 1.25, trunk, trunk * .9, trunk * .45], sides, 'bark', (.75, 0, .5, bark), .8, .15)
-    if k and trunk and limbs:
-        for c in crown.c[np.argsort(-crown.r)[1:limbs + 1]]: q = crown.mid + c * .8; stem(sh, [shift * .7 + (0, fork, 0), (shift * .7 + (0, fork, 0) + q) / 2 + (0, -.15, 0), q], [trunk * .6, trunk * .4, trunk * .18], 5, 'bark', (.6, 0, .5, bark), .8, .4)
-    if level < 2:
-        if not open_: domes(sh, crown, len(crown.r) if level == 0 else 7, *((8, 3) if level == 0 else (5, 1)), core, .6)
-        elif level == 1: domes(sh, crown, 5, 5, 1, core * .75, .6)
-        cards(sh, crown, state, counts[level], size[level], kinds, tilt, .02 if level == 0 else .06, low=low)
-        if level == 0 and open_: small = Crown(np.random.default_rng(rng), middle, wide * .7, high * .7, lobes, lobe * .8, flat); small.mid = crown.mid; cards(sh, small, state, counts[0] // 4, size[0], kinds, tilt, low=low)
-    elif level == 2: domes(sh, crown, 6, 5, 1, 1.06)
-    else: domes(sh, crown, 4, 5, 0, 1.12, 1., -.2)
+def crown(p, level):
+    """clumps of leaf cards round a dark middle, on the limbs of the plant"""
+    k, r = p.k, np.random.default_rng([p.shape, level, len(p.size)]); sh = Shape(); pictures, half, *many = LEAVES[p.kind]; top = p.quads[..., 1].max(); flower = p.kind == 'bougainvillea'
+    sway = lambda q: np.clip(.45 * np.hypot(q[..., 0], q[..., 2]) / k['wide'] + .5 * q[..., 1] / top, 0, 1)
+    for i in range(1, len(p.nodes)):
+        j = p.back[i]; thick = min(p.thick[j], p.thick[i] * 1.4)
+        if thick > (.03 if level == 0 else .1 * k['thick'] / .3): stem(sh, [p.nodes[j], p.nodes[i]], [thick, p.thick[i]], (6 if i < 3 else 4 if thick > .08 else 3) if level == 0 else 3, 'bark', (.5, 0, .5, BARK), .7)
+    corners, faces, jobs = [], [], []; share = (p.size / p.size.mean()) ** 1.5; bare = len(np.concatenate(sh.t)) if sh.t else 0; many = np.maximum(2 - level, np.round(share * min(many[level], ((2600, 400)[level] - bare - 8 * len(share)) / 2 / share.sum()))).astype(int)      # no more than so many triangles
+    for i in range(len(p.size)):
+        q = p.at[i] + OCTA * p.axes[i] * (.5 if level == 0 else .74); n = unit(OCTA + (0, .3, 0)); jobs.append(('core', i, len(corners), q)); corners += list(q); faces += list(n)
+        for c in range(many[i]):
+            d = unit(r.normal(size=3) + .55 * unit(p.at[i] - (0, k['y'] - .3 * k['high'], 0)) + (0, .35, 0)); loose = level == 0 and r.random() < .3; at = p.at[i] + d * p.axes[i] * (r.uniform(1, 1.4) if loose else r.uniform(.6, .95) if level == 0 else .66); n = unit(.8 * d + (0, .3, 0) + r.normal(0, .5 if level == 0 else .25, 3)); across = unit(np.cross(n, r.normal(size=3))); jobs.append(('card', i, len(corners), at, across, np.cross(n, across), .68 if loose else 1.)); corners.append(at); faces.append(unit(.8 * d + (0, .25, 0)))
+    sky, n = p.light(np.array(corners), np.array(faces)); sky = sky ** .6
+    for kind, i, a, q, *turn in jobs:
+        if kind == 'core': sh.add(q, n[a:a + 6], cell('mass', OCTA[:, 0] * .4 + .5, OCTA[:, 1] * .3 + OCTA[:, 2] * .15 + .5), np.column_stack([sky[a:a + 6], sway(q), np.full(6, p.pale[i]), np.full(6, MASS)]), SIDES)
+        else: old = flower and r.random() < .75; quad(sh, q, turn[0], turn[1], (half if level == 0 else half * 1.95) * p.size[i] ** .7 * r.uniform(.85, 1.2) * turn[2], n[a], pictures[r.integers(len(pictures))], (sky[a], sway(q), np.clip(p.pale[i] + r.normal(0, .08), 0, 1), DRY if old else LEAF))
     return sh
 
 
-def date_palm(rng, level, trunk=8.0, count=(46, 30, 15, 9), length=3.75, k='frond', radius=.24):
-    r = np.random.default_rng(rng); sh = Shape(); lean = r.normal(0, .25, 2); line = [(lean[0] * t * t, trunk * t, lean[1] * t * t) for t in np.linspace(0, 1, (7, 4, 2, 2)[level])]; line[0] = (0, -.1, 0)
-    if level < 3: stem(sh, line, np.linspace(radius * 1.15, radius * .95, len(line)), (9, 5, 3)[level], 'ring', (.9, 0, .5, RING), .62, .25)
-    head = np.array(line[-1]) + (0, .1, 0); n = count[level]
-    for i in range(n):
-        g = i / n; a = i * 2.399963 + r.normal(0, .12); el = math.radians(82 - 104 * g ** .82 + r.normal(0, 5)); ln = length * r.uniform(.88, 1.05) * (.78 + .3 * math.sin(math.pi * min(1, g + .2))); steps = (5, 3, 1, 1)[level]; t = np.linspace(0, 1, steps + 1); out = np.array([math.cos(a), 0, math.sin(a)])
-        # a frond rises, bends over and hangs: the angle falls along its length
-        ang = el - (1.05 + .35 * (1 - g)) * t ** 1.5; seg = ln / steps; pos = [head + out * .12]
-        for j in range(steps): e = (ang[j] + ang[j + 1]) / 2; pos.append(pos[-1] + seg * (out * math.cos(e) + np.array([0, math.sin(e), 0])))
-        pos = np.array(pos); side = np.cross(out, (0, 1, 0)); roll = r.normal(0, .22); w = .52 if level < 2 else .4; old = g > .93 and level < 2
-        if level > 1:                                             # an arm of two triangles, bent in the middle
-            low = i % 3 != 0; el = math.radians((8 if low else 48) + r.normal(0, 5)); a = 2 * math.pi * (i + r.uniform(-.2, .2)) / n; out = np.array([math.cos(a), 0, math.sin(a)]); ln = length * r.uniform(.86, 1.06); side = np.cross(out, (0, 1, 0)); m0 = head + ln * .5 * (out * math.cos(el) + np.array([0, math.sin(el), 0])); tip = m0 + ln * .5 * (out * math.cos(el - .75) + np.array([0, math.sin(el - .75), 0])); wd = (.36, .46)[level - 2]
-            p = np.array([head - side * .06, m0 - side * wd + (0, .06, 0), tip, m0 + side * wd + (0, .06, 0)]); sh.add(p, unit(np.array([out * -.1 + (0, 1, 0), -side * .35 + (0, 1, 0), out * .55 + (0, .7, 0), side * .35 + (0, 1, 0)])), cell('mass', [.5, .1, .5, .9], [0, .5, 1, .5]), np.column_stack([[.3, .8, .95, .8], [.1, .5, 1, .5], np.full(4, np.clip(r.normal(.5, .2), 0, 1)), np.full(4, MASS)]), [[0, 1, 2], [0, 2, 3]]); continue
-        for q, v in ((-1, 0.), (1, 1.)):
-            tan = unit(np.gradient(pos, axis=0)); up = unit(np.cross(side, tan)); up = up * np.sign(up[:, 1:2] + 1e-6); wing = side * q * math.cos(.5 + q * roll) + up * math.sin(.5 + q * roll); wide = w * (1. if level < 2 else np.array([.35, 1.])[:, None][:len(pos)]); edge = pos + wing * wide * (np.ones(len(pos)) if level < 2 else np.array([.5, .55]))[:, None]
-            p = np.concatenate([pos, edge]); nn = unit(unit(p - head - (0, -1.4, 0)) * .55 + np.concatenate([up, up]) * .6 + np.concatenate([wing, wing]) * .0); u = np.r_[t, t] * .985 + .01; uv = cell(k, u, np.r_[np.full(len(t), .5), np.full(len(t), v)], 2)
-            sh_ = np.clip(.42 + .6 * np.r_[t, t] ** .6 - .25 * (g > .6), .25, 1) * (.75 + .25 * math.sin(el)); c = np.column_stack([sh_, np.r_[t, t] ** 1.4, np.full(len(p), np.clip(r.normal(.5, .16) - .12 * g, 0, 1)), np.full(len(p), DRY if old else LEAF)]); m = len(t)
-            tri = [[j, j + 1, m + j + 1] for j in range(m - 1)] + [[j, m + j + 1, m + j] for j in range(m - 1)]; sh.add(p, nn, uv, c, tri)
-    if level < 2:
-        for i in range(5 if level == 0 else 3): a = i * 2.1 + r.random(); q = head + (math.cos(a) * .55, -.62 + r.normal(0, .08), math.sin(a) * .55); s = .3; u = np.array([-math.sin(a), 0, math.cos(a)]); p = [q - u * s + (0, .35, 0), q + u * s + (0, .35, 0), q + u * s - (0, .35, 0), q - u * s - (0, .35, 0)]; sh.add(p, [(math.cos(a), .5, math.sin(a))] * 4, cell('dates', [0, 1, 1, 0], [0, 0, 1, 1], 1), (.6, .2, .95, DRY), [[0, 1, 2], [0, 2, 3]])
-    return sh
-
-
-def washington_palm(rng, level, trunk=11.6):
-    r = np.random.default_rng(rng); sh = Shape(); lean = r.normal(0, .35, 2); line = [(lean[0] * t * t, trunk * t, lean[1] * t * t) for t in np.linspace(0, 1, (7, 4, 2, 2)[level])]; line[0] = (0, -.1, 0)
-    if level < 3: stem(sh, line, np.linspace(.3, .15, len(line)), (8, 5, 3)[level], 'ring', (.95, 0, .7, BARK), .5, .4)
-    head = np.array(line[-1]) + (0, .15, 0); n = (42, 26, 13, 7)[level]; dead = (14, 8, 0, 0)[level]
-    for i in range(n + dead):
-        dry = i >= n; g = (i - n) / max(dead, 1) if dry else i / n; a = i * 2.399963 + r.normal(0, .15); el = math.radians(-62 - 14 * g if dry else 84 - 118 * g ** .9 + r.normal(0, 6)); out = np.array([math.cos(a), 0, math.sin(a)]); dirn = out * math.cos(el) + np.array([0, math.sin(el), 0]); stalk = .85 * r.uniform(.85, 1.1) * (.6 if dry else 1); size = 1.06 * r.uniform(.9, 1.1); side = np.cross(out, (0, 1, 0)); up = np.cross(side, dirn); up *= np.sign(up[1] + 1e-6)
-        at = head + dirn * stalk; drop = np.array([0, -.3 if not dry else -.05, 0]); fold = .2; ends = [at - dirn * .22, at + dirn * size * .5, at + dirn * size + drop]
-        if level < 2:
-            p = np.array([ends[0] - side * size * .56 + up * fold * .3, ends[0], ends[0] + side * size * .56 + up * fold * .3, ends[2] - side * size * .5 + drop * .5, ends[2], ends[2] + side * size * .5 + drop * .5]); uv = cell('fan', [0, .5, 1, 0, .5, 1], [1, 1, 1, .03, .03, .03], 2); t = [[0, 1, 4], [0, 4, 3], [1, 2, 5], [1, 5, 4]]; w = np.array([.3, .2, .3, 1, .8, 1])
-            if level == 0: b = side * .02; p2 = np.array([head - b, head + b, at + b, at - b]); sh.add(p2, [up] * 4, cell('bark', [.4, .5, .5, .4], [0, 0, 1, 1]), (.7, .2, .6, BARK), [[0, 1, 2], [0, 2, 3]])
+def palm(p, level):
+    """the fronds of the plant, each one a strip with a picture of its leaflets, or a folded fan"""
+    r = np.random.default_rng([p.shape, level, 5]); sh = Shape(); date = p.kind == 'date_palm'; t = np.linspace(0, 1, 9); steps = np.linspace(0, 1, (7, 4)[level]); stem(sh, np.column_stack([np.interp(steps, t, p.trunk[:, i]) for i in range(3)]), np.interp(steps, t, p.radii), (9, 5)[level], 'ring', (.62, 0, .55, RING if date else BARK), .62 if date else .5, .3)
+    fronds = p.fronds if level == 0 else [f for i, f in enumerate(p.fronds) if i % 8 not in (2, 5, 7)]
+    for line, side, turn, old in fronds:
+        if date:
+            m = (6, 4)[level]; u = np.linspace(0, 1, m); pos = np.column_stack([np.interp(u, np.linspace(0, 1, len(line)), line[:, i]) for i in range(3)]); tan = unit(np.gradient(pos, axis=0)); up = unit(np.cross(side, tan)); up *= np.sign(up[:, 1:2] + 1e-6); wide = .5 if level == 0 else .6
+            for q, v in ((-1, 0.), (1, 1.)):
+                wing = side * q * math.cos(.5 + q * turn) + up * math.sin(.5 + q * turn); z = np.concatenate([pos, pos + wing * wide]); sky, n = p.light(z, np.concatenate([up, unit(up + .35 * wing)]))
+                sh.add(z, n, cell('frond', np.r_[u, u] * .985 + .01, np.r_[np.full(m, .5), np.full(m, v)], 2), np.column_stack([sky ** .6, .4 + .6 * np.r_[u, u] ** 1.4, np.full(2 * m, .5 - .12 * old), np.full(2 * m, DRY if old > .92 else LEAF)]), [[j, j + 1, m + j + 1] for j in range(m - 1)] + [[j, m + j + 1, m + j] for j in range(m - 1)])
         else:
-            low = i % 3 != 0; el = math.radians((2 if low else 50) + r.normal(0, 6)); a = 2 * math.pi * (i + r.uniform(-.2, .2)) / n; out = np.array([math.cos(a), 0, math.sin(a)]); dirn = out * math.cos(el) + np.array([0, math.sin(el), 0]); side = np.cross(out, (0, 1, 0)); up = np.cross(side, dirn); up *= np.sign(up[1] + 1e-6); wd = (.44, .56)[level - 2]
-            p = np.array([head + dirn * .1, head + dirn * 1.35 - side * wd, head + dirn * 2.05 - (0, .3, 0), head + dirn * 1.35 + side * wd]); uv = cell('mass', [.5, .1, .5, .9], [0, .5, 1, .5]); t = [[0, 1, 2], [0, 2, 3]]; w = np.array([.2, .8, 1, .8])
-        m = len(p); shade = np.clip((.55 if not dry else .4) + .45 * np.linspace(0, 1, m) * (1 if not dry else .5) - .2 * (g > .65), .2, 1); sh.add(p, unit(unit(p - head - (0, -.9, 0)) * .6 + up * .55), uv, np.column_stack([shade, w, np.full(m, np.clip(r.normal(.5, .15), 0, 1)), np.full(m, DRY if dry else LEAF if level < 2 else MASS)]), t)
+            head, at, tip = line; d = unit(tip - at); size = np.linalg.norm(tip - at); dry = old >= 1; drop = np.array([0, -.05 if dry else -.3, 0]); a = at - d * .22; z = np.array([a - side * size * .56 + turn * .06, a, a + side * size * .56 + turn * .06, tip - side * size * .5 + drop * 1.5, tip + drop, tip + side * size * .5 + drop * 1.5]); sky, n = p.light(z, np.tile(unit(turn + .3 * d), (6, 1)))
+            sh.add(z, n, cell('fan', [0, .5, 1, 0, .5, 1], [1, 1, 1, .03, .03, .03], 2), np.column_stack([sky ** .6, [.5, .4, .5, 1, .9, 1], np.full(6, .5 - .16 * (old % 1)), np.full(6, DRY if dry else LEAF)]), [[0, 1, 4], [0, 4, 3], [1, 2, 5], [1, 5, 4]])
+            if level == 0: b = side * .02; sh.add([head - b, head + b, at + b, at - b], turn, cell('bark', [.4, .5, .5, .4], [0, 0, 1, 1]), (.6, .3, .6, BARK), [[0, 1, 2], [0, 2, 3]])
+    if date:
+        for i in range((5, 3)[level]): a = i * 2.1 + r.random(); q = p.head + (math.cos(a) * .5, -.55 + r.normal(0, .08), math.sin(a) * .5); quad(sh, q, np.array([-math.sin(a), 0, math.cos(a)]), np.array([0, -1., 0]), .32, unit((math.cos(a), .5, math.sin(a))), 'dates', (.6, .3, .9, DRY))
     return sh
 
 
-def cypress(rng, level):
-    """a flame: narrow, full to the ground, with ragged tips"""
-    r = np.random.default_rng(rng); sh = Shape(); crown = Crown(r, 5.6, .95, 5.0, 3, .5); y = np.linspace(-4.6, 4.7, 15); w = .95 * np.sin(np.pi * np.clip((y + 5.6) / 11.2, 0, 1)) ** .7 * np.where(y > 2, np.clip((5.6 - y) / 3.6, .16, 1) ** .7, 1)
-    crown.c = np.column_stack([r.normal(0, .1, 15), y, r.normal(0, .1, 15)]); crown.r = np.maximum(w * r.uniform(.78, 1.08, 15), .16); crown.tone = np.clip(r.normal(.45, .15, 15), .1, .9); top = 5.6 + 4.9
-    if level < 3: stem(sh, [(0, -.1, 0), (0, 1.2, 0)], [.17, .14], (7, 4, 3)[level], 'bark', (.6, 0, .5, BARK))
-    ring = (9, 6, 5, 4)[level]; ys = np.linspace(.35, top, (12, 7, 5, 3)[level]); rad = np.array([crown.reach_at(v) for v in ys]) * (.8 if level < 2 else 1.02); rad[-1] = .03; a = np.arange(ring + 1) * 2 * math.pi / ring; k = r.uniform(.8, 1.16, (len(ys), ring + 1)); k[:, -1] = k[:, 0]
-    p = np.stack([rad[:, None] * k * np.cos(a), np.tile(ys[:, None], (1, ring + 1)), rad[:, None] * k * np.sin(a)], 2); n = np.stack([np.tile(np.cos(a), (len(ys), 1)), np.tile(.25 + .5 * np.linspace(0, 1, len(ys))[:, None] ** 3, (1, ring + 1)), np.tile(np.sin(a), (len(ys), 1))], 2); v = ring + 1
-    shade = np.clip(.3 + .6 * ys / top, 0, 1)[:, None] * r.uniform(.75, 1.1, (len(ys), v)) * (.55 if level < 2 else 1); sh.add(p.reshape(-1, 3), n.reshape(-1, 3), cell('mass', np.tile(np.abs((a / 6.283 * 4) % 2 - 1), (len(ys), 1)).reshape(-1), np.tile(np.abs((ys * .6) % 2 - 1)[:, None], (1, v)).reshape(-1), 2), np.column_stack([shade.reshape(-1), np.tile((ys / top * .8)[:, None], (1, v)).reshape(-1), r.uniform(.25, .75, len(ys) * v), np.full(len(ys) * v, MASS)]), [t for i in range(len(ys) - 1) for j in range(ring) for t in ([i * v + j, (i + 1) * v + j, (i + 1) * v + j + 1], [i * v + j, (i + 1) * v + j + 1, i * v + j + 1])])
-    if level < 2:                                                 # tufts that point upwards
-        for i in range((760, 110)[level]):
-            h = .3 + (top - .3) * (i + r.random()) / (760, 110)[level]; a = i * 2.399963; out = np.array([math.cos(a), 0, math.sin(a)]); q = out * crown.reach_at(h) * r.uniform(.72, 1.0) + (0, h, 0); s = (.5, 1.05)[level] * r.uniform(.75, 1.2) / 2 * (.65 if h > 9 else 1); up = unit(np.array([0, 1., 0]) + out * r.uniform(.1, .55)); e = np.cross(up, out + r.normal(0, .3, 3)); e = unit(e); z = np.array([q - e * s * .8 - up * s, q + e * s * .8 - up * s, q + e * s * .8 + up * s, q - e * s * .8 + up * s])
-            sh.add(z, np.tile(unit(out + (0, .35, 0) + r.normal(0, .15, 3)), (4, 1)), cell('cypress0', [0, 1, 1, 0], [0, 0, 1, 1]), np.column_stack([np.clip([.3, .3, .95, .95], 0, 1) * (.6 + .4 * h / top), np.full(4, h / top), np.full(4, np.clip(r.normal(.5, .2), 0, 1)), np.full(4, LEAF)]), [[0, 1, 2], [0, 2, 3]])
-    return sh
-
-
-def bush(rng, level):
-    """several stems close together, no trunk"""
-    r = np.random.default_rng(rng); sh = Shape(); crown = Crown(r, .62, .9, .66, 8, .4)
-    if level < 2: domes(sh, crown, (9, 5)[level], (7, 5)[level], (2, 0)[level], .84, .6, -.6); cards(sh, crown, r, (300, 46)[level], (.34, .62)[level], ['bush0'], .5, low=-.4)
-    else: domes(sh, crown, (4, 2)[level - 2], (5, 4)[level - 2], 0, 1.1, 1., -.5)
-    return sh
-
-
-def hedge(rng, level):
-    """cut flat: a block of leaves, 1.8 m long"""
-    r = np.random.default_rng(rng); sh = Shape(); half = np.array([.42, .62, .92]); n = (330, 60, 0, 0)[level]; size = (.34, .72)[min(level, 1)]
-    faces = [((0, 1, 0), half[0] * half[2] * 1.5), ((1, 0, 0), half[1] * half[2]), ((-1, 0, 0), half[1] * half[2]), ((0, 0, 1), half[0] * half[1]), ((0, 0, -1), half[0] * half[1])]; total = sum(a for _, a in faces); k = .93 if level < 2 else 1.
+def hedge(p, level):
+    """a block of leaves with loose ones all over it"""
+    r = np.random.default_rng(level); sh = Shape(); half = np.array(p.k['half']); n, size = (330, 60)[level], (.17, .36)[level]; faces = [((0, 1, 0), half[0] * half[2] * 1.5), ((1, 0, 0), half[1] * half[2]), ((-1, 0, 0), half[1] * half[2]), ((0, 0, 1), half[0] * half[1]), ((0, 0, -1), half[0] * half[1])]; total = sum(a for _, a in faces)
     for d, a in faces:
-        d = np.array(d, float); u = np.array([0, 0, 1.]) if abs(d[2]) < .5 else np.array([1., 0, 0]); w = np.cross(d, u); c = np.array([0, .64, 0]) + d * half * k; p = [c - u * (half * np.abs(u)).sum() * k - w * (half * np.abs(w)).sum() * k, c + u * (half * np.abs(u)).sum() * k - w * (half * np.abs(w)).sum() * k, c + u * (half * np.abs(u)).sum() * k + w * (half * np.abs(w)).sum() * k, c - u * (half * np.abs(u)).sum() * k + w * (half * np.abs(w)).sum() * k]
-        y = np.array(p)[:, 1]; sh.add(p, unit(np.array(p) - (0, .5, 0)) * .4 + d * .8, cell('mass', [0, 1, 1, 0], [0, 0, 1, 1], 2), np.column_stack([np.clip(.35 + .55 * y / 1.26, 0, 1) * (.6 if level < 2 else 1), np.full(4, .2), np.full(4, .5), np.full(4, MASS)]), [[0, 1, 2], [0, 2, 3]] if np.dot(np.cross(np.subtract(p[1], p[0]), np.subtract(p[2], p[0])), d) > 0 else [[0, 2, 1], [0, 3, 2]])
+        d = np.array(d, float); u = np.array([0, 0, 1.]) if abs(d[2]) < .5 else np.array([1., 0, 0]); w = np.cross(d, u); c = np.array([0, .64, 0]) + d * half * .93; hu, hw = (half * np.abs(u)).sum(), (half * np.abs(w)).sum(); z = np.array([c - u * hu * .93 - w * hw * .93, c + u * hu * .93 - w * hw * .93, c + u * hu * .93 + w * hw * .93, c - u * hu * .93 + w * hw * .93]); sky, m = p.light(z, np.tile(d, (4, 1)))
+        sh.add(z, m, cell('mass', [0, 1, 1, 0], [0, 0, 1, 1], 2), np.column_stack([sky ** .6 * .8, np.full(4, .2), np.full(4, .5), np.full(4, MASS)]), [[0, 1, 2], [0, 2, 3]] if np.dot(np.cross(z[1] - z[0], z[2] - z[0]), d) > 0 else [[0, 2, 1], [0, 3, 2]])
         for _ in range(int(n * a / total)):
-            q = c + u * r.uniform(-1, 1) * (half * np.abs(u)).sum() + w * r.uniform(-1, 1) * (half * np.abs(w)).sum() + d * r.uniform(-.02, .05); q[1] = max(q[1], .12); t = unit(d + r.normal(0, .35, 3)); e = unit(np.cross(t, r.normal(size=3))); f = np.cross(t, e); s = size * r.uniform(.8, 1.2) / 2; z = np.array([q - e * s - f * s, q + e * s - f * s, q + e * s + f * s, q - e * s + f * s])
-            sh.add(z, unit(d * .9 + unit(z - (0, .5, 0)) * .4 + t * .2), cell('bush0', [0, 1, 1, 0], [0, 0, 1, 1]), np.column_stack([np.clip(.45 + .5 * z[:, 1] / 1.26, .3, 1), np.full(4, .5), np.full(4, np.clip(r.normal(.5, .2), 0, 1)), np.full(4, LEAF)]), [[0, 1, 2], [0, 2, 3]])
+            q = c + u * r.uniform(-1, 1) * hu + w * r.uniform(-1, 1) * hw + d * r.uniform(-.02, .05); q[1] = max(q[1], .12); m = unit(d + r.normal(0, .35, 3)); e = unit(np.cross(m, r.normal(size=3))); sky, m = p.light(q[None], unit(d + (0, .3, 0))[None]); quad(sh, q, e, np.cross(unit(d), e), size * r.uniform(.8, 1.2), m[0], 'bush0', (sky[0] ** .6, .4, np.clip(r.normal(.5, .15), 0, 1), LEAF))
     return sh
-
-
-SPECIES = {
-    'date_palm': lambda s, l: date_palm(100 + s, l, trunk=8.0 + .5 * s, length=3.75 - .15 * s),
-    'washington_palm': lambda s, l: washington_palm(200 + s, l, trunk=11.6 + .7 * s),
-    'ficus': lambda s, l: broad(300 + s, l, 5.2, 3.75, 2.9, .3, 12, 1.45, ['ficus0', 'ficus1'], (.76, 1.5), (960, 112), tilt=.5, core=.84, lean=.12),
-    'broadleaf': lambda s, l: broad(400 + s, l, 5.0, 3.35, 2.7, .2, 10, 1.15, ['broad0', 'broad1'], (.84, 1.5), (780, 108), tilt=.5, core=.8, open_=True, lean=.2),
-    'cypress': lambda s, l: cypress(500 + s, l),
-    'olive': lambda s, l: broad(600 + s, l, 3.3, 2.4, 1.8, .2, 11, .85, ['olive0', 'olive1'], (.64, 1.2), (720, 100), tilt=.6, core=.8, open_=True, lean=.15),
-    'bush': lambda s, l: bush(700 + s, l),
-    'hedge': lambda s, l: hedge(800 + s, l),
-}
 
 
 def grow():
+    """both meshes of every shape, and the plants themselves for the pictures from far"""
     out = {}
-    for name, f in SPECIES.items():
-        for shape in range(2):
-            for level in range(2):
-                p, n, uv, c, t = made = f(shape, level).arrays(); assert np.isfinite(p).all() and uv.min() >= 0 and uv.max() <= 1, name; out.update({f'{name}_{shape}_{level}/{i}': a for i, a in enumerate(made)}); print(f'{name} {shape} {level}: {len(t)} triangles, size', np.round(p.max(0) - p.min(0), 1).tolist())
+    for kind, shape in SHAPES:
+        p = plant(kind, shape); build = palm if 'palm' in kind else hedge if kind == 'hedge' else crown; counts = []
+        for level in range(2): made = build(p, level).arrays(); counts.append(len(made[4])); assert np.isfinite(made[0]).all() and made[2].min() >= 0 and made[2].max() <= 1, kind; out.update({f'{kind}_{shape}_{level}/{i}': a for i, a in enumerate(made)})
+        print(f'{kind} {shape}: {counts[0]} and {counts[1]} triangles, {len(p.quads)} leaves, size', np.round(np.ptp(p.quads.reshape(-1, 3), 0), 1).tolist(), flush=True)
     os.makedirs(CACHE, exist_ok=True); np.savez(f'{CACHE}/trees.npz', **out)
 
 

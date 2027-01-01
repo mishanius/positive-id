@@ -29,6 +29,7 @@ import survey
 import things
 import walks
 from geo import BELT, CLOSE, HALF, HERE, NEAR, ORIGIN, REACH, RING, ROUND, heading, polygons, union
+from places import NAMES, OWN, READY, landmarks
 
 MOST_CARS = 1900     # places for parked cars in the square; more stand around it
 OUT = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else HERE.parent.parent / 'public' / 'world'
@@ -87,28 +88,32 @@ def main() -> None:
     # bays that may hold a car, the ones that are filled first at the beginning
     way = union([l.line for l in cars])
     shapely.prepare(way)
-    bays = [b for b in plan.bays + plan.rows if abs(b.x) < HALF + 30 and abs(b.y) < HALF + 30 and way.distance(b.rect) > 0.9]
+    buses = parking.for_buses(survey.buses(), union([plan.lots, plan.asphalt, plan.strips, belt.lots, belt.asphalt, belt.strips]), way, union([plan.walls, belt.walls]))
+    taken = union([b.rect.buffer(0.3) for b in buses])
+    bays = [b for b in plan.bays + plan.rows if not taken.intersects(b.rect) and abs(b.x) < HALF + 30 and abs(b.y) < HALF + 30 and way.distance(b.rect) > 0.9]
     areas = []
     for kind, shape in (('park', plan.park), ('plaza', plan.plaza), ('beach', plan.beach), ('playground', plan.playground),
                         ('court', plan.court), ('schoolyard', plan.school), ('parking', plan.lots), ('market', plan.market)):
         for p in polygons(shape.intersection(CLOSE)):
             if p.area > 30:
-                areas.append({'kind': kind, 'p': flat(p.exterior.simplify(0.4).coords[:-1], 1)})
+                colour = survey.court(p.centroid.x, p.centroid.y) if kind == 'court' else None
+                areas.append({'kind': kind, 'p': flat(p.exterior.simplify(0.4).coords[:-1], 1), **({'colour': colour} if colour else {})})
     city = {
         'origin': {'lat': ORIGIN[0], 'lon': ORIGIN[1]},
         'half': HALF, 'reach': REACH,
         'buildings': [{'p': flat(list(h.p.exterior.coords)[:-1], 2 if h.near else 1), 'h': round(h.h, 2 if h.near else 1), 'floors': h.floors, 'kind': h.kind,
-                       'colour': h.colour, 'roof': h.roof, 'seed': round(h.seed, 4 if h.near else 2), 'near': bool(h.near)} for h in houses],
-        'trees': [[round(x, 2), round(-y, 2), k, s, r] for x, y, k, s, r in green.trees]
-        + [[round(x, 1), round(-y, 1), k, s, r] for x, y, k, s, r in wood.trees], 'species': things.SPECIES,
+                       'colour': h.colour, 'roof': h.roof, 'seed': round(h.seed, 4 if h.near else 2), 'near': bool(h.near), **({'own': True} if OWN.get(i) in READY else {})} for i, h in enumerate(houses)],
+        'trees': [[round(x, 2), round(-y, 2), *more] for x, y, *more in green.trees]
+        + [[round(x, 1), round(-y, 1), *more] for x, y, *more in wood.trees], 'species': things.SPECIES,
         'props': [[n, x, round(-y, 2), h] for n, x, y, h in green.props]
-        + [['street_lamp', round(x, 1), round(-y, 1), round(heading(*d), 2)] for x, y, d in outer.lamps(belt)],
+        + [['street_lamp', round(x, 1), round(-y, 1), round(heading(*d), 2)] for x, y, d in outer.lamps(belt)] + landmarks(),
         'parking': [[round(b.x, 2), round(-b.y, 2), round(heading(b.dx, b.dy), 3), k] for k, b in parking.by_importance(bays, MOST_CARS)]
-        + [[round(b.x, 1), round(-b.y, 1), round(heading(b.dx, b.dy), 2), k] for k, b in belt.cars(way)],
+        + [[round(b.x, 1), round(-b.y, 1), round(heading(b.dx, b.dy), 2), k] for k, b in belt.cars(way, taken)]
+        + [[round(b.x, 1), round(-b.y, 1), round(heading(b.dx, b.dy), 2), 10] for b in buses],
         'lanes': [{'p': flat(l.pts), 'width': l.width, 'speed': round(l.speed, 1), 'next': [n.id for n in l.next], 'kind': l.kind,
                    **({'yield': [g.id for g in l.gives]} if l.gives else {})} for l in cars],
         'walks': {'nodes': [[round(x, 2), round(-y, 2)] for x, y in people.nodes], 'edges': [list(e) for e in people.edges]},
-        'areas': areas,
+        'areas': areas, 'names': [list(n) for n in NAMES],
         'entrances': [[x, round(-y, 2), round(heading(dx, dy), 3), i] for x, y, dx, dy, i in people.doors],
         'curbs': curbs, 'marks': painted, 'ground': table,
     }

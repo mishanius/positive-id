@@ -48,7 +48,7 @@ def draw(city, blob, cx=0.0, cz=0.0, half=None, size=4000, show=('buildings', 'k
             d.polygon([(X(q[0]), Z(q[2])) for q in tri], fill=LAYER[e['layer']])
     line = max(1, round(0.12 * k))
     if 'parking' in show:
-        for x, z, h in city['parking']:
+        for x, z, h, *_ in city['parking']:
             f, s = (math.sin(h), math.cos(h)), (math.cos(h), -math.sin(h))
             d.polygon([(X(x + f[0] * a + s[0] * b), Z(z + f[1] * a + s[1] * b)) for a, b in ((2.1, 0), (1.2, .85), (-2.1, .85), (-2.1, -.85), (1.2, -.85))], fill=(170, 176, 190))
     if 'marks' in show:

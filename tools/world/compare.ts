@@ -60,6 +60,7 @@ assert.ok(before === after, 'the ring has moved something of the centre')
 // houses and doors to the last digit: the face of a house is drawn with dice thrown from its corners and its seed, at home and in the page
 same(city.buildings, map.buildings, 0, 'buildings')
 same(city.entrances, map.entrances, 0, 'entrances')
+same(city.trees.map((t) => t[5]), map.trees.map((t) => t[5]), 0, 'colour of the trees')
 for (const [k, n] of [['trees', 2], ['parking', 2], ['props', 3]] as const) same(city[k].map((q) => q.slice(0, n)), map[k].map((q) => q.slice(0, n)), 0, `places of ${k}`)
 same(turned(city.trees, 4, turned(map.trees, 4)), turned(map.trees, 4), 0.0501, 'trees')
 same(turned(city.props, 3, turned(map.props, 3)), turned(map.props, 3), 0.0176, 'props')
@@ -67,6 +68,7 @@ same(turned(city.parking, 2, turned(map.parking, 2)), turned(map.parking, 2), 0.
 same(city.lanes, map.lanes, 0, 'lanes')
 same(city.walks, map.walks, 0, 'walks')
 same(city.areas, map.areas, 0, 'areas')
+same(city.names, map.names, 0, 'names')
 same([city.origin, city.half, city.species], [map.origin, map.half, map.species], 0, 'head')
 console.log(`all numbers agree: ${city.buildings.length} houses, ${city.trees.length} trees, ${city.lanes.length} lanes, ${city.walks.nodes.length} walk nodes`)
 

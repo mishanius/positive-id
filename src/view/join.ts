@@ -28,7 +28,8 @@ void main() {
   { float zz = z - uLens.z; vec2 s = vec2(textureSize(tShade, 0)), q = uvAt * s - .5, f = fract(q); ivec2 b = ivec2(floor(q)), top = ivec2(s) - 1; float v = 0., w = 0.;
     for (int i = 0; i < 4; i++) { ivec2 e = ivec2(i & 1, i >> 1); vec2 h = texelFetch(tShade, clamp(b + e, ivec2(0), top), 0).rg; float k = (e.x == 1 ? f.x : 1. - f.x) * (e.y == 1 ? f.y : 1. - f.y) * (.001 + clamp(1.5 - abs(h.g - zz) / uSame, 0., 1.)) + 1e-5; v += h.r * k; w += k; }
     // light that is thrown on from wall to wall keeps corners from going black
-    v /= w; v = max(v, ((.24 * v - .7) * v + 1.46) * v); c.rgb *= mix(mix(1., v, uStrength), 1., clamp(c.a, 0., 1.)); }
+    // a touch of it lies on sunlit ground too: that is what makes walls, cars and trees stand on it
+    v /= w; v = max(v, ((.24 * v - .7) * v + 1.46) * v); v = mix(1., pow(v, 1.5), uStrength); c.rgb *= mix(v, .65 + .35 * v, clamp(c.a, 0., 1.)); }
 #endif
 #ifdef BLASTS
   vec2 at = uvAt * 2. - 1.; vec3 P = uEye + z * (uAhead + at.x * uRight + at.y * uUp);

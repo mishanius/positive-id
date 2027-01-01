@@ -129,6 +129,15 @@ export class Pages {
     return out.sort((a, b) => a.d - b.d)
   }
 
+  /** for tests: a square of ground from straight above, as the pages show it (colour without light) */
+  plan(r: THREE.WebGLRenderer, x: number, z: number, half: number, px: number): THREE.WebGLRenderTarget {
+    const to = new THREE.WebGLRenderTarget<THREE.Texture>(px, px, { depthBuffer: false }), e = this.eye, before = r.getRenderTarget(), clear = r.autoClear
+    to.texture.colorSpace = THREE.SRGBColorSpace
+    e.left = -half; e.right = half; e.top = half; e.bottom = -half; e.position.set(x, 100, z); e.updateProjectionMatrix(); e.updateMatrixWorld()
+    r.autoClear = false; r.setRenderTarget(to); this.draw(r, e, true); r.setRenderTarget(before); r.autoClear = clear
+    return to
+  }
+
   /** the small picture of everything, from a file */
   setOver(t: THREE.Texture): void { this.over.value.dispose(); this.over.value = t }
   /** or painted here, by a computer; also by the tool that makes the file. The last of four steps puts it in place. */

@@ -1,6 +1,7 @@
 /** The two cameras under the drone: what happens between the light (or the heat) that arrives and the picture on the operator's screen. */
 import * as THREE from 'three'
 import { Pass, target, type Target } from './pass.ts'
+import { shared } from './surface.ts'
 
 const smallShader = /* glsl */ `
 uniform sampler2D tIn; uniform float uLog; uniform vec2 uRange;
@@ -71,7 +72,7 @@ void main() {
 }`
 
 const dayShader = SHIMMER + /* glsl */ `
-uniform sampler2D tIn, tGlow, tLocal; uniform vec3 uWhite; uniform float uBite, uExposure, uSoft, uSharp, uTime, uNoise, uGlow, uColour, uBlack, uVeil, uLocal;
+uniform sampler2D tIn, tGlow, tLocal; uniform vec3 uWhite, uVeil; uniform float uBite, uExposure, uSoft, uSharp, uTime, uNoise, uGlow, uColour, uBlack, uLocal; uniform vec4 uGlare; uniform vec2 uSide;
 float hash(vec3 p) { p = fract(p * vec3(.1031, .1030, .0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
 /* straight for most of the range, like video; only the last part of the highlights bends over, and very bright things lose their colour */
 vec3 curve(vec3 c) {
@@ -89,19 +90,22 @@ float around(vec2 uv) {
   return (g0.y * (g0.x * texture(tLocal, h0).b + g1.x * texture(tLocal, vec2(h1.x, h0.y)).b) + g1.y * (g0.x * texture(tLocal, vec2(h0.x, h1.y)).b + g1.x * texture(tLocal, h1).b)) * 28. - 20.;
 }
 void main() {
-  vec2 size = vec2(textureSize(tIn, 0)), px = 1. / size, at = shimmer(uvAt, size); vec3 a = texture(tIn, at).rgb, b = vec3(0.), d = vec3(0.);
-  for (int i = 0; i < 4; i++) { vec2 q = vec2(i & 1, i >> 1) * 2. - 1.; b += texture(tIn, at + q * px * .85).rgb; d += texture(tIn, at + vec2((i & 1) == 0 ? q.y : 0., (i & 1) == 0 ? 0. : q.y) * px * 2.1).rgb; }
+  vec2 size = vec2(textureSize(tIn, 0)), px = 1. / size, at = shimmer(uvAt, size), v = uvAt - .5; float corner = dot(v, v) * 2.; corner *= corner; // 1 in the corners: no lens is as sharp there as in the middle
+  vec3 a = texture(tIn, at).rgb, b = vec3(0.), d = vec3(0.);
+  for (int i = 0; i < 4; i++) { vec2 q = vec2(i & 1, i >> 1) * 2. - 1.; b += texture(tIn, at + q * px * (.85 + corner)).rgb; d += texture(tIn, at + vec2((i & 1) == 0 ? q.y : 0., (i & 1) == 0 ? 0. : q.y) * px * 2.1).rgb; }
   b *= .25; d *= .25;
   a = max(a - uVeil, 0.); b = max(b - uVeil, 0.); d = max(d - uVeil, 0.);
   // the electronics lift what differs from its surroundings, so that walls in sun and shade stand apart even through two kilometres of air
-  float own = log2(max(dot((b + d) * .5, vec3(.2126, .7152, .0722)), 1e-7)), lift = exp2(clamp(own - log2(max(exp2(around(uvAt)) - uVeil, 1e-7)), -2.2, 1.6) * uLocal);
+  float own = log2(max(dot((b + d) * .5, vec3(.2126, .7152, .0722)), 1e-7)), lift = exp2(clamp(own - log2(max(exp2(around(uvAt)) - dot(uVeil, vec3(.2126, .7152, .0722)), 1e-7)), -2.2, 1.6) * uLocal);
   vec3 k = uExposure * uWhite * lift, glow = texture(tGlow, uvAt).rgb * uGlow;
-  vec3 soft = mix(a, b, uSoft), c = curve((soft + glow) * k), wide = curve(((b + d) * .5 + glow) * k);
+  // light of the sun that strays about in the lens: a warm breath over the side of the picture that looks towards it
+  glow += uGlare.rgb * uGlare.a * max(.5 + dot(v, uSide), 0.);
+  vec3 soft = mix(a, b, mix(uSoft, 1., corner)), c = curve((soft + glow) * k), wide = curve(((b + d) * .5 + glow) * k);
   float edge = dot(c - wide, vec3(.299, .587, .114));
   // a video signal carries colour more coarsely than brightness
   c += ((wide - dot(wide, vec3(.299, .587, .114))) - (c - dot(c, vec3(.299, .587, .114)))) * .65;
   c += clamp(edge * uSharp, -.12, .12);
-  vec2 v = uvAt - .5; c *= 1. - .16 * dot(v, v);
+  c *= 1. - .16 * dot(v, v);
   // grain of the sensor: more in the dark parts when the gain is up, with a little colour
   vec2 g = floor(gl_FragCoord.xy); float t = fract(uTime * 7.13) * 91.7, l = dot(c, vec3(.3, .6, .1));
   float n = hash(vec3(g, t)) + hash(vec3(g + 17.3, t)) + .5 * (hash(vec3(g + vec2(1., 0.), t)) + hash(vec3(g + vec2(0., 1.), t))) - 1.5;
@@ -117,10 +121,10 @@ export class DayCamera {
   private readonly down = new Pass('down', downShader, { tIn: { value: null } })
   private readonly up = new Pass('up', upShader, { tIn: { value: null } }, { blending: THREE.AdditiveBlending, transparent: true })
   private readonly out = new Pass('day', dayShader, {
-    tIn: { value: null }, tGlow: { value: null }, uWhite: { value: new THREE.Vector3(1, 1, 1) }, uBite: { value: 0.36 }, uExposure: { value: 1 }, uSoft: { value: 0.62 }, uSharp: { value: 1.1 }, uVeil: { value: 0 }, uTime: { value: 0 },
-    uNoise: { value: 0.012 }, uGlow: { value: 0.05 }, uColour: { value: 1.12 }, uBlack: { value: 0.012 }, uShimmer: { value: 0 }, uClock: { value: 0 }, tLocal: { value: null }, uLocal: { value: 0.2 },
+    tIn: { value: null }, tGlow: { value: null }, uWhite: { value: new THREE.Vector3(1, 1, 1) }, uBite: { value: 0.36 }, uExposure: { value: 1 }, uSoft: { value: 0.62 }, uSharp: { value: 1.1 }, uVeil: { value: new THREE.Vector3() }, uTime: { value: 0 },
+    uNoise: { value: 0.012 }, uGlow: { value: 0.05 }, uColour: { value: 1.12 }, uBlack: { value: 0.012 }, uShimmer: { value: 0 }, uClock: { value: 0 }, tLocal: { value: null }, uLocal: { value: 0.2 }, /** colour and strength of stray sunlight, and where in the picture the sun is */ uGlare: { value: new THREE.Vector4() }, uSide: { value: new THREE.Vector2() },
   })
-  /** no grain, for a picture that has to be small as a file */
+  /** no grain and no stray light, for a picture that has to be small as a file */
   clean = false
   /** stops of light, and the light that lies over everything and is taken off as black */
   stops: number | null = null
@@ -128,6 +132,12 @@ export class DayCamera {
 
   /** `glows`: light runs over around very bright things; a phone does without */
   constructor(width: number, height: number, private readonly glows: boolean, before?: DayCamera) { if (before) { this.stops = before.stops; this.veil = before.veil } this.probe = new Probe(true, -20, 28, height > width); if (glows) for (let i = 1; i <= 5; i++) this.glow.push(target(width / 2 ** i, height / 2 ** i)) }
+  /** stray light of the sun: the more, the more the camera looks towards it, and on that side of the picture */
+  towards(camera: THREE.Camera): void {
+    const e = camera.matrixWorld.elements, s = shared.sfSunDir.value, c = shared.sfSunColor.value, on = (i: number) => e[i]! * s.x + e[i + 1]! * s.y + e[i + 2]! * s.z, k = Math.max(0.5 - 0.5 * on(8), 0)
+    ;(this.out.uniforms.uSide!.value as THREE.Vector2).set(on(0), on(4)); (this.out.uniforms.uGlare!.value as THREE.Vector4).set(c.x, c.y, c.z, this.clean ? 0 : 0.018 * k * k)
+  }
+
   /** the steps before the last one, and the last one, which draws to the page */
   get passes(): Pass[] { return this.glows ? [this.probe.pass, this.bright, this.down, this.up] : [this.probe.pass] }
   get last(): Pass { return this.out }
@@ -136,7 +146,7 @@ export class DayCamera {
    * `hour`: how far the exposure can go, how bright the middle shall be, and what is usual; `still`: settle at once, for single pictures; `hold`: something bright or
    * dark stands in the way for a while and must not change how the rest looks; `measured`: false: take what is usual at this hour, nothing can be measured yet
    */
-  draw(renderer: THREE.WebGLRenderer, picture: Target, to: Target | null, white: THREE.Vector3, hour: { gain: [number, number]; key: number; start: [number, number]; night: number }, dt: number, time: number, still: boolean, shimmer: number, hold: boolean, measured: boolean): void {
+  draw(renderer: THREE.WebGLRenderer, picture: Target, to: Target | null, white: THREE.Vector3, hour: { gain: [number, number]; key: number; start: [number, number]; night: number; haze: number }, dt: number, time: number, still: boolean, shimmer: number, hold: boolean, measured: boolean): void {
     const { gain, key } = hour, late = Math.min(hour.night * 2.5, 1)
     // by day the shade is open and the air pale, as on photographs from up there; in the evening and at night it may be deep
     this.out.uniforms.uBite!.value = 0.24 + 0.12 * late
@@ -144,7 +154,9 @@ export class DayCamera {
     if (measured) this.probe.look(renderer, picture.texture, still); else [this.stops, this.veil] = hour.start
     if (this.probe.fresh) {
       let sum = 0, n = 0
-      const v = this.probe.values, veil = Math.min(2 ** this.probe.at(0.006) * (0.39 + 0.09 * late), 2 ** this.probe.at(0.5) * 0.5)
+      const v = this.probe.values, dark = 2 ** this.probe.at(0.006), out = dark * 2 ** (this.stops ?? hour.start[0])
+      // By day the darkest things come out as dark as on photographs from up there, however thick the air is towards the sun; a dust storm stays one
+      const share = THREE.MathUtils.lerp(hour.haze > 1 ? 0.39 : THREE.MathUtils.clamp(1 - 0.075 / out, 0.3, 0.7), 0.48, late), veil = Math.min(dark * share, 2 ** this.probe.at(0.5) * 0.5)
       for (let i = Math.floor(v.length * 0.08); i < v.length * 0.95; i++) { sum += Math.log2(Math.max(2 ** v[i]! - veil, 1e-7)); n++ }
       // the middle of the picture goes to a video grey, but bright walls and sand must keep their drawing
       const middle = Math.log2(key) - sum / n, top = Math.log2(1.02) - Math.log2(2 ** this.probe.at(0.985) - veil)
@@ -162,7 +174,11 @@ export class DayCamera {
       for (let i = 4; i > 0; i--) { this.up.uniforms.tIn!.value = this.glow[i]!.texture; this.up.draw(renderer, this.glow[i - 1]!) }
       u.tGlow!.value = this.glow[0]!.texture
     } else u.uGlow!.value = 0
-    u.tLocal!.value = this.probe.small.texture; u.tIn!.value = picture.texture; (u.uWhite!.value as THREE.Vector3).copy(white); u.uExposure!.value = exposure; u.uVeil!.value = this.veil; u.uTime!.value = time
+    u.tLocal!.value = this.probe.small.texture; u.tIn!.value = picture.texture; (u.uWhite!.value as THREE.Vector3).copy(white); u.uExposure!.value = exposure; u.uTime!.value = time
+    // the air between is blue: taken off in its own colour, or leaves and shadows would keep a blue breath. Dust and evening gold stay as they are
+    const air = shared.sfAirColor.value, level = (u.uVeil!.value as THREE.Vector3).set(1, 1, 1)
+    if (air.z > air.x) level.copy(air).divideScalar(Math.max(0.2126 * air.x + 0.7152 * air.y + 0.0722 * air.z, 1e-6))
+    level.multiplyScalar(this.veil)
     const high = THREE.MathUtils.clamp(Math.log2(exposure / 2) / 3.5, 0, 1)
     u.uNoise!.value = this.clean ? 0 : 0.016 + 0.085 * high * high; u.uColour!.value = 1.2 - 0.08 * late - 0.65 * high; u.uBlack!.value = 0.012 + 0.03 * high
     this.out.draw(renderer, to)

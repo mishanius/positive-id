@@ -57,14 +57,21 @@ vec3 c = texture(tCar, vUv).rgb;
 #endif
 if (vCar.z < -.5) c = mix(vec3(.02), vec3(.74), vColor.r);
 float paint = vColor.r, glass = vColor.g, up = max(vNormal.y, 0.), warm = max(vCar.x, 0.), id = vLook.a, brakes = mod(vCar.y, 2.), lights = floor(vCar.y * .5);
-// dust: a car that stands for weeks is dull and sandy on top, one that drives every day is not
-float dust = (warm > 0. ? .2 : .25 + .75 * fract(id * 7.3)) * (.3 + .7 * up) * (.86 + .14 * sfNoise(vOwn * 1.7 + id * 50.) + .2 * smoothstep(.05, .015, sfPixel) * (sfNoise(vOwn.xz * vec2(31., 13.) + id * 90.) - .5));
+// dust: a car that stands for weeks is dull and sandy on top, one that drives every day less so; nobody washes a car every day here
+float dust = (warm > 0. ? .4 : .45 + .55 * fract(id * 7.3)) * (.3 + .7 * up) * (.86 + .14 * sfNoise(vOwn * 1.7 + id * 50.) + .2 * smoothstep(.05, .015, sfPixel) * (sfNoise(vOwn.xz * vec2(31., 13.) + id * 90.) - .5));
 s.albedo = mix(c, c * vLook.rgb, paint);
-s.albedo = mix(s.albedo, vec3(.36, .31, .24), dust * mix(.13, .09, glass));
+// years of sun: no two parts of a body have quite the same tone
+s.albedo *= 1. + paint * .2 * (sfNoise(vOwn * vec3(1.9, 2.6, 1.3) + id * 31.) - .5);
+// dust lies in patches; from the road up it is dirt, thrown by the wheels and drawn down in streaks by the last rain; the wipers have cleaned two arcs
+float film = dust * smoothstep(.1, .75, sfNoise(vOwn * vec3(2.1, 3., 1.2) + id * 11.) * .6 + sfNoise(vOwn * vec3(9., 11., 6.) + id * 5.) * .4);
+float low = smoothstep(.85, .2, vOwn.y + .35 * sfNoise(vec3(vOwn.x * 8., vOwn.y * 1.2, vOwn.z * 8.) + id * 17.)) * (1. - up) * smoothstep(-.1, .5, sfNoise(vec3(vOwn.z * 2.2, 3., id * 9.)));
+bool screen = glass > .5 && up > .3 && vRoof.w > 0. && vOwn.z > vRoof.y - .1;
+if (screen) { float y = vRoof.w - vOwn.y - .72; film *= 1. - .9 * smoothstep(.62, .57, min(length(vec2(vOwn.x - .2, y)), length(vec2(vOwn.x + .42, y)))); }
+s.albedo = mix(s.albedo, vec3(.35, .29, .21), max(film * mix(.72, .5, glass), .72 * low * (1. - glass)));
 #ifndef SF_HEAT
 float bright = luminance(vLook.rgb);
 s.roughness = mix(.62, .38, paint); s.metal = paint * .55 * smoothstep(.12, .22, bright) * smoothstep(.62, .5, bright);
-s.clearcoat = paint * (1. - .6 * dust);
+s.clearcoat = paint * (.95 - .85 * max(film, low));
 #endif
 // some have a glass roof, some a black one
 if (vRoof.w > 0. && paint > .5 && up > .8 && vOwn.y > vRoof.w && abs(id - .3) < .085) {
@@ -72,11 +79,13 @@ if (vRoof.w > 0. && paint > .5 && up > .8 && vOwn.y > vRoof.w && abs(id - .3) < 
   if (in_ > .5) { glass = id < .34 ? 1. : 0.; paint = 0.; s.albedo = mix(vec3(.012), vec3(.36, .31, .24), dust * .06); s.metal = 0.; s.clearcoat = glass < .5 ? .8 : 0.; }
 }
 if (glass > .5) s.albedo *= .9;
+// behind the windscreen of many a parked car stands a silver shade against the sun
+if (screen && warm <= 0. && fract(id * 13.7) < .3) s.albedo = mix(vec3(.42, .43, .45) * (.8 + .35 * smoothstep(.2, .8, abs(fract(vOwn.x * 4.2) - .5) * 2.)), vec3(.35, .29, .21), film * .5);
 float tyre = smoothstep(1.64, 1.7, vCar.z); bool wheel = vCar.z > 0.;
 if (wheel && tyre > .5) s.albedo = min(s.albedo, vec3(.05)) + .012 * dust;
 #ifndef SF_HEAT
 // a window has two faces that mirror
-if (glass > .5) { s.roughness = .05 + .4 * dust * dust; s.clearcoat = 1. - .5 * dust; }
+if (glass > .5) { s.roughness = .05 + .5 * film; s.clearcoat = 1. - .8 * film; }
 if (wheel) s.roughness = mix(.45, .92, tyre);
 // lamps
 if (vColor.a < .4) s.emission = vec3(1., .035, .02) * (brakes * 1.6 + lights * sfNight * .35);

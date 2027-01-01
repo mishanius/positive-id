@@ -37,10 +37,15 @@ const MENU: TimeOfDay = 'dusk'
 const LEVELS: Record<Quality | 'safe', { shadow: number; samples: number; slices: number; steps: number; wide: number }> = {
   high: { shadow: 4096, samples: 4, slices: 3, steps: 5, wide: 2560 },
   medium: { shadow: 3072, samples: 4, slices: 2, steps: 4, wide: 1760 },
-  low: { shadow: 2048, samples: 4, slices: 0, steps: 3, wide: 1366 },
+  low: { shadow: 2048, samples: 2, slices: 1, steps: 4, wide: 1760 },
   // ?quality=safe: no shadows and nothing that a weak chip could stumble over
   safe: { shadow: 0, samples: 0, slices: 0, steps: 3, wide: 844 },
 }
+/**
+ * The most dots of a picture on a phone, two for each point of the page. Each takes 56 bytes of the chip's memory, and there are 165 MB for everything:
+ * so many dots with two samples show more than two thirds of them with four.
+ */
+const DOTS = 1.42e6
 
 export class GameView implements View {
   /** single pictures for tests: exposure and contrast settle at once; `without`: leave one part of the light out to see what it does */
@@ -139,15 +144,16 @@ export class GameView implements View {
   private get level(): (typeof LEVELS)[Quality] {
     const q = LEVELS[this.quality] ?? LEVELS.low, e = this.ease
     // more than this a phone cannot show, and it has no memory for it
-    const l = this.phone ? { ...q, shadow: Math.min(q.shadow, 2048), slices: Math.min(q.slices, 1), wide: Math.min(q.wide, 1366) } : q
-    return e === 0 || !l.shadow ? l : { ...l, shadow: Math.max(1024, l.shadow * (e === 1 ? 0.75 : 0.5)), slices: Math.min(l.slices, Math.max(1, l.slices - e)), steps: Math.max(3, l.steps - e) }
+    const l = this.phone ? { ...q, shadow: Math.min(q.shadow, 2048), slices: Math.min(q.slices, 1), wide: Math.min(q.wide, 1760) } : q
+    return e === 0 || !l.shadow ? l : { ...l, shadow: Math.max(1024, l.shadow * (e === 1 ? 0.75 : 0.5)), slices: this.phone ? 0 : Math.min(l.slices, Math.max(1, l.slices - e)), steps: Math.max(3, l.steps - e) }
   }
 
   private make(): void {
     const { width: w, height: h, level } = this
     for (const t of [this.light, this.joined]) { t?.depthTexture?.dispose(); t?.dispose() }
     for (const c of [this.shade, this.day, this.thermal]) c?.dispose()
-    const depth = new THREE.DepthTexture(w, h, THREE.UnsignedIntType)
+    // near and far lie close around the city, so 16 bits still tell 2 cm apart from two kilometres away
+    const depth = new THREE.DepthTexture(w, h, this.phone ? THREE.UnsignedShortType : THREE.UnsignedIntType)
     depth.minFilter = depth.magFilter = THREE.NearestFilter
     this.light = target(w, h, { samples: level.samples, depthBuffer: true, depthTexture: depth })
     this.joined = target(w, h)
@@ -164,14 +170,14 @@ export class GameView implements View {
     this.fitPicture()
   }
 
-  /** for test pictures: as large as a strong phone or a good screen would draw it, however slow this machine is */
-  fullSize(on: boolean): void { this.full = on; this.fitPicture() }
-  private full = false
+  /** for tests: so many dots for one point of the page, however slow this machine is; null: as fast as it can */
+  fix(dots: number | null): void { this.fixed = dots; this.fitPicture() }
+  private fixed: number | null = null
 
   private fitPicture(): void {
     const { width, height, dpr } = this.page
-    this.pace.limit(Math.min(Math.max(dpr, 1), 1.5, this.level.wide / Math.max(width, height)), this.phone ? 0.825 : 0.62)
-    const k = this.still ? Math.min(dpr, 2560 / width) : this.full ? Math.min(dpr, 2) : this.pace.size, w = Math.round(width * k), h = Math.round(height * k)
+    this.pace.limit(Math.min(Math.max(dpr, 1), this.phone ? Math.min(2.25, Math.sqrt(DOTS / (width * height))) : 1.5, this.level.wide / Math.max(width, height)), this.phone ? 0.825 : 0.62)
+    const k = this.still ? Math.min(dpr, 2560 / width) : this.fixed ? Math.min(dpr, this.fixed) : this.pace.size, w = Math.round(width * k), h = Math.round(height * k)
     if (w === this.width && h === this.height && this.light) return
     this.width = w; this.height = h
     if (!this.renderer) return
@@ -243,7 +249,7 @@ export class GameView implements View {
   draw(state: FrameState, dt: number): void {
     if (this.gone) return
     if (!this.effects.volumes.ready && !this.builder.hurry) this.effects.volumes.prepare()
-    if (!this.still && !this.full && this.pace.step()) this.fitPicture()
+    if (!this.still && !this.fixed && this.pace.step()) this.fitPicture()
     if (this.pace.tired) { this.pace.tired = false; if (this.ease < 2) { this.ease++; this.shadow.setSize(this.level.shadow); this.make() } }
     // the other camera comes as soon as its shaders are there: usually they have been ready for long
     const r = this.renderer, thermal = state.camera.mode !== 'day' && this.builder.ready(true)
@@ -277,10 +283,10 @@ export class GameView implements View {
 
     const distance = this.camera.position.distanceTo(this.spot), busy = this.effects.busy && this.builder.has(thermal ? 'join BLASTS' : 'join DAY BLASTS'), j = this.join.uniforms
     let picture = this.light
-    const shade = !thermal && this.builder.has('join DAY') ? this.shade : null
+    const shade = !thermal && this.without !== 'shade' && this.builder.has('join DAY') ? this.shade : null
     if (shade) {
       j.tShade.value = shade.draw(r, this.light, this.camera, distance, this.pixelsPerMetre(distance), this.frame % 64)
-      j.uSame.value = shade.same.value; j.uStrength.value = this.without === 'shade' || !shade.exact ? 0 : 1
+      j.uSame.value = shade.same.value; j.uStrength.value = shade.exact ? 1 : 0
     }
     if (shade || busy) {
       if (busy) this.effects.draw(r, this.light.depthTexture!, this.camera, thermal)
@@ -293,6 +299,7 @@ export class GameView implements View {
     // the cloud of a hit must not make the rest of the picture brighter or darker
     const hold = this.effects.since < 7, settle = fresh || (this.still && !hold)
     this.day.clean = this.without === 'grain'
+    this.day.towards(this.camera)
     if (thermal) this.thermal.draw(r, picture, null, state.camera.mode === 'bhot', dt, this.frame, settle, this.effects.blind, state.time, shimmer, hold)
     else this.day.draw(r, picture, null, this.sky.white, this.sky.hour, dt, state.time + this.frame * 0.013, settle, shimmer, hold, measured)
     if (!this.still) this.pace.measure(r.getContext() as WebGL2RenderingContext)

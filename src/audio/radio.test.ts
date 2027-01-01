@@ -31,16 +31,16 @@ function play(seconds: number, at: Record<number, (s: HudState, happen: (e: Game
 }
 const go = (s: HudState): void => { s.phase = 'playing' }
 const fire = (s: HudState): void => { s.missiles.inFlight = true; s.missiles.tgo = 10; s.missiles.left--; s.laser.on = true }
-const land = (s: HudState, happen: (e: GameEvent) => void, armed: number, unarmed: number): void => {
+const land = (s: HudState, happen: (e: GameEvent) => void, armed: number, unarmed: number, surface: 'ground' | 'vehicle' = 'ground'): void => {
   s.missiles.inFlight = false; s.laser.on = false
-  happen({ type: 'impact', x: 0, y: 0, z: 0, nx: 0, ny: 1, nz: 0, surface: 'ground' })
+  happen({ type: 'impact', x: 0, y: 0, z: 0, nx: 0, ny: 1, nz: 0, surface })
   for (let i = 0; i < armed; i++) { happen({ type: 'death', person: i, armed: true }); s.armed.left-- }
   for (let i = 0; i < unarmed; i++) { happen({ type: 'death', person: 50 + i, armed: false }); s.unarmedKilled++ }
 }
 
 test('a shot from the lock to the hit', () => {
   const r = play(24, { 0.5: go, 3: (s) => { s.lock.state = 'locked' }, 5: fire, 15: (s, happen) => { land(s, happen, 1, 0); s.lock.state = 'off' } })
-  assert.deepEqual(r.words, ['start1', 'locked1', 'away1', 'hold1', 'five', 'good', 'left2'])
+  assert.deepEqual(r.words, ['start1', 'locked1', 'away1', 'wait', 'five', 'good', 'left2'])
   assert.deepEqual(r.heard, ['lock', 'laser', 'launch', 'impact'])
   const five = r.said.find((c) => c.lines[0] === 'five')!
   assert.ok(Math.abs(five.t - 9.8) < 0.1, `five at ${five.t}`)
@@ -57,9 +57,9 @@ test('the fourth ends the mission: nothing is said about it but that it is over'
   assert.deepEqual(r.words.filter((w) => !/start|time|away|hold|five/.test(w)), ['over'])
 })
 
-test('missed, two at once, a car', () => {
-  const word = (armed: number, car = false): string => play(20, { 0.5: go, 2: fire, 12: (s, h) => { land(s, h, armed, 0); if (car) h({ type: 'wreck', vehicle: 1 }) } }, Object.assign(state(), { armed: { left: 9, total: 9 } })).words.at(-1)!
-  assert.equal(word(0), 'missed1'); assert.equal(word(2), 'both'); assert.equal(word(1), 'good'); assert.equal(word(2, true), 'vehicle')
+test('missed, two at once, a car, and a man beside a car that burns too', () => {
+  const word = (armed: number, surface: 'ground' | 'vehicle' = 'ground'): string => play(20, { 0.5: go, 2: fire, 12: (s, h) => { land(s, h, armed, 0, surface); h({ type: 'wreck', vehicle: 1 }) } }, Object.assign(state(), { armed: { left: 9, total: 9 } })).words.at(-1)!
+  assert.equal(word(0), 'missed1'); assert.equal(word(2), 'both'); assert.equal(word(1), 'good'); assert.equal(word(2, 'vehicle'), 'vehicle')
 })
 
 test('the view is blocked and comes back, or the lock is lost', () => {
@@ -73,6 +73,18 @@ test('a weapon is confirmed when the game says so, and the greeting comes only o
   assert.equal(first.words.filter((w) => w === 'weapon').length, 1)
   const again = play(14, { 0: (s) => { s.phase = 'brief'; s.mission.timeLeft = 480 }, 0.5: go }, first.s, first.radio)
   assert.deepEqual(again.words, [])
+})
+
+test('with a lock the pilot says twice that the laser follows by itself, by hand always to hold the cross', () => {
+  const shot = (s: HudState): void => { s.lock.state = 'locked'; fire(s) }, end = (s: HudState, h: (e: GameEvent) => void): void => { land(s, h, 0, 0); s.lock.state = 'off' }
+  const r = play(100, { 0.5: go, 2: shot, 12: end, 20: shot, 30: end, 40: shot, 50: end, 60: fire, 70: end, 80: fire, 90: end })
+  assert.deepEqual(r.words.filter((w) => w === 'wait' || w === 'hold'), ['wait', 'wait', 'hold', 'hold'])
+})
+
+test('somebody too close to a locked man is said, but not again and again', () => {
+  const close = (n: number) => (s: HudState): void => { s.danger = { x: 0.5, y: 0.5, w: 0.2, h: 0.1, unarmed: n } }
+  const r = play(40, { 0.5: go, 8: close(1), 9: close(0), 10: close(2), 32: close(0), 33: close(1) })
+  assert.deepEqual(r.said.filter((c) => c.lines[0] === 'civilians').map((c) => Math.round(c.t)), [8, 28])
 })
 
 test('fuel, and the end of it', () => {

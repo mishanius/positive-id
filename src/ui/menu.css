@@ -5,7 +5,7 @@
   --row: 56px; --big: calc((100vw - var(--l) - var(--r)) / 6.94);
   position: absolute; inset: 0; pointer-events: auto; touch-action: manipulation;
   display: flex; flex-direction: column; justify-content: flex-end;
-  padding: calc(var(--t) + 14px) var(--r) var(--b) var(--l);
+  padding: calc(var(--t) + 18px) var(--r) var(--b) var(--l);
   --edge: 20px;
   /* dark enough for white text over white sand where there is text, and the city as clear as possible between */
   --deep: 380px;
@@ -111,6 +111,8 @@
 /* a phone held sideways: two columns, the title and the ways out at the left, the choice at the right */
 @media (orientation: landscape) and (max-height: 520px) {
   .page { --edge: 16px; --big: min(calc((50vw - var(--l) - 20px) / 6.94), 52px); --row: 52px; background: linear-gradient(90deg, rgb(0 9 7 / .8), rgb(0 9 7 / .7) 42%, rgb(0 9 7 / .9) 62%); padding-top: var(--t); }
+  /* the line about the loading stands at the top edge, over both columns */
+  .title, .leaf { padding-top: calc(var(--t) + 14px); }
   .title { display: grid; grid-template: 'head rows' auto 'line rows' auto '. rows' 1fr 'nav rows' auto 'osm main' auto / 1fr 1fr; column-gap: 36px; }
   .title header { grid-area: head; }
   .title .rows { grid-area: rows; align-content: start; }

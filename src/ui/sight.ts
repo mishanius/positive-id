@@ -1,6 +1,6 @@
 import type { HudState } from '../contracts.ts'
 import type { Outlook } from './areas.ts'
-import { clamp, draw, el, flag, put } from './dom.ts'
+import { clamp, draw, el, flag, press, put } from './dom.ts'
 import { tick } from './glyphs.ts'
 
 /** Seconds a missile flies, the whole turn of the ring. */
@@ -29,7 +29,11 @@ export class Sight {
   /** shows the way to the nearest marked area while none is in the picture */
   private arrow = draw('-12 -12 24 24', '<path d="M-6-7L7 0L-6 7L-2.6 0z"/>')
   private far = el('span')
-  private guide = el('div.guide', this.arrow, this.far)
+  private guide = el('button.guide', this.arrow, this.far)
+  private goal: Outlook['way'] = null
+  /** the ground round a locked man that the blast reaches */
+  private reach = draw('-1 -1 2 2', '<ellipse rx="1" ry="1" class="ink"/><ellipse rx="1" ry="1" class="line"/>', 'reach')
+  private oval = ''
 
   private w = 1; private h = 1; private dpr = 1
   /** size of the cross against a phone, and how far its arms stand off the middle */
@@ -44,8 +48,10 @@ export class Sight {
   /** a word of the interface itself, shown in the place of the messages */
   private own: HudState['messages'][number] | null = null
 
-  constructor() {
-    this.root.append(this.guide, this.gate, ...this.arms, this.pip, this.ring, this.sure, this.laser, this.message)
+  constructor(go: (x: number, z: number) => void) {
+    this.guide.setAttribute('aria-label', 'To the nearest marked area')
+    press(this.guide, () => { if (this.goal) go(this.goal.x, this.goal.z) })
+    this.root.append(this.reach, this.guide, this.gate, ...this.arms, this.pip, this.ring, this.sure, this.laser, this.message)
     this.arc = this.ring.querySelector('.arc')!
     this.message.setAttribute('role', 'status')
   }
@@ -65,6 +71,7 @@ export class Sight {
   /** Every picture. `near` is 0 for the widest view and 1 for the narrowest. */
   frame(s: HudState, near: number, dt: number): void {
     this.follow(s.lock, dt)
+    this.ground(s.danger)
     // the arms open as the picture gets closer, so that they never lie on the hands of the person in the middle, and
     // once more when the gate closes round somebody: then the camera follows by itself and the cross can step back
     const open = 9 + 25 * near, held = this.grip
@@ -80,6 +87,18 @@ export class Sight {
       if (shut !== this.shut) { this.arc.setAttribute('stroke-dasharray', `${shut} 200`); this.shut = shut }
       if (!flying) this.shut = -1
     }
+  }
+
+  /** The ring lies on the ground: an oval as wide and as high as the camera sees it. Its lines stay thin, so it is drawn anew when it changes. */
+  private ground(d: HudState['danger']): void {
+    flag(this.root, 'is-round', !!d)
+    if (!d) return
+    const place = `translate(${this.snap(d.x * this.w)}px, ${this.snap(d.y * this.h)}px)`
+    if (this.reach.style.transform !== place) this.reach.style.transform = place
+    const rx = ((d.w * this.w) / 2).toFixed(0), ry = ((d.h * this.h) / 2).toFixed(0), oval = `${rx} ${ry}`
+    if (oval === this.oval) return
+    this.oval = oval
+    for (const e of this.reach.children) { e.setAttribute('rx', rx); e.setAttribute('ry', ry) }
   }
 
   private follow(l: HudState['lock'], dt: number): void {
@@ -106,6 +125,7 @@ export class Sight {
   /** The way to the nearest area: a small arrow on an oval that keeps clear of the counts and the buttons. `air` is what they take at the sides and at the top. */
   point(look: Outlook, busy: boolean, air: { x: number; y: number }): void {
     const way = busy ? null : look.way
+    this.goal = way
     flag(this.guide, 'show', !!way)
     if (!way) return
     const a = this.w / 2 - air.x, b = this.h / 2 - air.y, x = Math.cos(way.angle), y = Math.sin(way.angle), r = 1 / Math.hypot(x / a, y / b)
@@ -117,17 +137,21 @@ export class Sight {
   note(text: string): void { this.own = { text, tone: 'info', age: 0 } }
 
   /** Words and colours, a few times a second. */
-  words(s: HudState): void {
+  words(s: HudState, close: boolean): void {
     flag(this.root, 'is-flying', s.missiles.inFlight)
     flag(this.root, 'is-lit', s.laser.on)
     flag(this.root, 'is-dark', s.laser.blocked)
     flag(this.root, 'is-sure', !!s.confirmed)
-    if (s.laser.on) put(this.laser, s.laser.blocked ? 'LASER BLOCKED' : 'LASER ON: KEEP IT ON TARGET')
+    const held = s.lock.state === 'locked' || s.lock.state === 'blocked'
+    flag(this.root, 'is-close', close)
+    if (s.laser.on) put(this.laser, s.laser.blocked ? 'LASER BLOCKED' : held ? 'THE LASER FOLLOWS HIM. WAIT.' : 'KEEP THE CROSS ON HIM.')
     if (this.own && (this.own.age += 0.05) > 2) this.own = null
     const m = this.own ?? s.messages.reduce<HudState['messages'][number] | null>((a, b) => (!a || b.age < a.age ? b : a), null)
     // the confirmation has its own place at the cross
-    const show = !!m && m.age < 1.8 + m.text.length * 0.05 && m.text.toUpperCase() !== 'WEAPON CONFIRMED'
-    if (show) { put(this.message, m.text); if (this.message.dataset.tone !== m.tone) this.message.dataset.tone = m.tone }
-    flag(this.message, 'show', show)
+    const news = !!m && m.age < 1.8 + m.text.length * 0.05 && m.text.toUpperCase() !== 'WEAPON CONFIRMED'
+    // somebody in the danger area matters more than a word that has been there for a second
+    const text = close && !(news && m.age < 1) ? 'SOMEBODY IS CLOSE' : news ? m.text : '', tone = text === 'SOMEBODY IS CLOSE' ? 'warn' : m?.tone ?? 'info'
+    if (text) { put(this.message, text); if (this.message.dataset.tone !== tone) this.message.dataset.tone = tone }
+    flag(this.message, 'show', !!text)
   }
 }

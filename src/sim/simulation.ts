@@ -140,6 +140,7 @@ export class Simulation {
     this.armed.step(dt)
     this.time += dt; this.steps++
 
+    this.drone.steady = this.missile.active && this.armed.easy
     this.drone.step(dt, control, this.prey, this.nearest)
     if (control.fire && !this.missile.active) { this.laser(); this.missile.launch(this.drone.position, this.spot); this.events.push({ type: 'launch' }) }
     else if (this.missile.active) { this.laser(); if (this.missile.step(this.spot, this.drone.position)) this.impact() }

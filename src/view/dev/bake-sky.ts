@@ -115,12 +115,14 @@ export function bakeSky(renderer: THREE.WebGLRenderer, time: TimeOfDay): string 
   ring.divideScalar(rings); all.divideScalar(alls)
   // the veil: what the air near the ground throws back towards the camera, bluer than the horizon
   const veil = ring.clone().multiplyScalar(0.8).addScaledVector(all, 0.6)
-  if (time !== 'dust' && time !== 'dusk') veil.multiply(new THREE.Vector3(0.86, 1, 1.2))
+  // the low sun of the morning makes the air pale, at noon it is blue
+  const blue = time === 'morning' ? 0.2 : time === 'afternoon' ? 0.7 : 1, tint = (r: number, b: number) => new THREE.Vector3(1 + (r - 1) * blue, 1, 1 + (b - 1) * blue)
+  if (time !== 'dust' && time !== 'dusk') veil.multiply(tint(0.86, 1.2))
   // white balance on a grey card in the sun: what lies in the shade of the blue sky then looks blue, as it does to every camera
   const card = sun.clone().multiplyScalar(Math.max(direction.y, 0.12)).addScaledVector(all, 0.45), mean = (card.x + card.y + card.z) / 3
   const white = new THREE.Vector3(1, 1, 1).lerp(new THREE.Vector3(mean / card.x, mean / card.y, mean / card.z), h.white)
   // through two kilometres of air real pictures come out a little cool
-  white.multiply(new THREE.Vector3(0.975, 1, 1.04))
+  white.multiply(tint(0.975, 1.04))
 
   const numbers = Float32Array.from([...sh.flatMap((v) => v.toArray()), ...sun.toArray(), ...veil.toArray(), ...white.toArray()]), texels: number[] = []
   if (numbers.length !== NUMBERS) throw new Error('the file and its reader do not agree')

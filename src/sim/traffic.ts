@@ -135,8 +135,9 @@ export class Traffic {
       if (!this.drop(c)) this.cars.pop()
     }
     // the map names the bays by importance: the car parks where one looks are full, those far away are empty. A little chance makes every game another one
-    const free = lanes.bays.map((b, i) => ({ b, i, turn: i + rng.range(0, 120) })).filter(({ b }) => Math.max(Math.abs(b.x), Math.abs(b.z)) > this.world.half + 40 === outer).sort((a, b) => a.turn - b.turn)
+    const here = lanes.bays.map((b, i) => ({ b, i, turn: i + rng.range(0, 120) })).filter(({ b }) => Math.max(Math.abs(b.x), Math.abs(b.z)) > this.world.half + 40 === outer), free = here.filter(({ b }) => !b.bus).sort((a, b) => a.turn - b.turn)
     for (const { i: b } of free.slice(0, parked)) this.stand(this.create(rng.weighted(still)), b, rng.chance(0.08) ? rng.range(0.2, 0.9) : 0)
+    for (const { b, i } of here) if (b.bus) this.stand(this.create(KIND.bus), i, 0)
   }
 
   /** Puts a car into a bay, a little crooked as in life. */
@@ -684,6 +685,8 @@ export class Traffic {
   /** Can a car get into this bay, or out of it, without touching anybody? The one in front is in the way: its corner lies on the curve. */
   roomy(bay: number, length: number): boolean {
     const b = this.lanes.bays[bay], s = Math.sin(b.heading), k = Math.cos(b.heading)
+    // in the middle of a large car park, with others between it and the street
+    if (Math.abs(b.side) > 8) return false
     if (!b.along) return true
     let free = true
     this.near(b.x, b.z, (o) => {
@@ -702,7 +705,7 @@ export class Traffic {
     if (behind && c.s - behind.s < 16 + behind.speed * 2) return false
     for (const i of w.bays) {
       const b = this.lanes.bays[i]
-      if (b.car >= 0 || Math.abs(b.side) > 8 || !this.roomy(i, c.length)) continue
+      if (b.car >= 0 || !this.roomy(i, c.length)) continue
       const at = this.before(i)
       if (at - c.s < near || at + 3 > w.length || at - c.s > 60) continue
       c.bay = i; b.car = c.id

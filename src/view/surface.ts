@@ -86,6 +86,8 @@ export const shared = {
   sfMode: { value: 0 },
   sfTime: { value: 0 },
   sfNight: { value: 0 },
+  /** half the width of the sun as seen from the ground, in metres for each metre between a thing and its shadow; the real sun alone: 0.0047 */
+  sfSunWide: { value: 0.016 },
   /** changes every frame, so that the fine pattern in soft shadows does not stand still */
   sfFrame: { value: 0 },
   sfSunDir: { value: new THREE.Vector3(-0.45, 0.72, 0.53).normalize() },
@@ -149,7 +151,7 @@ float sfFbm(vec2 p) {
 
 /** both cameras: the sun's shadow and the air */
 const LIGHT = /* glsl */ `
-uniform float sfFrame;
+uniform float sfFrame, sfSunWide;
 uniform vec3 sfSunDir;
 uniform sampler2D sfShadowA;
 #ifndef SF_LEAN
@@ -179,11 +181,12 @@ bool sfInMap(vec3 P, out int k, out vec3 q) {
 vec2 sfSlope(vec3 n) { vec3 l = sfShadowAxes * n; return clamp(l.xy / max(l.z, .05), -14., 14.); }
 
 /*
- * The share of the sun's disc that is seen from P. The sun is half a degree wide, so the edge of a shadow is as soft as the thing that
- * throws it is far away: 1 cm under a hand, a metre at the end of a tower's shadow. Warm walls remember: for temperature the edge is always wide.
+ * The share of the sun's disc that is seen from P. The edge of a shadow is as soft as the thing that throws it is far away: 1 cm under a hand,
+ * a metre at the end of a tower's shadow. The sun is half a degree wide; dust in the air and two kilometres of it before the lens make the edge about three times as soft.
+ * Warm walls remember: for temperature the edge is always wide.
  */
 #ifdef SF_LEAN
-const int SF_SEARCH = 6, SF_SOFT = 8;
+const int SF_SEARCH = 8, SF_SOFT = 12;
 #else
 const int SF_SEARCH = 10, SF_SOFT = 14;
 #endif
@@ -204,10 +207,10 @@ float sfSunlight(vec3 P, vec3 n) {
     vec2 o = r * vec2(cos(a), sin(a));
     float gap = z + dot(slope, o) - sfTap(k, q.xy + o * m.xy) * m.z;
     // only what is far enough away to reach over from there counts
-    if (gap > bias && r < gap * .0058 + 1.6 * m.w) { sum += gap; found += 1.; }
+    if (gap > bias && r < gap * sfSunWide + 1.6 * m.w) { sum += gap; found += 1.; }
   }
   if (found < .5) return 1.;
-  float reach = max(sum / found * .0058, m.w * 1.15);
+  float reach = max(sum / found * sfSunWide, m.w * 1.35);
 #endif
   for (int i = 0; i < SF_SOFT; i++) {
     float r = reach * sqrt((float(i) + .5) / float(SF_SOFT)), a = turn + float(i) * 2.399963;
@@ -277,28 +280,32 @@ vec4 sfDayLight(Surface s, vec3 V, float sun) {
   vec3 dx = dFdx(N), dy = dFdy(N);
   float a2 = s.roughness * s.roughness; a2 = clamp(a2 * a2 + min(.3, .5 * (dot(dx, dx) + dot(dy, dy))), 2e-5, 1.);
 
-  vec3 direct = paint * max(nl, 0.);
+  vec3 direct = paint * max(nl, 0.); float shine = 1.;
 #ifdef SF_LEAF
+  // thousands of leaves shade each other: a crown mirrors much less of the sky than one leaf does, or trees would look grey from above
+  shine = .3;
   direct += paint * s.translucency * (max(-nl, 0.) + .25 * pow(max(dot(-V, L), 0.), 3.));
 #endif
   if (nl > 0.) {
     float nh = max(dot(N, H), 0.), fresnel = pow(1. - max(dot(V, H), 0.), 5.);
     float vis = .5 / (nl * sqrt(nv * nv * (1. - a2) + a2) + nv * sqrt(nl * nl * (1. - a2) + a2));
-    direct += (f0 + (1. - f0) * fresnel) * min(sfPeak(a2, nh) * vis * nl, 60.);
+    direct += shine * (f0 + (1. - f0) * fresnel) * min(sfPeak(a2, nh) * vis * nl, 60.);
   }
   vec3 sky = paint * sfIrradiance(N) * s.ao;
 
   // the sky mirrored in the surface
   vec4 r = s.roughness * vec4(-1., -.0275, -.572, .022) + vec4(1., .0425, 1.04, -.04);
   float k = min(r.x * r.x, exp2(-9.28 * nv)) * r.x + r.y;
-  vec3 mirrored = sfReflection(reflect(-V, N), s.roughness) * (f0 * (-1.04 * k + r.z) + (1.04 * k + r.w)) * s.ao;
+  vec3 mirrored = sfReflection(reflect(-V, N), s.roughness) * (f0 * (-1.04 * k + r.z) + (1.04 * k + r.w)) * s.ao * shine;
 
 #ifdef SF_COAT
   if (s.clearcoat > 0.) {
     float cv = max(dot(vNormal, V), .03), coat = s.clearcoat * (.04 + .96 * pow(1. - cv, 5.));
     direct *= 1. - coat; sky *= 1. - coat; mirrored *= 1. - coat;
-    mirrored += sfReflection(reflect(-V, vNormal), .06) * coat * s.ao;
-    if (facing > 0.) direct += vec3(coat * min(sfPeak(3e-5, max(dot(vNormal, H), 0.)) * .25, 300.));
+    // dust makes the coat dull: what it mirrors is blurred, and the glint of the sun is a broad pale spot
+    float dull = 1. - s.clearcoat;
+    mirrored += sfReflection(reflect(-V, vNormal), .06 + .5 * dull) * coat * s.ao;
+    if (facing > 0.) direct += vec3(coat * min(sfPeak(3e-5 + .02 * dull * dull, max(dot(vNormal, H), 0.)) * .25, 300.));
   }
 #endif
   vec3 colour = direct * sfSunColor * sun + mirrored + s.emission;

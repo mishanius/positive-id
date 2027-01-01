@@ -43,16 +43,16 @@ export const lessons = (touch: boolean): { picture: SVGSVGElement; title: string
   {
     picture: draw('0 0 160 100', `${person(80, 53, 1.35, RIFLE)}${corners(80, 50, 54, 70)}<path d="M80 2V22M80 78V98M20 50H44M116 50H140" stroke="#fff" stroke-width="1.6"/>`),
     title: 'Lock',
-    text: touch ? 'Tap a person or a car, and the camera holds on to it. A building in the way breaks the lock.' : 'Click near a person or a car, and the camera holds on to it. A building in the way breaks the lock.',
+    text: touch ? 'Tap a person or a car, and the camera holds on to it. Tap twice to come closer. A building in the way breaks the lock.' : 'Click near a person or a car, and the camera holds on to it. A building in the way breaks the lock.',
   },
   {
     picture: draw('0 0 160 100', `${person(80, 54, .92, RIFLE)}<circle cx="80" cy="50" r="38" fill="none" stroke="#fff" stroke-width="1.2" opacity=".4"/><path d="M80 12A38 38 0 1 1 43.9 38.3" fill="none" stroke="var(--own)" stroke-width="3.4"/><path d="M8 5L31 20" stroke="#fff" stroke-width="1.4" stroke-dasharray="3 4"/><path d="M29 14.500L41 26.500L25.5 21z" fill="#fff"/><text x="132" y="60" fill="#fff" font-size="27" text-anchor="middle">3</text>`),
-    title: 'Fire, then stay on target',
-    text: 'The missile needs ten seconds and flies to your laser, and that is where your cross is. Keep it on the target until the ring closes.',
+    title: 'Fire, then wait ten seconds',
+    text: 'The missile flies to your laser. When he is locked, the laser follows him by itself. Without a lock, keep the cross on him until the ring closes.',
   },
   {
     picture: draw('0 0 160 100', `${person(44, 60, 1.35, UMBRELLA)}<path d="M88 24h22v22H88zM118 24h22v22h-22zM88 54h22v22H88z" fill="var(--red)"/><path d="M119 55h20v20h-20z" fill="none" stroke="#fff" stroke-width="2"/><path d="M112 82L146 48" stroke="#fff" stroke-width="2.6"/>`),
     title: 'Spare everybody else',
-    text: 'Three unarmed people killed is the limit. The fourth ends the mission. If somebody walks into danger, steer the laser away.',
+    text: 'The ring on the ground shows how far the blast reaches. Three unarmed people killed is the limit, the fourth ends the mission. If somebody walks in, steer the laser away.',
   },
 ]

@@ -1,9 +1,11 @@
 /** The ground, worked out at home from the full map: its pieces in blocks, the lines and maps that the shader asks, and everything that lies on it. */
 import type { CityData, GroundLayer } from '../../src/contracts.ts'
-import { BELT, DECAL, GRID, HALF, LAYER } from '../../src/view/city/layers.ts'
+import { BELT, DECAL, DRY, DUNES, GRID, HALF, LAWN, LAYER, SQUARE } from '../../src/view/city/layers.ts'
 import { eachLine, REACH, type Lines } from '../../src/view/city/lines.ts'
 import type { Range } from '../../src/view/city/pieces.ts'
+import { inside } from '../../src/view/city/poly.ts'
 import { hash, Rand } from '../../src/view/city/rand.ts'
+import type { Run } from './tracks.ts'
 
 /** the fine maps: this many points along a side; the map of the nearest lines is half as fine */
 const N = 2048, CELL = (2 * HALF) / N, ROUGH = 1024
@@ -12,9 +14,9 @@ export const CENTRE = 700
 
 /** a flat piece of ground: x, y, z; layer, nothing, a number for the whole piece in two bytes */
 export interface Land { position: Float32Array; mat: Uint8Array; index: Uint32Array; ranges: Range[] }
-/** rectangles on the ground, sorted into blocks: middle, direction, half length and half width in mm, what it is (kind + 16 * layer) */
-export interface Marks { where: Float32Array; turn: Uint16Array; size: Uint16Array; what: Uint8Array; ranges: Range[] }
-interface Mesh { layer: number; v: Float32Array; ix: Uint32Array; seed: Uint16Array }
+/** rectangles on the ground, sorted into blocks: middle, direction, half length and half width in mm, what it is (kind + 16 * layer), number of the piece it lies on */
+export interface Marks { where: Float32Array; turn: Uint16Array; size: Uint16Array; what: Uint8Array; seed: Uint16Array; ranges: Range[] }
+interface Mesh { layer: number; v: Float32Array; ix: Uint32Array; seed: Uint16Array; /** second byte of the material, for each triangle */ kind: Uint8Array | null }
 
 export interface Ground {
   land: { centre: Land; ring: Land }
@@ -29,24 +31,34 @@ export interface Ground {
   shore: number[]
   /** number of the layer at a point near the centre (LAYER), or -1 */
   layerAt(x: number, z: number): number
-  /** the number of the piece that every corner of a layer belongs to */
-  seeds: Map<number, Uint16Array>
+  /** the number of the piece that every corner belongs to, for each entry of the map's list of ground */
+  seeds: Uint16Array[]
 }
 
 const snap = (v: number): number => Math.round(v / GRID) * GRID
 
-export function makeGround(data: CityData, bin: ArrayBuffer): Ground {
-  const meshes: Mesh[] = [], layerMap = new Uint8Array(N * N), seeds = new Map<number, Uint16Array>()
+/** `green`: what grows at a point, as far as somebody has seen it: 1 lawn, 2 dry grass; `floor`: the colour of a court or playground, in 16 bits; `runs`: where wheels and feet have worn the open land */
+export function makeGround(data: CityData, bin: ArrayBuffer, green: (x: number, z: number) => number, floor: (court: boolean, x: number, z: number) => number, runs: Run[]): Ground {
+  const meshes: Mesh[] = [], layerMap = new Uint8Array(N * N), seeds: Uint16Array[] = []
   for (const g of data.ground) {
-    if (g.layer === 'water') continue
+    if (g.layer === 'water') { seeds.push(new Uint16Array()); continue }
     const layer = LAYER[g.layer as Exclude<GroundLayer, 'water'>], v = new Float32Array(bin, g.vertexByte, g.vertices * 3), ix = new Uint32Array(bin, g.indexByte, g.indices), seed = pieceSeeds(v, ix, layer)
+    if (layer === LAYER.court || layer === LAYER.playground) paintFloors(v, ix, seed, (x, z) => (layer === LAYER.court && x > -95 && x < 75 && z > -670 && z < -140 ? RED_TRACK : floor(layer === LAYER.court, x, z)))
     for (let t = 0; t < ix.length; t += 3) { const [a, b, c] = [ix[t]! * 3, ix[t + 1]! * 3, ix[t + 2]! * 3]; fill(layerMap, layer + 1, v[a]!, v[a + 2]!, v[b]!, v[b + 2]!, v[c]!, v[c + 2]!) }
-    meshes.push({ layer, v, ix, seed }); seeds.set(layer, seed)
+    meshes.push({ layer, v, ix, seed, kind: layer === LAYER.grass ? lawns(v, ix, seed, green) : layer === LAYER.plaza ? squares(v, ix, data) : layer === LAYER.sand ? dunes(v, ix, seed) : null }); seeds.push(seed)
   }
   const layerAt = (x: number, z: number): number => { const i = Math.floor((x + HALF) / CELL), k = Math.floor((z + HALF) / CELL); return i < 0 || k < 0 || i >= N || k >= N ? -1 : layerMap[k * N + i]! - 1 }
+  // which piece lies where, in steps of 86 cm: whoever paints a mark has to know what shows through it
+  const n = 4096, pieces = new Uint32Array(n * n), cell = (v: number): number => Math.floor(((v + BELT) / (2 * BELT)) * n)
+  for (const { layer, v, ix, seed } of meshes) for (let t = 0; t < ix.length; t += 3) { const [a, b, c] = [ix[t]! * 3, ix[t + 1]! * 3, ix[t + 2]! * 3]; fill(pieces, ((layer + 1) << 16) | seed[ix[t]!]!, v[a]!, v[a + 2]!, v[b]!, v[b + 2]!, v[c]!, v[c + 2]!, n, BELT) }
+  const seedAt = (x: number, z: number, layer: number): number => {
+    const i = cell(x), k = cell(z)
+    for (const [a, b] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]] as const) { const v = pieces[(k + b) * n + i + a] ?? 0; if (v >> 16 === layer + 1) return v & 65535 }
+    return 0
+  }
   const lines = allLines(data), { nearest, wall } = nearestMaps(lines), around = belt(data, bin)
   return {
-    land: landOf(meshes), plain: plain(data, bin), marks: marksOf(data, bin, layerAt, around.at, lines, nearest), lines, nearest, zone: zoneMap(data, layerMap, wall), belt: around, shore: shore(data, bin), layerAt, seeds,
+    land: landOf(meshes), plain: plain(data, bin), marks: marksOf(data, bin, layerAt, around.at, seedAt, lines, nearest, runs), lines, nearest, zone: zoneMap(data, layerMap, wall), belt: around, shore: shore(data, bin), layerAt, seeds,
   }
 }
 
@@ -73,11 +85,11 @@ function landOf(meshes: Mesh[]): Ground['land'] {
       const at = new Map<number, number>(), start = index.length
       let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity
       for (const [m, t] of list) for (let c = 0; c < 3; c++) {
-        const { v, ix, seed, layer } = meshes[m]!, i = ix[t + c]!, id = i * 16 + m
+        const { v, ix, seed, layer, kind } = meshes[m]!, i = ix[t + c]!, what = kind?.[t / 3] ?? 0, id = (i * 16 + m) * 32 + what
         let n = at.get(id)
         if (n === undefined) {
           at.set(id, (n = position.length / 3))
-          const x = snap(v[i * 3]!), z = snap(v[i * 3 + 2]!); position.push(x, v[i * 3 + 1]!, z); mat.push(layer, 0, seed[i]! & 255, seed[i]! >> 8)
+          const x = snap(v[i * 3]!), z = snap(v[i * 3 + 2]!); position.push(x, v[i * 3 + 1]!, z); mat.push(layer, what, seed[i]! & 255, seed[i]! >> 8)
           if (x < x0) x0 = x; if (x > x1) x1 = x; if (z < z0) z0 = z; if (z > z1) z1 = z
         }
         index.push(n)
@@ -155,8 +167,47 @@ function pieceSeeds(v: Float32Array, ix: Uint32Array, layer: number): Uint16Arra
   return out
 }
 
+/** the running track beside the boulevard is brick red */
+const RED_TRACK = (19 << 11) | (25 << 5) | 10
+/** Courts and playgrounds carry their colour where other pieces have a number by chance. */
+function paintFloors(v: Float32Array, ix: Uint32Array, seed: Uint16Array, colour: (x: number, z: number) => number): void {
+  const box = new Map<number, [number, number, number, number]>()
+  for (const i of ix) { const x = v[i * 3]!, z = v[i * 3 + 2]!, b = box.get(seed[i]!); if (b) { b[0] = Math.min(b[0], x); b[1] = Math.max(b[1], x); b[2] = Math.min(b[2], z); b[3] = Math.max(b[3], z) } else box.set(seed[i]!, [x, x, z, z]) }
+  const to = new Map([...box].map(([k, [x0, x1, z0, z1]]) => [k, colour((x0 + x1) / 2, (z0 + z1) / 2)]))
+  for (let i = 0; i < seed.length; i++) seed[i] = to.get(seed[i]!) ?? seed[i]!
+}
+
+/** Each piece of grass is a lawn or dry, whatever covers more of it; LAWN and DRY for the shader, 0 where nobody has looked. */
+function lawns(v: Float32Array, ix: Uint32Array, seed: Uint16Array, green: (x: number, z: number) => number): Uint8Array {
+  const votes = new Map<number, [number, number]>(), out = new Uint8Array(ix.length / 3)
+  for (let t = 0; t < ix.length; t += 3) {
+    const [a, b, c] = [ix[t]! * 3, ix[t + 1]! * 3, ix[t + 2]! * 3], [ax, az, bx, bz, cx, cz] = [v[a]!, v[a + 2]!, v[b]!, v[b + 2]!, v[c]!, v[c + 2]!] as const, area = Math.abs((bx - ax) * (cz - az) - (bz - az) * (cx - ax)) / 2, many = Math.min(40, Math.ceil(area / 20)), id = seed[ix[t]!]!
+    let o = votes.get(id); if (!o) votes.set(id, (o = [0, 0]))
+    for (let k = 0; k < many; k++) { let p = ((k + 0.5) * 0.7549) % 1, q = ((k + 0.5) * 0.5698) % 1; if (p + q > 1) { p = 1 - p; q = 1 - q } const g = green(ax + (bx - ax) * p + (cx - ax) * q, az + (bz - az) * p + (cz - az) * q); if (g) o[g - 1]! += area / many }
+  }
+  for (let i = 0; i < out.length; i++) { const o = votes.get(seed[ix[i * 3]!]!); if (o && o[0] + o[1] > 4) out[i] = o[0] > o[1] ? LAWN : DRY }
+  return out
+}
+
+/** Paving is a public square, or the yards of many houses, each with its own. */
+function squares(v: Float32Array, ix: Uint32Array, data: CityData): Uint8Array {
+  const out = new Uint8Array(ix.length / 3), areas = data.areas.filter((a) => a.kind === 'plaza' || a.kind === 'market')
+  for (let t = 0; t < ix.length; t += 3) {
+    const [a, b, c] = [ix[t]! * 3, ix[t + 1]! * 3, ix[t + 2]! * 3], x = (v[a]! + v[b]! + v[c]!) / 3, z = (v[a + 2]! + v[b + 2]! + v[c + 2]!) / 3
+    if (areas.some((q) => inside(q.p, x, z))) out[t / 3] = SQUARE
+  }
+  return out
+}
+
+/** Sand that never comes down to the water is no beach. */
+function dunes(v: Float32Array, ix: Uint32Array, seed: Uint16Array): Uint8Array {
+  const low = new Map<number, number>()
+  for (const i of ix) low.set(seed[i]!, Math.min(low.get(seed[i]!) ?? 9, v[i * 3 + 1]!))
+  return Uint8Array.from({ length: ix.length / 3 }, (_, t) => (low.get(seed[ix[t * 3]!]!)! < -0.1 ? 0 : DUNES))
+}
+
 /** marks all map points inside a triangle; the map is a square of n points a side that reaches `half` metres from the middle */
-function fill(map: Uint8Array, value: number, ax: number, az: number, bx: number, bz: number, cx: number, cz: number, n = N, half = HALF): void {
+export function fill(map: Uint8Array | Uint32Array, value: number, ax: number, az: number, bx: number, bz: number, cx: number, cz: number, n = N, half = HALF): void {
   const cell = (2 * half) / n, g = (q: number): number => (q + half) / cell - 0.5
   ax = g(ax); az = g(az); bx = g(bx); bz = g(bz); cx = g(cx); cz = g(cz)
   const z0 = Math.max(0, Math.ceil(Math.min(az, bz, cz))), z1 = Math.min(n - 1, Math.floor(Math.max(az, bz, cz)))
@@ -284,7 +335,7 @@ function shore(data: CityData, bin: ArrayBuffer): number[] {
 /** l along the heading, b across it */
 type Put = (kind: number, x: number, z: number, heading: number, l: number, b: number, layer?: number) => void
 
-function marksOf(data: CityData, bin: ArrayBuffer, layerAt: (x: number, z: number) => number, beltAt: (x: number, z: number) => number, all: Lines, nearest: Uint16Array): Ground['marks'] {
+function marksOf(data: CityData, bin: ArrayBuffer, layerAt: (x: number, z: number) => number, beltAt: (x: number, z: number) => number, seedAt: (x: number, z: number, layer: number) => number, all: Lines, nearest: Uint16Array, runs: Run[]): Ground['marks'] {
   const r = new Rand(4711), list: { x: number; z: number; heading: number; l: number; b: number; what: number }[] = []
   // the later ones lie on the earlier ones
   const put: Put = (kind, x, z, heading, l, b, layer = layerAt(x, z)) => { if (layer >= 0 && layer <= LAYER.playground) list.push({ x, z, heading, l, b, what: kind + 16 * layer }) }
@@ -298,6 +349,8 @@ function marksOf(data: CityData, bin: ArrayBuffer, layerAt: (x: number, z: numbe
   }
   const length = (p: number[]): number => { let l = 0; for (let i = 2; i < p.length; i += 2) l += Math.hypot(p[i]! - p[i - 2]!, p[i + 1]! - p[i - 1]!); return l }
 
+  // half its length in mm: the last two bits say at which end it fades out; half its width: the last bit says that it is dark. It needs room for its soft edges
+  for (const t of runs) put(DECAL.track, t.x, t.z, t.heading, (Math.round((t.length + 0.12) * 125) * 4 + (t.first ? 1 : 0) + (t.last ? 2 : 0)) / 500, (Math.round(t.width * 1.5 * 250) * 2 + (t.dark ? 1 : 0)) / 500, LAYER[t.layer])
   const roads = data.lanes.filter((l) => l.kind !== 'turn'), bends = data.lanes.filter((l) => l.kind === 'turn')
   const along = (every: number, chance: number, draw: (x: number, z: number, h: number, width: number) => void, lanes = roads): void => {
     for (const lane of lanes) { const l = length(lane.p); for (let s = r.range(1, every); s < l - 1; s += every * r.range(0.6, 1.4)) if (r.chance(chance)) { const [x, z, h] = at(lane.p, s); draw(x, z, h, lane.width) } }
@@ -407,14 +460,14 @@ function marksOf(data: CityData, bin: ArrayBuffer, layerAt: (x: number, z: numbe
   const S = 100, blocks = new Map<string, typeof list>()
   for (const m of list) { const key = `100 ${Math.floor(m.x / S)} ${Math.floor(m.z / S)}`, e = blocks.get(key); if (e) e.push(m); else blocks.set(key, [m]) }
   const make = (centre: boolean): Marks => {
-    const where: number[] = [], turn: number[] = [], size: number[] = [], what: number[] = [], ranges: Range[] = []
+    const where: number[] = [], turn: number[] = [], size: number[] = [], what: number[] = [], seed: number[] = [], ranges: Range[] = []
     for (const [key, some] of [...blocks].sort(([a], [b]) => order(a) - order(b))) {
       const [, bx, bz] = key.split(' ').map(Number) as [number, number, number], x = (bx + 0.5) * S, z = (bz + 0.5) * S
       if (Math.max(Math.abs(x), Math.abs(z)) < CENTRE !== centre) continue
       ranges.push({ start: what.length, count: some.length, x, y: 0, z, r: S * 0.71 + 25 })
-      for (const m of tidy(some)) { where.push(m.x, m.z); turn.push(Math.round((m.heading / (2 * Math.PI)) * 65536) & 65535); size.push(Math.round(m.l * 500), Math.round(m.b * 500)); what.push(m.what) }
+      for (const m of tidy(some)) { where.push(m.x, m.z); turn.push(Math.round((m.heading / (2 * Math.PI)) * 65536) & 65535); size.push(Math.round(m.l * 500), Math.round(m.b * 500)); what.push(m.what); seed.push(seedAt(m.x, m.z, m.what >> 4)) }
     }
-    return { where: Float32Array.from(where), turn: Uint16Array.from(turn), size: Uint16Array.from(size), what: Uint8Array.from(what), ranges }
+    return { where: Float32Array.from(where), turn: Uint16Array.from(turn), size: Uint16Array.from(size), what: Uint8Array.from(what), seed: Uint16Array.from(seed), ranges }
   }
   return { centre: make(true), ring: make(false) }
 }

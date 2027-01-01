@@ -1,6 +1,6 @@
 /**
  * Contact shade: how much of the sky a point sees between the things around it (ground-truth ambient occlusion, Jimenez 2016), at half
- * size from the depth of the finished picture. It darkens only the light of the sky, never the sun: the picture's alpha says how much is what.
+ * size from the depth of the finished picture. It darkens the light of the sky, and the sun's only a little: the picture's alpha says how much is what.
  */
 import * as THREE from 'three'
 import { Pass, target, type Target } from './pass.ts'
@@ -73,8 +73,9 @@ export class ContactShade {
 
   /** `off`: distance to the cross, taken off so that small numbers stay exact; `pixelsPerMetre` of the full picture there */
   draw(renderer: THREE.WebGLRenderer, colour: Target, camera: THREE.PerspectiveCamera, off: number, pixelsPerMetre: number, frame: number): THREE.Texture {
-    // 3 m in the world, but from far away wide enough to tell a street between houses from an open square
-    const pixels = THREE.MathUtils.clamp((3 * pixelsPerMetre) / 2, 12, 130), reach = (pixels * 2) / pixelsPerMetre
+    const height = Math.min(colour.width, colour.height) * 2
+    // 3 m in the world, but from far away 30 m: a street between houses sees half as much sky as an open square
+    const pixels = THREE.MathUtils.clamp((3 * pixelsPerMetre) / 2, height / 38, 130), reach = (pixels * 2) / pixelsPerMetre
     const t = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)), u = this.shade.uniforms
     this.depth.value = colour.depthTexture
     this.lens.value.set(camera.near, camera.far, off, 0)

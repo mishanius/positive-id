@@ -282,18 +282,21 @@ def main(folder: pathlib.Path = WORLD) -> int:
     want(all(sure) and np.mean(fair) > 0.95, f'{sum(fair)} of {len(fair)} houses that the survey knows have their real floors')
     G, many = city['trees'], city['centre']['trees']
     for name, trees, crowns in (('the square', G[:many], [t for t in facts['trees'] if t[3] != 'bush']), ('the ring', G[many:], facts['ring']['trees'])):
-        leafy = np.array([t[:2] for t in trees if city['species'][t[2]] in ('ficus', 'broadleaf', 'olive')])
+        leafy = np.array([t[:2] for t in trees if city['species'][t[2]] in ('ficus', 'broadleaf', 'olive', 'eucalyptus', 'sycamore', 'pine', 'cypress')])
         gap = shapely.STRtree(shapely.points([t[:2] for t in crowns])).query_nearest(shapely.points(leafy), return_distance=True, all_matches=False)[1]
         want((gap < 4.2).mean() > 0.985, f'trees in {name} stand where a crown is in reality ({(gap < 4.2).mean():.1%} of {len(leafy)})')
 
     # ------------------------------------------------------------------------------------------------ bays, trees, props
-    Q = np.array(city['parking'])
+    Q = city['parking']
+    print(f"  {sum(len(q) == 4 for q in Q)} buses stand in bays of their own ({len(facts['buses'])} boxes in the survey, mostly two for a bus)")
+    want(all(len(q) == 3 or q[3] == 1 for q in Q) and all(len(q) == 3 for q in Q[:1400]), 'a fourth number only for buses, and they come last')
     mine = [i for i, q in enumerate(Q) if inside(q[0], q[1])]
     print(f'bays: {len(Q)}, in the square {len(mine)}')
     want(1500 <= len(mine) <= 2000, '1,500 to 2,000 bays in the square')
     want(2500 <= len(Q) - len(mine) <= 4000, f'2,500 to 4,000 bays around it ({len(Q) - len(mine)})')
 
-    def car(q, long=4.4, wide=1.8):
+    def car(q):
+        long, wide = (12.0, 2.55) if len(q) == 4 else (4.4, 1.8)
         d, m = np.array([math.sin(q[2]), -math.cos(q[2])]), np.array([q[0], -q[1]])
         s = np.array([-d[1], d[0]])
         return Polygon([m + d * a * long / 2 + s * b * wide / 2 for a, b in ((1, 1), (-1, 1), (-1, -1), (1, -1))])
@@ -306,7 +309,7 @@ def main(folder: pathlib.Path = WORLD) -> int:
     pts = shapely.points([(t[0], -t[1]) for t in G])
     inner = np.array([inside(t[0], t[1]) for t in G])
     print(f"trees: {len(G)}, in the square {inner.sum()}: {dict(collections.Counter(city['species'][t[2]] for t, i in zip(G, inner) if i))}")
-    want(1800 <= inner.sum() <= 3600, '1,800 to 3,600 trees in the square')
+    want(1800 <= inner.sum() <= 4000 and len(G) <= 15300, '1,800 to 4,000 plants in the square, at most 15,300 in all')
     want(9000 <= (~inner).sum() <= 12000, f'9,000 to 12,000 trees around it ({(~inner).sum()})')
     houses = shapely.STRtree(shapes)
     want(not len(houses.query(pts, predicate='within')[0]), 'no tree grows through a house')
@@ -315,7 +318,8 @@ def main(folder: pathlib.Path = WORLD) -> int:
     want(shapely.distance(pts, shapely.multipoints(doors)).min() > 1.5, 'no tree in front of a door')
     walk = shapely.STRtree(S)
     want(len(walk.query(pts, predicate='dwithin', distance=0.3)[0]) == 0, 'nobody walks into a trunk')
-    want(all(0 <= t[2] < len(city['species']) and 0.4 < t[3] < 2 for t in G), 'species and scale')
+    want(all(0 <= t[2] < len(city['species']) and 0.4 < t[3] < 2 and 0 <= t[5] <= 0xFFFFFF for t in G), 'species, scale and colour')
+    print(f"  {sum(t[5] > 0 for t in G)} of {len(G)} trees have their real colour")
     R = city['props']
     print('props:', dict(collections.Counter(r[0] for r in R).most_common()))
     want({r[0] for r in R} <= PROPS, 'all props have a known name')

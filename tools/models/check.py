@@ -3,7 +3,6 @@ import array, gzip, json, math, os, re, struct, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.join(HERE, '..', '..'); PUB = os.path.join(ROOT, 'public')
 SURFACES = 'asphalt asphalt_worn concrete concrete_rough pavers_grey pavers_red pavers_sand grass grass_dry soil sand sand_ripples plaster stone_cladding roof_bitumen roof_white roof_tiles gravel court metal'.split()
-SPECIES = 'date_palm washington_palm ficus broadleaf cypress olive bush hedge'.split()
 STREET = 'street_lamp traffic_light bench bus_stop recycling_bin litter_bin kiosk_awning shade_sail playground_set beach_umbrella sign_post bollard planter scaffold'.split()
 ROOF = 'solar_heater solar_heater_double ac_unit ac_unit_big water_tank satellite_dish antenna vent_pipe roof_hatch laundry_line'.split()
 
@@ -56,20 +55,22 @@ for k, v in kinds.items():
 for m in models: n = m['name']; assert near[f'{n}/0'] <= 7000 and far[f'{n}/1'] <= 1850 and far[f'{n}/2'] <= 450 and far[f'{n}/3'] <= 110, n
 assert box == {'boxes': 20} and len([p for p in kinds['pickup']['places'] if p['kind'] == 'bed']) == 2 and all(any(p['kind'] == 'window' for p in kinds[k]['places']) for k in ('sedan', 'suv'))
 
-# ---- trees: the program that took the pictures and the one that shows them agree
-about, simple = meshes('trees/trees.bin'); _, fine = meshes('trees/trees_near.bin'); code, photos = 'src/view/objects/trees.ts', 'tools/models/trees_far.py'; page = tuple(about['page'])
+# ---- trees: the program that took the pictures and the one that shows them agree, and so does the simulation
+far, (_, g) = strict(data('trees/far.json'), 'far.json'), meshes('trees/trees.bin'); code, photos = 'src/view/objects/trees.ts', 'tools/models/trees_far.py'; page = tuple(far['page'])
 assert blocks('trees/far.bin') == (*page, 1) and webp('trees/far.webp') == page and blocks('trees/leaves.bin')[2] == 1 and webp('trees/leaves.webp') == (1024, 1024)
-views = int(const(photos, r'AZ, EL, EDGE = (\d+)')); assert views == int(const(code, r'VIEWS = (\d+)')) and const(photos, r'EL, EDGE = \d+, \((.*?)\)') == const(code, r'HEIGHTS = \[(.*?)\]')
-for s in (f'{s}_{k}' for s in SPECIES for k in (0, 1)):
-    assert fine[s] <= 3000 and simple[s] <= 420 and len(about['shapes'][s]) == 2, s
-    for half, low, high, x, y, w, h in about['shapes'][s]: assert half > .5 and high > 1 > low and 0 <= x and x + views * w <= page[0] and 0 <= y and y + h <= page[1] / 2, s
+views = int(const(photos, r'AZ, EL, EDGE, FINE = (\d+)')); assert views == int(const(code, r'VIEWS = (\d+)')) and const(photos, r'EL, EDGE, FINE = \d+, \((.*?)\)') == const(code, r'HEIGHTS = \[(.*?)\]') and len(far['shapes']) <= int(const(code, r'SHAPES = (\d+)')) and const(photos, r'\nLIGHT = ([\d.]+)') == const(code, r'LIGHT = ([\d.]+)')
+species = re.findall(r"'(\w+)'", const('tools/models/crowns.py', r'SPECIES = \[(.*?)\]')); drawn = re.findall(r'^  (\w+): \{ tint', open(f'{ROOT}/{code}').read(), re.M); assert set(species) == set(drawn) == {n.rsplit('_', 1)[0] for n in far['shapes']} == set(re.findall(r'^  (\w+): \[', open(f'{ROOT}/src/sim/world.ts').read(), re.M)), 'every kind is known everywhere'
+assert set(json.loads(data('world/city.json'))['species']) <= set(species), 'a kind of the map has no picture'
+for s, strips in far['shapes'].items():
+    assert g[f'{s}_0'] <= 3000 and g[f'{s}_1'] <= 520 and len(strips) == 3, s
+    for i, (half, low, high, x, y, w, h) in enumerate(strips): assert half > .5 and high > 1 and low < 0 and 0 <= x and x + (views if i < 2 else 1) * w <= page[0] and 0 <= y and y + h <= page[1] / 2, s
 
 # ---- things
 info, g = meshes('props/things.bin'); assert set(info) == set(STREET + ROOF) and all(info[n]['roof'] == (n in ROOF) for n in info) and webp('props/atlas.webp') and blocks('props/atlas.bin')[2] == 16 and len(info) == int(const('src/view/objects/props.ts', r'THINGS = (\d+)'))
 for n in info: assert g[f'{n}/0'] <= 900 and g[f'{n}/1'] <= 110, (n, g[f'{n}/0'], g[f'{n}/1'])
 
 # ---- what a phone has to fetch
-start = ['vehicles/vehicles.json', 'vehicles/cars_far.bin', 'trees/trees.bin', 'trees/far.bin']; later = ['vehicles/cars.bin', 'vehicles/pictures.bin', 'trees/leaves.bin', 'trees/trees_near.bin', 'props/things.bin', 'props/atlas.bin']; packed = lambda names: sum(len(gzip.compress(data(n), 6)) for n in names) / 1e6
-assert packed(start + later) < 3, 'too much for a phone'; assert size('textures') < 9 and size('vehicles') + size('trees') + size('props') < 12, 'too much to download'
+start = ['vehicles/vehicles.json', 'vehicles/cars_far.bin', 'trees/far.json', 'trees/far.bin']; later = ['vehicles/cars.bin', 'vehicles/pictures.bin', 'trees/trees.bin', 'trees/leaves.bin', 'props/things.bin', 'props/atlas.bin']; packed = lambda names: sum(len(gzip.compress(data(n), 6)) for n in names) / 1e6
+assert packed(start) < 1.3 and packed(later) < 3.4, 'too much for a phone'; assert size('textures') < 9 and size('vehicles') + size('trees') + size('props') < 12, 'too much to download'
 left = [f for d, _, fs in os.walk(PUB) for f in fs if (f.endswith('.tmp') or f.endswith('.glb')) and any(k in d for k in ('textures', 'vehicles', 'trees', 'props'))]; assert not left or '--old' in sys.argv, left
 print('all good:', ', '.join(f'{k} {size(k):.2f} MB' for k in ('textures', 'vehicles', 'trees', 'props')), f'; a phone fetches {packed(start):.2f} MB of cars, trees and things before the start and {packed(later):.2f} MB later')

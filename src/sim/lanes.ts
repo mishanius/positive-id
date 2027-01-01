@@ -42,6 +42,8 @@ export interface Bay {
   side: number
   /** the car stands along the street, not across */
   along: boolean
+  /** only a bus stands here, always the same one */
+  bus: boolean
   car: number
 }
 
@@ -116,9 +118,9 @@ export class Lanes {
     yield
     this.findZebras(walks)
     yield
-    for (const [x, z, heading] of city.parking) {
-      const bay: Bay = { x, z, heading, lane: -1, s: 0, side: 0, along: true, car: -1 }
-      const place = this.nearest(x, z, 11, (w) => w.kind === 'lane')
+    for (const [x, z, heading, bus] of city.parking) {
+      const bay: Bay = { x, z, heading, lane: -1, s: 0, side: 0, along: true, bus: !!bus, car: -1 }
+      const place = bus ? null : this.nearest(x, z, 11, (w) => w.kind === 'lane')
       if (place) {
         this.at(place.lane, place.s)
         const off = Math.abs(turn(heading, Math.atan2(this.dx, this.dz)))

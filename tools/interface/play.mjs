@@ -27,6 +27,16 @@ page.on('console', (m) => { if (m.type() !== 'error' && m.type() !== 'warning') 
 await page.addInitScript(() => { window.__heard = []; const start = AudioBufferSourceNode.prototype.start; AudioBufferSourceNode.prototype.start = function (when = 0, from = 0, length) { window.__heard.push([performance.now() / 1000, from]); return start.call(this, when, from, length) }
   window.__mouse = []; for (const t of ['mousedown', 'mouseup', 'mousemove', 'click', 'dblclick']) addEventListener(t, (e) => window.__mouse.push(`${t} ${e.target.className || e.target.id || e.target.tagName}`), true) })
 const shot = async (name) => { await page.screenshot({ path: `${process.env.OUT}/play-${tag}-${name}.png` }); log('picture', name) }
+if (process.argv[3] === 'visitor') {
+  // what a normal visitor sees: no record, no line for builders, neither in the menu nor while playing
+  await page.goto(`http://127.0.0.1:${server.address().port}/`)
+  await page.waitForFunction(() => document.querySelector('.title .main')?.textContent === 'Start', null, { timeout: 100000 })
+  const extra = () => page.evaluate(() => { const r = document.querySelector('#record'), q = document.querySelector('#quiet'); return `record ${r ? 'SHOWN' : 'not there'}, line ${q.hidden ? 'hidden' : `"${q.textContent}"`}` })
+  await page.waitForTimeout(2500); log('menu:', await extra()); await shot('visitor-menu')
+  await page.tap('.title .main'); await page.waitForTimeout(900); await page.tap('.brief .main'); await page.waitForTimeout(12000)
+  log('12 s into the mission:', await extra()); await shot('visitor-playing')
+  await browser.close(); server.close(); process.exit(0)
+}
 await page.goto(`http://127.0.0.1:${server.address().port}/?debug=1`)
 await page.waitForTimeout(700); await shot('0-loading')
 await page.waitForFunction(() => window.__pid && document.querySelector('.title'), null, { timeout: 100000 })
@@ -71,28 +81,38 @@ for (let n = 0; n < 2; n++) {
 }
 await page.waitForTimeout(500); s = await state(); log('pinch: zoom from', z, 'to', s.zoom)
 
-// a tap on an armed man who can be seen: bring him into the picture first
+// a tap on an armed man who can be seen: bring him into the picture first, from as far away as a mission begins
 const placed = await page.evaluate(() => {
   const p = window.__pid
-  for (const a of p.find('armed')) { p.look({ x: a.x, z: a.z, fov: 1.6 }); p.step(0.1); p.lock(); p.step(0.2); if (p.state().lock.state === 'locked') { p.lock(); p.step(0.2); return a } }
+  for (const a of p.find('armed')) { p.look({ x: a.x, z: a.z, fov: 6.4 }); p.step(0.1); p.lock(); p.step(0.2); if (p.state().lock.state === 'locked') { p.lock(); p.step(0.2); return a } }
   return null
 })
 log('armed man in view', JSON.stringify(placed))
 await page.waitForTimeout(300)
-await touch('touchStart', [[w / 2 + 3, h / 2 + 2]]); await page.waitForTimeout(70); await touch('touchEnd', [])
-await page.waitForTimeout(700); s = await state(); log('tap:', s.lock, s.messages.join(', ')); await shot('4-locked')
-// closer, until the game confirms the weapon: the cross and the gate must stay where they are
-await touch('touchStart', [[w / 2 - 25, h / 2 - 25], [w / 2 + 25, h / 2 + 25]])
-for (let i = 1; i <= 10; i++) { await touch('touchMove', [[w / 2 - 25 - i * 7, h / 2 - 25 - i * 7], [w / 2 + 25 + i * 7, h / 2 + 25 + i * 7]]); await page.waitForTimeout(30) }
-await touch('touchEnd', []); await page.waitForTimeout(2200)
-log('confirmed', JSON.stringify(await page.evaluate(() => { const seen = (q) => { let o = 1; for (let e = document.querySelector(q); e; e = e.parentElement) o *= +getComputedStyle(e).opacity; return +o.toFixed(2) }; return { state: window.__pid.state().confirmed, word: seen('p.sure'), cross: seen('.arm'), gate: seen('.corner'), zoom: +window.__pid.state().zoom.toFixed(0), lock: window.__pid.state().lock.state } })))
+const seen = (q) => page.evaluate((sel) => { let o = 1; const first = document.querySelector(sel); if (!first || getComputedStyle(first).visibility === 'hidden') return 0; for (let e = first; e; e = e.parentElement) o *= +getComputedStyle(e).opacity; return +o.toFixed(2) }, q)
+const words = () => page.evaluate(() => ['.hints p', '.laser', '.message', 'p.sure'].map((q) => { const e = document.querySelector(q); return e && getComputedStyle(e).visibility !== 'hidden' && +getComputedStyle(e).opacity > 0.5 ? e.textContent : '' }).filter(Boolean).join(' / '))
+const tapAt = async (x, y) => { await touch('touchStart', [[x, y]]); await page.waitForTimeout(50); await touch('touchEnd', []) }
+await tapAt(w / 2 + 3, h / 2 + 2); await page.waitForTimeout(700); s = await state(); log('tap:', s.lock, '| words:', await words()); await shot('4-locked')
+// two quick taps come closer
+const far = s.zoom
+const lockNow = async () => { const q = await page.evaluate(() => { const g = window.__pid.game, d = g?.sim.drone, p = d?.mark && d.mark.kind === 'person' ? g.sim.crowd.list[d.mark.id] : null; return `${window.__pid.state().lock.state} ${d?.mark ? `${d.mark.kind} ${d.mark.id}` : 'nobody'}${p ? ` visible ${p.visible} ${p.doing ?? ''}` : ''}` }); return q }
+log('before the two taps:', await lockNow())
+await tapAt(w / 2 + 3, h / 2 + 2); await page.waitForTimeout(40); const between = await lockNow(); await page.waitForTimeout(30); await tapAt(w / 2 + 3, h / 2 + 2)
+const after = []; for (let i = 0; i < 6; i++) { await page.waitForTimeout(250); after.push(await lockNow()) }
+log('after the first tap:', between, '| after the second:', after.join(', '))
+s = await state(); log('two quick taps: zoom from', far, 'to', s.zoom, ', lock', s.lock)
+if (s.lock !== 'locked') { await tapAt(w / 2, h / 2); await page.waitForTimeout(700); log('locked again:', (await state()).lock) }
+await page.waitForTimeout(1500)
+const danger = await page.evaluate(() => { const d = window.__pid.state().danger, e = document.querySelector('.reach .line'), r = e?.getBoundingClientRect(); return { game: d && [d.x * innerWidth, d.y * innerHeight, d.w * innerWidth, d.h * innerHeight, d.unarmed].map((v) => +v.toFixed(0)), drawn: r && [r.x + r.width / 2, r.y + r.height / 2, r.width, r.height].map((v) => +v.toFixed(0)) } })
+log('ring of 5.5 m: game', JSON.stringify(danger.game), 'drawn', JSON.stringify(danger.drawn), 'seen', await seen('.reach'), '| words:', await words())
+log('confirmed', JSON.stringify({ state: await page.evaluate(() => window.__pid.state().confirmed), word: await seen('p.sure'), cross: await seen('.arm'), gate: await seen('.corner') }))
 await shot('5-sure')
 for (const [name, selector] of [['white', '.film button:nth-child(2)'], ['black', '.film button:nth-child(3)']]) { const down = await press(selector); await page.waitForTimeout(500); log(name, 'pressed state', down, 'mode', (await state()).mode); await shot(`6-${name}`) }
 await press('.film button:nth-child(1)')
-log('fire pressed state', await press('.fire')); await page.waitForTimeout(3500); s = await state(); log('flight', JSON.stringify(s)); await shot('7-flight')
+log('fire pressed state', await press('.fire')); await page.waitForTimeout(3500); s = await state(); log('flight', s.tgo, 's left, lock', s.lock, '| words:', await words()); await shot('7-flight')
 await page.waitForFunction(() => !window.__pid.state().missiles.inFlight, null, { timeout: 60000 }); await page.waitForTimeout(500); await shot('8-hit')
-await page.waitForTimeout(2500); s = await state(); log('after the hit', JSON.stringify(s)); await shot('9-after')
-log('circle button pressed state', await press('.turn button:last-child', 900))
+await page.waitForTimeout(3500); s = await state(); log('after the hit', JSON.stringify(s.messages), '| words:', await words(), '| zoom', s.zoom); await shot('9-after')
+log('flight buttons seen', await seen('.turn'))
 await press('.pause'); await page.waitForTimeout(500); log('pause', (await state()).phase); await shot('10-paused')
 log('mouse events made by fingers on the picture:', JSON.stringify((await page.evaluate(() => window.__mouse)).filter((m) => /picture/.test(m)).slice(0, 5)))
 log('stats', JSON.stringify(await page.evaluate(() => window.__pid.stats())))

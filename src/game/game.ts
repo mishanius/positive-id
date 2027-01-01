@@ -1,8 +1,8 @@
 import type { HudState, SensorMode, TimeOfDay, Vec3 } from '../contracts.ts'
 import type { Person } from '../sim/crowd.ts'
-import { settle, still, WIDE } from '../sim/drone.ts'
-import { RAD, TAU } from '../sim/math.ts'
-import { Simulation, STEP, type Town } from '../sim/simulation.ts'
+import { type Control, settle, still, WIDE } from '../sim/drone.ts'
+import { RAD, smooth, TAU } from '../sim/math.ts'
+import { DEADLY, Simulation, STEP, type Town } from '../sim/simulation.ts'
 import type { Sizes } from '../sim/sizes.ts'
 import { MENU, MISSIONS, wave } from './missions.ts'
 import { type Area, Reports } from './reports.ts'
@@ -13,8 +13,8 @@ const LIMIT = 3
 const MODES: SensorMode[] = ['day', 'whot', 'bhot']
 /** seconds between the last hit and the end of the mission: the player wants to see it */
 const ENDING = 3
-/** field of view with which a mission begins: one can see an area and the people in it */
-const START = 9
+/** after a hit: so many seconds to look at it, then the camera glides out in so many to this view, if nobody touches anything */
+const REST = 4, OUT = 1.5, ROUND = WIDE / 12
 
 /** What the overlay shows before anything has happened. */
 export const nothing = (): HudState => ({
@@ -41,6 +41,8 @@ export class Game {
   private wave = 1
   /** counts down after the decisive hit */
   private ending = -1
+  /** seconds since the last hit, as long as nobody has touched anything; -1: nothing to do. And the view it began with */
+  private rest = -1; private from = 0
   private pending: { at: number; text: string; tone: Tone }[] = []
   private reports: Reports | null = null
   private confirmed = new Set<number>()
@@ -93,7 +95,7 @@ export class Game {
   private reset(armed: number): void {
     const h = this.hud
     this.seconds = this.shots = this.hits = this.armedKilled = 0
-    this.ending = -1; this.pending = []; this.confirmed.clear(); this.lockWas = 'off'
+    this.ending = this.rest = -1; this.pending = []; this.confirmed.clear(); this.lockWas = 'off'
     h.armed.left = h.armed.total = armed; h.unarmedKilled = 0; h.messages.length = 0
     h.hints = this.reports?.areas ?? []
     h.missiles.inFlight = false; h.laser.on = h.laser.blocked = false
@@ -120,7 +122,8 @@ export class Game {
   private look(): void {
     const { sim } = this, { armed, drone } = sim, { world } = this.town, from = Math.atan2(drone.position[2] - drone.centre[1], drone.position[0] - drone.centre[0])
     const far = (p: { x: number; z: number }): number => Math.hypot(p.x - armed.x, p.z - armed.z), SIDES = 24, LOOKS = 15, EVERY = 4
-    let best = -Infinity, at: Area | null = null, angle = 0
+    const { view } = MISSIONS[this.hud.mission.number - 1]
+    let best = -Infinity, at: Area | null = null, who: Person | null = null, angle = 0
     for (const p of armed.men) {
       const area = this.reports!.about(p)
       if (!area) continue
@@ -132,10 +135,12 @@ export class Game {
           // the first seconds count most
           if (!world.between(x, p.y + 1.2, z, area.x + Math.cos(a) * 1500, 1300, area.z + Math.sin(a) * 1500, true)) free += k < LOOKS / 3 ? 2 : 1
         })
-        if (free > best) { best = free; at = area; angle = from + (i / SIDES) * TAU }
+        if (free > best) { best = free; at = area; who = p; angle = from + (i / SIDES) * TAU }
       }
     }
-    if (at) drone.place(at.x, at.z, angle, START * 1.6)
+    // near him, but not on him: the player shall find him
+    const near = view < 5 ? 0.6 : 1
+    if (at && who) drone.place(who.x + (at.x - who.x) * near, who.z + (at.z - who.z) * near, angle, view * 1.6)
     drone.screen(this.width, this.height)
   }
 
@@ -143,7 +148,15 @@ export class Game {
   goto(x: number, z: number): void {
     const { drone, missile } = this.sim, c = this.control
     if (this.hud.phase !== 'playing' || (missile.active && drone.mark)) return
-    c.go = true; c.goX = x; c.goZ = z
+    // three quarters of the area fill the width: so one can see who walks or drives there
+    const area = this.hud.hints?.find((a) => Math.hypot(a.x - x, a.z - z) < a.r)
+    c.go = true; c.goX = x; c.goZ = z; c.goWide = ((area?.r ?? 80) / 80) * 3.5
+  }
+
+  /** Two taps in a row: four times closer at the place of the first, which the camera is already on its way to. At the narrow end back out. */
+  twice(): void {
+    const { drone } = this.sim
+    if (this.hud.phase === 'playing') this.control.zoom *= drone.short < drone.narrow * 1.6 ? drone.short / ROUND : 4
   }
 
   resume(): void { if (this.hud.phase === 'brief' || this.hud.phase === 'paused') this.hud.phase = 'playing' }
@@ -168,7 +181,8 @@ export class Game {
     if (h.phase !== 'playing') { settle(control); control.circle = 0 }
     if (h.phase === 'menu') this.wander()
     // while the player reads, the camera comes closer
-    if (h.phase === 'brief' && sim.drone.short > START) control.pinch = 1 + 0.2 * STEP
+    if (h.phase === 'brief' && sim.drone.short > MISSIONS[h.mission.number - 1].view) control.pinch = 1 + 0.2 * STEP
+    if (h.phase === 'playing') this.easeOut()
     const before = sim.events.length
     if (control.fire) { h.missiles.left--; this.shots++ }
     sim.step(control)
@@ -178,6 +192,17 @@ export class Game {
     for (const m of h.messages) m.age += STEP
     while (h.messages.length && h.messages[0].age > 6) h.messages.shift()
     for (let i = 0; i < this.pending.length; i++) if (this.pending[i].at <= sim.time) { const [m] = this.pending.splice(i--, 1); this.say(m.text, m.tone) }
+  }
+
+  /** After a hit the next man is far away, and so close to the smoke nobody finds him: the camera glides out by itself. Any touch stops it for good. */
+  private easeOut(): void {
+    if (this.rest < 0) return
+    const { control: c, sim: { drone } } = this, was = smooth((this.rest - REST) / OUT)
+    if (touched(c)) { this.rest = -1; return }
+    this.rest += STEP
+    if (this.rest < REST) { this.from = drone.short; return }
+    if (this.from < ROUND) c.pinch = (this.from / ROUND) ** (smooth((this.rest - REST) / OUT) - was)
+    if (this.rest > REST + OUT) this.rest = -1
   }
 
   private say(text: string, tone: Tone, later = 0): void {
@@ -198,11 +223,11 @@ export class Game {
     h.mission.timeLeft = Math.max(0, h.mission.timeLeft - STEP)
     this.armedKilled += armed; h.unarmedKilled += unarmed; h.armed.left -= armed
     if (impact) {
-      if (armed) this.hits++
+      if (armed) { this.hits++; this.rest = 0 }
       if (unarmed) this.say(unarmed === 1 ? 'UNARMED PERSON KILLED' : `${unarmed} UNARMED PEOPLE KILLED`, 'bad')
       if (armed) this.say(armed === 1 ? 'TARGET HIT' : `${armed} TARGETS HIT`, 'good', unarmed ? 1.6 : 0)
       else if (!unarmed) this.say('MISSED', 'warn')
-      if (armed && h.armed.left > 0) this.say(`${h.armed.left} ARMED LEFT`, 'info', unarmed ? 3.4 : 1.8)
+      if (armed && h.armed.left > 0) this.say(h.armed.left === 1 ? '1 ARMED MAN LEFT' : `${h.armed.left} ARMED MEN LEFT`, 'info', unarmed ? 3.4 : 1.8)
     }
     this.watchLock()
 
@@ -271,7 +296,7 @@ export class Game {
     const h = this.hud, { sim } = this, { drone, missile } = sim, [px, py, pz] = drone.position, [tx, , tz] = drone.target, [vx, vy, vz] = drone.view
     h.mode = this.mode; h.fov = drone.fov; h.zoom = WIDE / drone.short
     h.lock.state = drone.state; h.lock.blockedFor = drone.blockedFor
-    this.gate()
+    this.gate(); this.danger()
     h.laser.on = missile.active; h.laser.blocked = missile.active && drone.blockedFor > 0.2
     h.missiles.inFlight = missile.active; h.missiles.tgo = missile.active ? missile.tgo : 0
     const heading = Math.atan2(px - drone.centre[0], pz - drone.centre[1])
@@ -288,6 +313,20 @@ export class Game {
     return h
   }
 
+  /** Who stands so close to the locked target that the blast would kill him too. Walls protect; about the target itself it says nothing. */
+  private danger(): void {
+    const h = this.hud, { drone, crowd, traffic } = this.sim, { world } = this.town, m = drone.mark, p = m && (m.kind === 'car' ? traffic.cars[m.id] : crowd.list[m.id])
+    if (!m || !p) { delete h.danger; return }
+    const tall = (2 * DEADLY) / drone.height
+    drone.project(p.x, p.y, p.z, this.corner)
+    let unarmed = 0
+    for (const q of crowd.list) {
+      if (q.armed || !q.alive || !q.visible || q === p || (m.kind === 'car' && q.car === m.id) || Math.hypot(q.x - p.x, q.z - p.z) > DEADLY + 1) continue
+      if (!world.between(p.x, p.y + 1, p.z, q.x, q.y + 1, q.z, false)) unarmed++
+    }
+    h.danger = { x: 0.5 + (this.corner[0] * this.height) / this.width, y: 0.5 + this.corner[1], w: (tall * this.height) / this.width, h: tall * -drone.view[1], unarmed }
+  }
+
   /** The frame around the locked target: its middle and its size as shares of the picture. */
   private gate(): void {
     const { drone, traffic } = this.sim, { lock } = this.hud, m = drone.mark
@@ -297,6 +336,9 @@ export class Game {
     lock.x = 0.5 + (this.corner[0] * this.height) / this.width; lock.y = 0.5 + this.corner[1]
   }
 }
+
+/** Does the player do anything at this moment? */
+const touched = (c: Control): boolean => c.drag || c.tap || c.lock || c.fire || c.go || c.circle !== 0 || c.pinch !== 1 || c.zoom !== 1 || c.panX !== 0 || c.panY !== 0
 
 /** Another seed for every start. */
 const fresh = (): number => Math.floor(Math.random() * 1e9)

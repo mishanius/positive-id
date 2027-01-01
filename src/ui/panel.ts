@@ -26,8 +26,9 @@ export class Panel {
   private fire = el('button.fire')
   private word = el('b'); private left = el('span')
   private ring = draw('-42 -42 84 84', '<circle r="38" class="spent"/><circle r="38" class="ready"/>')
-  private unlock = el('button.unlock', 'UNLOCK')
+  private unlock = el('button.unlock', 'LET GO')
   private lens = el('div.lens')
+  private turn: HTMLElement
   private thumb = el('b.thumb')
   private air = el('p.air')
 
@@ -56,7 +57,7 @@ export class Panel {
     this.root.append(
       el('div.top.west', stop, el('div', this.time, this.armed)),
       el('div.top.east', el('div', el('div.killed', ...this.boxes, this.killed), el('span', 'UNARMED KILLED'))),
-      this.lens, el('div.turn', left, right), el('div.film', ...this.film), this.unlock, this.fire, this.air)
+      this.lens, this.turn = el('div.turn', left, right), el('div.film', ...this.film), this.unlock, this.fire, this.air)
   }
 
   /** The slider runs with the finger from wherever it was touched: nobody has to hit the small handle. */
@@ -81,8 +82,9 @@ export class Panel {
 
   size(touch: boolean): void { this.rail = this.lens.clientHeight - this.thumb.offsetHeight; this.seen = ''; this.touch = touch }
 
-  /** A few times a second. */
-  update(s: HudState, near: number): void {
+  /** A few times a second. `fly`: the player has met a house in the way, so he has a use for the other side. `close`: somebody would be hit too. */
+  update(s: HudState, near: number, fly: boolean, close: boolean): void {
+    flag(this.turn, 'show', fly)
     this.near = near
     const at = Math.round((this.want < 0 ? near : this.want) * 500) / 500
     const key = `${at} ${this.rail}`
@@ -91,7 +93,7 @@ export class Panel {
 
     put(this.time, clock(s.mission.timeLeft))
     flag(this.time, 'late', s.mission.timeLeft < 60)
-    put(this.armed, `ARMED ${s.armed.left} LEFT`)
+    put(this.armed, `${s.armed.left} ARMED ${s.armed.left === 1 ? 'MAN' : 'MEN'} LEFT`)
     put(this.killed, `${s.unarmedKilled} / ${s.unarmedLimit}`)
     this.boxes.forEach((b, i) => flag(b, 'full', i < s.unarmedKilled))
     this.film.forEach((b, i) => flag(b, 'chosen', FILM[i][0] === s.mode))
@@ -99,6 +101,7 @@ export class Panel {
     const held = s.lock.state === 'locked' || s.lock.state === 'blocked', m = s.missiles
     flag(this.unlock, 'show', held)
     flag(this.fire, 'aimed', held && !m.inFlight && m.left > 0)
+    flag(this.fire, 'care', close)
     flag(this.fire, 'flying', m.inFlight)
     flag(this.fire, 'empty', m.left === 0 && !m.inFlight)
     put(this.word, m.inFlight ? String(Math.ceil(m.tgo)) : 'FIRE')

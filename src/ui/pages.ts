@@ -8,7 +8,7 @@ import type { Store } from './store.ts'
 const FILES = import.meta.glob<string>('/CREDITS.md', { query: '?raw', import: 'default' })
 
 const KEYS = [['Mouse', 'Look around'], ['Wheel', 'Zoom'], ['Click', 'Lock, and let go'], ['Space', 'Fire'], ['1 2 3', 'Day, white hot, black hot'], ['Q E', 'Fly left, fly right'], ['Shift', 'Slow and exact'], ['S', 'Sound'], ['Esc', 'Pause'], ['R', 'Start again']]
-const FINGERS = [['Drag', 'Look around'], ['Pinch', 'Zoom, or use the slider at the left edge'], ['Tap', 'Lock a person or a car'], ['Unlock', 'Let go'], ['Fire', 'The round button'], ['Day, white, black', 'The camera: colours, hot is white, hot is black'], ['Arrows', 'Fly left, fly right, to look behind a house']]
+const FINGERS = [['Drag', 'Look around'], ['Pinch', 'Zoom, or use the slider at the left edge'], ['Tap', 'Lock a person or a car'], ['Tap twice', 'Come closer'], ['Let go', 'The camera is free again'], ['Fire', 'The round button'], ['Day, white hot, black hot', 'The camera: colours, warm is white, warm is black'], ['Map', 'Go to that place'], ['Fly', 'Look from the other side, when a house is in the way']]
 
 export function manual(touch: boolean): HTMLElement {
   return el('section.page.leaf.manual', el('h2', 'How to play'), el('div.scroll',

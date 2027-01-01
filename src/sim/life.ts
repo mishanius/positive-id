@@ -400,10 +400,10 @@ export class Life {
     if ((this.change -= dt) > 0) return
     this.change = rng.range(2, 6)
     if (!traffic.cars.length || !crowd.list.length) return
-    let driving = 0
-    for (const c of traffic.cars) if (c.mode === 'drive' && !c.outer) driving++
-    if (driving >= traffic.wanted) {
-      for (let k = 0; k < 60; k++) { const c = rng.pick(traffic.cars); if (c.mode === 'drive' && !c.armed && !c.outer && c.people.length && traffic.park(c)) break }
+    const driving = traffic.cars.filter((c) => c.mode === 'drive' && !c.outer)
+    if (driving.length >= traffic.wanted) {
+      const free = driving.filter((c) => !c.armed && c.people.length)
+      for (let k = 0; k < 6 && free.length; k++) if (traffic.park(rng.pick(free))) break
     } else {
       // somebody in the street decides to take the car
       for (let k = 0; k < 24; k++) {

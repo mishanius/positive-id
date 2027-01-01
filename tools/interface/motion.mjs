@@ -62,6 +62,11 @@ check(zoom.length >= 6 && zoom.every((c) => !/\d, \d/.test(c)), `slider while dr
 check(pan.length >= 6 && pan.every((c) => /^pan\(-5, 0, /.test(c)), `${pan.length} pan calls, like ${pan.at(-1)}`)
 check(!calls.some((c) => c.startsWith('lock')), 'no lock by accident')
 
+// a finger that trembles while it taps moves nothing
+await page.evaluate(() => { window.__calls.length = 0 })
+await touch('touchStart', [[1, 200, 300]]); for (const [x, y] of [[201, 301], [203, 300], [202, 302]]) { await touch('touchMove', [[1, x, y]]); await page.waitForTimeout(15) } await touch('touchEnd', []); await page.waitForTimeout(400)
+check((await page.evaluate(() => window.__calls)).join().startsWith('lock(') && (await page.evaluate(() => window.__calls)).length === 1, `trembling tap: ${(await page.evaluate(() => window.__calls)).join(' ')}`)
+
 // a short tap locks, a long one and a moving one do not
 for (const [name, hold, way, want] of [['tap', 60, 0, 1], ['long press', 600, 0, 0], ['small drag', 60, 14, 0]]) {
   await page.evaluate(() => { window.__calls.length = 0 })
@@ -69,6 +74,55 @@ for (const [name, hold, way, want] of [['tap', 60, 0, 1], ['long press', 600, 0,
   const locks = (await page.evaluate(() => window.__calls)).filter((c) => c.startsWith('lock'))
   check(locks.length === want, `${name}: ${locks.join(' ') || 'no lock'}`)
 }
+// two quick taps come closer, slow ones and far ones lock twice
+for (const [name, wait, way, want] of [['two quick taps', 120, 8, 'lock,twice'], ['two slow taps', 500, 0, 'lock,lock'], ['two taps far apart', 120, 90, 'lock,lock'], ]) {
+  await page.waitForTimeout(400); await page.evaluate(() => { window.__calls.length = 0 })
+  for (const [x, pause] of [[200, wait], [200 + way, 40]]) { await touch('touchStart', [[1, x, 330]]); await page.waitForTimeout(50); await touch('touchEnd', []); await page.waitForTimeout(pause) }
+  const got = (await page.evaluate(() => window.__calls)).filter((c) => !c.startsWith('pan')).map((c) => c.split('(')[0]).join()
+  check(got === want, `${name}: ${got}`)
+}
+
+// the first steps, one after the other: closer, lock, fire; the search only after the first hit
+const line = () => page.evaluate(() => { const p = [...document.querySelectorAll('.hints p')].find((e) => !e.classList.contains('done')); return p && getComputedStyle(p.parentElement).visibility !== 'hidden' ? p.querySelector('b').textContent : '' })
+const set = async (o) => { await page.evaluate((q) => window.__set(q), o); await page.waitForTimeout(900) }
+await page.evaluate(() => { localStorage.clear() }); await page.reload(); await page.waitForTimeout(800)
+await page.evaluate(() => window.__show('brief')); await page.waitForTimeout(100); await page.evaluate(() => window.__show('start')); await page.waitForTimeout(400)
+const steps = [await line()], fly = () => page.evaluate(() => getComputedStyle(document.querySelector('.turn')).visibility)
+await set({ fov: 1.6, zoom: 30 }); steps.push(await line())
+const held = { state: 'locked', x: 0.5, y: 0.5, w: 0.3, h: 0.14, blockedFor: 0 }
+await set({ lock: held }); steps.push(await line())
+await set({ missiles: { left: 7, total: 8, inFlight: true, tgo: 8 } }); steps.push(await line())
+await set({ missiles: { left: 7, total: 8, inFlight: false, tgo: 0 }, lock: { ...held, state: 'off' }, armed: { left: 2, total: 3 } }); steps.push(await line())
+check(steps.join(' > ') === 'PINCH OR TAP TWICE > TAP A PERSON > FIRE >  > AMBER AREAS ON THE MAP: LOOK THERE', `first steps: ${steps.join(' > ')}`)
+const hidden = await fly()
+await set({ lock: { ...held, state: 'blocked' } })
+check(hidden === 'hidden' && (await fly()) === 'visible' && (await line()) === 'FLY', `flight buttons: first ${hidden}, after a house in the way ${await fly()} with the line ${await line()}`)
+await set({ lock: { ...held, state: 'off' } }); await page.evaluate(() => window.__show('brief')); await page.evaluate(() => window.__show('start')); await page.waitForTimeout(300)
+check((await fly()) === 'visible', 'they stay')
+
+// a tap on the small map: the whole city from afar, the piece round the camera when it looks closely
+const map = await page.locator('.map').boundingBox(), tapMap = async (x, y) => { await page.evaluate(() => { window.__calls.length = 0 }); await touch('touchStart', [[1, map.x + map.width * x, map.y + map.height * y]]); await page.waitForTimeout(50); await touch('touchEnd', []); await page.waitForTimeout(60); return (await page.evaluate(() => window.__calls)).filter((c) => c.startsWith('goto')).map((c) => c.match(/-?[\d.]+/g).map(Number))[0] }
+const wide = await tapMap(0.75, 0.5)
+await set({ zoom: 80, fov: 0.6, footprint: [290, 90, 310, 90, 310, 110, 290, 110] })
+const close = [await tapMap(0.5, 0.5), await tapMap(0.75, 0.5)]
+check(Math.hypot(wide[0] - 300, wide[1]) < 6, `map from afar: a tap at three quarters goes to ${wide}`)
+check(Math.hypot(close[0][0] - 300, close[0][1] - 100) < 3 && Math.hypot(close[1][0] - 400, close[1][1] - 100) < 3, `map from close: the middle goes to ${close[0]}, three quarters to ${close[1]}`)
+await set({ zoom: 50 }); const still = await tapMap(0.75, 0.5); await set({ zoom: 20 }); const back = await tapMap(0.75, 0.5)
+check(Math.abs(still[0] - 400) < 4 && Math.abs(back[0] - 300) < 6, `it stays close at x50 (${still}) and goes back at x20 (${back})`)
+
+// the name of the place under the cross, and nothing where there is none
+const place = () => page.evaluate(() => { const p = document.querySelector('.place'); return p.classList.contains('show') ? p.textContent : '' }), at = async (x, z) => { await set({ footprint: [x - 10, z - 10, x + 10, z - 10, x + 10, z + 10, x - 10, z + 10] }); return place() }
+const names = [await at(30, 140), await at(118, 62), await at(0, -400), await at(-430, 40)]
+check(names.join() === 'City park,Bus station,,Promenade', `names of places: ${names.join(', ')}`)
+
+// the arrow to the nearest area can be touched
+await page.evaluate(() => window.__show('guide')); await page.waitForTimeout(400)
+const arrow = await page.locator('.guide').boundingBox(); await page.evaluate(() => { window.__calls.length = 0 })
+await touch('touchStart', [[1, arrow.x + 28, arrow.y + 24]]); await page.waitForTimeout(50); await touch('touchEnd', []); await page.waitForTimeout(60)
+const went = (await page.evaluate(() => window.__calls)).join(' ')
+check(/^goto\(-?\d+, -?\d+\)$/.test(went) && arrow.width >= 48 && arrow.height >= 48, `the arrow, ${arrow.width.toFixed(0)} x ${arrow.height.toFixed(0)} px: ${went}`)
+await page.evaluate(() => window.__show('search')); await page.waitForTimeout(200)
+
 // held buttons
 await page.evaluate(() => { window.__calls.length = 0 })
 const b = await page.locator('.turn button').first().boundingBox()

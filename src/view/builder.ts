@@ -70,11 +70,12 @@ export class Builder {
 
   readonly air: [first: number, later: number]
 
-  /** `samples` as in the real picture, `short` as in the real shadow map; `gentle`: after a fall */
+  /** `samples` as in the real picture, `short`: depth in 16 bits, as on a phone; `gentle`: after a fall */
   constructor(private readonly renderer: THREE.WebGLRenderer, samples: number, short: boolean, gentle: boolean) {
     this.air = air(gentle, renderer.extensions.has('KHR_parallel_shader_compile'))
-    this.lit = target(8, 8, { samples, depthBuffer: true })
-    this.dark = new THREE.WebGLRenderTarget<THREE.Texture>(8, 8, { format: THREE.RedFormat, depthBuffer: true, depthTexture: new THREE.DepthTexture(8, 8, short ? THREE.UnsignedShortType : THREE.UnsignedIntType), generateMipmaps: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter })
+    const depth = () => new THREE.DepthTexture(8, 8, short ? THREE.UnsignedShortType : THREE.UnsignedIntType)
+    this.lit = target(8, 8, { samples, depthBuffer: true, depthTexture: depth() })
+    this.dark = new THREE.WebGLRenderTarget<THREE.Texture>(8, 8, { format: THREE.RedFormat, depthBuffer: true, depthTexture: depth(), generateMipmaps: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter })
     // the library asks the chip what it can do when it sets up its first target: now, before a shader keeps the chip from answering
     for (const t of [this.lit, this.dark, this.plain]) renderer.initRenderTarget(t)
     // the page must not ask what went wrong: the question alone costs as much as the shader
@@ -106,7 +107,7 @@ export class Builder {
   }
 
   /** picture-wide steps; `screen`: it draws to the page itself */
-  pass(p: Pass, side: Side = 'day', screen = false): void {
+  pass(p: Pick<Pass, 'material' | 'scene' | 'eye'>, side: Side = 'day', screen = false): void {
     const id = `pass ${p.material.name}`
     if (this.known.has(id)) return
     this.known.add(id)

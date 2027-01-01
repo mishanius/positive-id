@@ -82,8 +82,16 @@ async function main(): Promise<void> {
     for (let i = 0; i < bytes.length; i += 24576) text += String.fromCharCode(...bytes.subarray(i, i + 24576))
     return btoa(text)
   }
-  const send = async (px: number, to: string): Promise<number> => {
-    const c = Object.assign(document.createElement('canvas'), { width: px, height: px }), g = c.getContext('2d')!, bytes = paint(px), d = g.createImageData(px, px), row = px * 4
+  const send = (px: number, to: string): Promise<number> => post(px, paint(px), to)
+  /** a square of ground from straight above */
+  const plan = (x: number, z: number, half: number, px: number, to: string): Promise<number> => {
+    const t = city.pages.plan(view.renderer, x, z, half, px), bytes = new Uint8Array(px * px * 4)
+    view.renderer.readRenderTargetPixels(t, 0, 0, px, px, bytes); t.dispose()
+    for (let i = 3; i < bytes.length; i += 4) bytes[i] = 255
+    return post(px, bytes, to)
+  }
+  const post = async (px: number, bytes: Uint8Array<ArrayBuffer>, to: string): Promise<number> => {
+    const c = Object.assign(document.createElement('canvas'), { width: px, height: px }), g = c.getContext('2d')!, d = g.createImageData(px, px), row = px * 4
     for (let y = 0; y < px; y++) d.data.set(bytes.subarray(y * row, (y + 1) * row), (px - 1 - y) * row)
     g.putImageData(d, 0, 0)
     return (await fetch(to, { method: 'POST', body: await new Promise<Blob | null>((done) => c.toBlob(done, 'image/png')) })).status
@@ -104,6 +112,6 @@ async function main(): Promise<void> {
   }
   // what tools that play the game expect of a page
   Object.assign(window, { __pid: { ready: Promise.resolve(), stats: () => view.stats(), state: () => ({ phase: 'test page' }), picture: () => Promise.resolve() } })
-  Object.assign(window, { builds, shot, bench, over, send, view, city, result: { marks, settled: city.settled } })
+  Object.assign(window, { builds, shot, bench, over, send, plan, view, city, result: { marks, settled: city.settled } })
 }
 main().catch((e: Error) => Object.assign(window, { result: { failed: e.stack } }))

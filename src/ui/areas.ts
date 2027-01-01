@@ -6,8 +6,8 @@ export interface Outlook {
   x: number; z: number
   /** the area the camera looks into, as a number in `hints`, or -1 */
   inside: number
-  /** when no area is in the picture: the way to the nearest one, as an angle on the screen (0 right, clockwise) and in metres to its edge */
-  way: { angle: number; metres: number } | null
+  /** when no area is in the picture: the way to the nearest one, as an angle on the screen (0 right, clockwise) and in metres to its edge; x, z is its middle */
+  way: { angle: number; metres: number; x: number; z: number } | null
 }
 
 /** The ground under the cross: where the diagonals of the ground in the picture meet. */
@@ -39,5 +39,5 @@ export function outlook(s: Pick<HudState, 'footprint' | 'hints' | 'sight'>): Out
   const h = s.hints![best], dx = h.x - x, dz = h.z - z, sin = Math.sin(s.sight.azimuth), cos = Math.cos(s.sight.azimuth)
   // on the screen up is the direction of view, and the ground is seen at an angle: what lies ahead looks nearer
   const right = -dx * cos + dz * sin, up = (dx * sin + dz * cos) * Math.sin(s.sight.depression)
-  return { x, z, inside, way: { angle: Math.atan2(-up, right), metres: near } }
+  return { x, z, inside, way: { angle: Math.atan2(-up, right), metres: near, x: h.x, z: h.z } }
 }

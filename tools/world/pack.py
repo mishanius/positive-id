@@ -109,15 +109,21 @@ def trees(c: Columns, some: list, fine: bool) -> None:
     c.add('tree.z', np.rint(t[:, 1] * unit), 1)
     c.add('tree.scale', np.rint(t[:, 3] * 40))
     c.add('tree.turn', steps(t[:, 4], 64))
+    r, g, b = (t[:, 5].astype(int) >> 8 * k + 3 & 31 for k in (2, 1, 0))       # red and blue as distance from green: small numbers
+    c.add('tree.green', g)
+    c.add('tree.red', r - g)
+    c.add('tree.blue', b - g)
 
 
 def props(c: Columns, some: list, names: list, fine: bool) -> None:
-    t, unit = np.array([(names.index(p[0]), *p[1:]) for p in some], float), 100 if fine else 10
+    t, unit = np.array([(names.index(p[0]), *p[1:4]) for p in some], float), 100 if fine else 10
     assert (np.diff(t[:, 0]) >= 0).all()
     c.add('prop.of', np.bincount(t[:, 0].astype(int), minlength=len(names)))
     c.add('prop.x', np.rint(t[:, 1] * unit), 1)
     c.add('prop.z', np.rint(t[:, 2] * unit), 1)
-    c.add('prop.heading', steps(t[:, 3], 256))
+    c.add('prop.heading', steps(t[:, 3], 1024))
+    c.add('prop.high', [i for i, p in enumerate(some) if len(p) > 4], 1)       # the few that do not stand on the ground
+    c.add('prop.y', [round(p[4] * 100) for p in some if len(p) > 4])
 
 
 def bays(c: Columns, some: list, fine: bool) -> None:
@@ -247,9 +253,9 @@ def arrange(city: dict, around: tuple[list, list] = ([], [])) -> dict:
         out = []
         for outside in (False, True):
             some = [q for q in city[key] if far(q[i], q[i + 1]) == outside]
-            if kind is None:        # places for cars keep their classes, the most important first; the class itself is not written
-                parts = [[q[:3] for q in some if q[3] == k] for k in sorted({q[3] for q in some})]
-                some = [part[n] for part in parts for n in row_order(part)]
+            if kind is None:        # places for cars keep their classes, the most important first; the class itself is not written. Class 10: buses
+                parts = [(k, [q[:3] for q in some if q[3] == k]) for k in sorted({q[3] for q in some})]
+                some = [part[n] + [1] * (k == 10) for k, part in parts for n in row_order(part)]
             else:
                 some = [some[n] for n in curve_order([q[i] for q in some], [q[i + 1] for q in some], 12.0)]
                 some.sort(key=kind)
@@ -362,6 +368,8 @@ def sheet(c: Columns, ground: Triangles, half: float, cell: float) -> None:
         x = lo[e, 0] + (hi[e, 0] - lo[e, 0]) * (z - lo[e, 1]) / (hi[e, 1] - lo[e, 1])
         np.bitwise_xor.at(flip, (row, np.clip(np.ceil((x + half) / cell - 0.5).astype(np.int64), 0, n)), 1)
         kinds[np.bitwise_xor.accumulate(flip, axis=1)[:, :n] == 1] = k
+    for i, j in np.argwhere(kinds == 15):       # the middle of the cell lies exactly on a corner
+        kinds[i, j] = kinds[i, j - 1]
     borders(c, kinds)
     # the height of the sand, one number for 4 x 4 cells
     sand, m = LAYERS.index('sand'), math.ceil(n / 4)
@@ -404,7 +412,11 @@ def pack(city: dict, blob: bytes) -> dict[str, bytes]:
         houses(c, part('buildings'), near)
         trees(c, part('trees'), near)
         props(c, part('props'), names, near)
-        bays(c, part('parking'), near)
+        bays(c, [q for q in part('parking') if len(q) == 3], near)
+        buses = [q for q in part('parking') if len(q) == 4]
+        c.add('bus.x', [round(q[0] * 10) for q in buses], 1)
+        c.add('bus.z', [round(q[1] * 10) for q in buses], 1)
+        c.add('bus.heading', [round(q[2] * 100) for q in buses])
         lanes(c, city['lanes'], *((0, count['lanes']) if near else (count['lanes'], len(city['lanes']))))
         nodes, edges = city['walks']['nodes'], city['walks']['edges']
         if near:
@@ -412,8 +424,10 @@ def pack(city: dict, blob: bytes) -> dict[str, bytes]:
         else:
             walks(c, nodes[count['nodes']:], edges[count['edges']:], count['nodes'])
         sheet(c, ground, *((NEAR, 0.5) if near else (1640.0, 2.0)))  # the fine one covers all that is raised
+    centre.head['names'] = city['names']
     lines(centre, 'area', [a['p'] for a in city['areas']], 10)
     centre.add('area.kind', [AREAS.index(a['kind']) for a in city['areas']])
+    centre.add('area.colour', [a.get('colour', 0) for a in city['areas']])
     d = np.array(city['entrances'], float)
     centre.add('door.x', cm(d[:, 0]), 1)
     centre.add('door.z', cm(d[:, 1]), 1)

@@ -12,6 +12,10 @@ export const CROWNS: Record<string, readonly [middle: number, wide: number, high
   olive: [3.3, 2.3, 1.95, 0.2],
   bush: [0.8, 0.92, 0.7, 0.5],
   hedge: [0.7, 0.95, 0.8, 0.6],
+  eucalyptus: [7.5, 3.5, 4.5, 0.3],
+  sycamore: [5.2, 4.5, 3.0, 0.35],
+  pine: [6.5, 3.0, 3.0, 0.22],
+  bougainvillea: [1.1, 1.3, 1.0, 0.5],
 }
 /** the outer leaves let the view through: only this part of a crown stops it */
 const DENSE = 0.75
