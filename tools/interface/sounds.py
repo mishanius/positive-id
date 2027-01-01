@@ -160,8 +160,8 @@ def main():
     wav = HERE / 'cache/sounds.wav'
     subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'f32le', '-ar', str(RATE), '-ac', '1', '-i', '-', '-c:a', 'pcm_s16le', str(wav)], input=whole.astype(np.float32).tobytes(), check=True)
     clean = ['-map_metadata', '-1', '-fflags', '+bitexact', '-flags:a', '+bitexact']
-    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', str(wav), *clean, '-c:a', 'libopus', '-b:a', '44k', '-application', 'audio', str(out / 'sounds.ogg')], check=True)
-    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', str(wav), *clean, '-c:a', 'libmp3lame', '-b:a', '64k', '-ar', '44100', str(out / 'sounds.mp3')], check=True)
+    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', str(wav), *clean, '-c:a', 'libopus', '-b:a', '32k', '-application', 'audio', str(out / 'sounds.ogg')], check=True)
+    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', str(wav), *clean, '-c:a', 'libmp3lame', '-b:a', '40k', '-ar', '24000', str(out / 'sounds.mp3')], check=True)
     mark = hashlib.sha1((out / 'sounds.ogg').read_bytes()).hexdigest()[:8]
     rows = ',\n'.join(f"  {k}: [{v[0]}, {v[1]}]" for k, v in table.items())
     (ROOT / 'src/audio/table.ts').write_text(

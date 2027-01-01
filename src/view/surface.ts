@@ -125,12 +125,12 @@ export const shared = {
 export const lean = { on: false, screen: true }
 
 /** a pattern that is fixed to the ground would crawl over these */
-const MOVES = /^(people|carried|cars|far cars|missile|plume|sea)$/
+const MOVES = /^(people|carried|cars|far cars|missile|plume|sea|lump)$/
 
 const TOOLS = /* glsl */ `
 struct Surface {
   vec3 albedo; vec3 normal; float roughness; float metal; float ao; float clearcoat; float translucency; vec3 emission; float alpha;
-  /* °C above the air */ float heat; /* °C gained in full sun */ float sunWarm; /* 0..1, share of the cold sky it mirrors in thermal */ float mirror;
+  /* °C above the air */ float heat; /* °C gained in full sun */ float sunWarm; /* 0..1, share of the cold sky it mirrors in thermal */ float mirror; /* only for the names in MOVES: 0 for a thing that stands still now, as a parked car */ float moves;
 };
 uniform float sfTime, sfNight; uniform sampler2D sfGrain;
 float sfPixel;
@@ -412,7 +412,7 @@ void main() {
 #ifdef SF_DOUBLE
   if (!gl_FrontFacing) vNormal = -vNormal;
 #endif
-  Surface s = Surface(vec3(.45), vNormal, .85, 0., 1., 0., 0., vec3(0.), 1., 0., 6., .05);
+  Surface s = Surface(vec3(.45), vNormal, .85, 0., 1., 0., 0., vec3(0.), 1., 0., 6., .05, 1.);
   {
 ${spec.surface}
   }`
@@ -430,7 +430,10 @@ const fragmentShader = (spec: SurfaceSpec, heat: boolean) => same(/* glsl */ `${
 ${heat ? /* glsl */ `
   // the ground remembers the last hour; everything above it, as far as we know, only the sun of now
   bool sfGround = vNormal.y > .7 && vWorld.y < .75 && max(abs(vWorld.x), abs(vWorld.z)) < sfWarmHalf;
-  sfOut = vec4(sfTemperature(s, V, sfGround ? sfRemembered(vWorld.xz) : sfFaces ? sfSunlight(vWorld, vNormal) : 0.), 0., 0., sfCover);` : /* glsl */ `
+  sfOut = vec4(sfTemperature(s, V, sfGround ? sfRemembered(vWorld.xz) : sfFaces ? sfSunlight(vWorld, vNormal) : 0.), 0., 0., sfCover);
+#ifdef SF_MOVES
+  sfOut.g = s.moves;
+#endif` : /* glsl */ `
   // asked for only once here: it is by far the longest piece, and every further call would double what has to be built
 #ifdef SF_LEAF
   float sfSun = sfFaces || s.translucency > 0. ? sfSunlight(vWorld, sfFaces ? vNormal : sfSunDir) : 0.;
@@ -443,6 +446,10 @@ ${heat ? /* glsl */ `
   sfOut = sfDayLight(s, V, sfSun);
 #ifdef SF_CUTOUT
   sfOut.a = sfCover;
+#endif
+#ifdef SF_MOVES
+  // over 2: it moves by itself (calm.ts); the rim of a leaf or a sleeve has to stay a share of the dot
+  if (s.moves > .5 && sfCover > .98) sfOut.a += 2.;
 #endif
 #ifdef SF_SCREEN
   sfOut.rgb = mix(sfOut.rgb * 12.92, 1.055 * pow(sfOut.rgb, vec3(.41666)) - .055, step(.0031308, sfOut.rgb));

@@ -7,7 +7,7 @@ import { Radio } from './radio.ts'
 import { TABLE } from './table.ts'
 
 const state = (): HudState => ({
-  mission: { number: 1, name: '', brief: '', timeLeft: 480 }, phase: 'playing', mode: 'day', zoom: 1, fov: 14, confirmed: false,
+  mission: { number: 1, name: '', brief: '', timeLeft: 480, voice: 'start1' }, phase: 'playing', mode: 'day', zoom: 1, fov: 14, confirmed: false,
   lock: { state: 'off', x: 0.5, y: 0.5, w: 0, h: 0, blockedFor: 0 }, laser: { on: false, blocked: false }, missiles: { left: 8, total: 8, inFlight: false, tgo: 0 },
   armed: { left: 3, total: 3 }, unarmedKilled: 0, unarmedLimit: 3, drone: { altitude: 1300, heading: 0, speed: 45 },
   sight: { azimuth: 0, depression: 0.8, range: 1800, lat: 0, lon: 0 }, footprint: [], messages: [],
@@ -110,7 +110,33 @@ test('the marked areas: a word for who looks elsewhere, one for a new report, ne
   assert.ok(map[0].t > 8 && map[0].t < 16 && Math.abs(map[1].t - 35.2) < 0.2, map.map((c) => c.t.toFixed(1)).join())
 })
 
+test('a chase from the alert to the end, with every part in its own words', () => {
+  const part = (o: Partial<NonNullable<HudState['chase']>>) => (s: HudState): void => { s.chase = { phase: 'alert', x: 0, z: 0, left: 15, of: 15, metres: 300, follow: 0, near: false, ...s.chase, ...o } }
+  const mark = { x: 0.5, y: 0.5, w: 0.1, h: 0.1 }
+  const r = play(90, {
+    5: part({ phase: 'alert' }), 20: part({ phase: 'door' }), 22: part({ mark }), 26: part({ phase: 'car', mark: undefined, near: true }), 30: part({ follow: 0.5 }), 31: part({ near: false }), 41: part({ phase: 'lost' }), 46: part({ phase: 'car', near: true }),
+    52: part({ phase: 'approved', near: false }), 60: (s) => { s.lock.state = 'locked'; fire(s) }, 70: (s, h) => { land(s, h, 1, 0, 'vehicle'); s.armed.left++; s.lock.state = 'off'; part({ phase: 'stopped' })(s) }, 73: (s) => { delete s.chase },
+  })
+  assert.deepEqual(r.words, ['start1', 'alert1', 'go', 'him', 'car', 'keep', 'slip', 'news', 'him', 'cleared', 'now', 'locked1', 'away1', 'road', 'five', 'stopped1'])
+  const him = r.said.find((c) => c.lines[0] === 'him')!
+  assert.ok(Math.abs(him.t - 22) < 0.1, `he is greeted when he is seen, not when he comes out: ${him.t}`)
+})
+
+test('too late at the door, then away; and an unarmed person who dies with him is never called good work', () => {
+  const part = (phase: NonNullable<HudState['chase']>['phase']) => (s: HudState): void => { s.chase = { phase, x: 0, z: 0, left: 15, of: 15, metres: 0, follow: 0, near: true } }
+  assert.deepEqual(play(40, { 5: part('alert'), 9: part('door'), 12: part('lost'), 27: part('away') }).words, ['start1', 'alert1', 'late', 'escaped'])
+  const r = play(40, { 5: part('approved'), 6: fire, 16: (s, h) => { land(s, h, 1, 1, 'vehicle'); part('stopped')(s) } })
+  assert.deepEqual(r.words.filter((w) => /stopped|unarmed|vehicle|good/.test(w)), ['unarmed1'])
+})
+
+test('a level is greeted with the words its data names', () => {
+  const s = state(); s.mission.number = 9; s.mission.voice = 'pairs'
+  assert.deepEqual(play(4, {}, s).words, ['pairs'])
+})
+
 test('every recorded sound is used somewhere, and nothing else is asked for', () => {
   const code = ['radio.ts', 'sound.ts'].map((f) => fs.readFileSync(new URL(f, import.meta.url), 'utf8')).join()
-  for (const name of Object.keys(TABLE)) assert.ok(new RegExp(`['. ]${name}\\b`).test(code), `${name} is never played`)
+  // the greetings are named by the data of the levels
+  const levels = fs.readFileSync(new URL('../contracts.ts', import.meta.url), 'utf8').match(/type Greeting = (.*)/)![1]
+  for (const name of Object.keys(TABLE)) assert.ok(new RegExp(`'${name}'|TABLE\\.${name}\\b`).test(code + levels), `${name} is never played`)
 })

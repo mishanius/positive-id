@@ -224,6 +224,141 @@ def low_ready(s, pitch=-10, high=1.285):
     return s
 
 
+# A man who hides his rifle walks and stands like everybody else; only one arm does not swing. The rifle is real and hangs in the frame holdR.
+
+
+def along_leg(s, out=0.0):
+    """the right arm hangs, the rifle under it points to the ground, close behind the leg"""
+    n = len(s)
+    calm(s, ('R UpperArm', 'R Forearm', 'R Hand'), 0.12)
+    down = np.array([0.02, -1.0, 0.05])
+    r = np.broadcast_to(basis(down, Z, 'zy'), (n, 3, 3))
+    # it goes a little with the leg, or the knee would come through it
+    leg = s.since_rest('R Thigh') @ np.array([0, -1.0, 0])
+    r = about(X, -0.35 * np.arctan2(leg[:, 2], -leg[:, 1])) @ r
+    g = s.point('Pelvis', hips(s) + np.array([-0.215, -0.075, -0.035]))
+    grip(s, 'R', g + r @ np.array([0.0, -0.045, -0.012]), r @ np.array([0.1, -0.1, 1.0]), r @ np.array([0, 1.0, 0.2]), (-0.3, 0, -1), close=70)
+    carry_frames(s)
+    s.hold['holdR'] = (r, g)
+    return s
+
+
+def under_coat(s):
+    """a short rifle upright under the right arm, inside the jacket; the hand holds the jacket together in front of it"""
+    n = len(s)
+    calm(s, ('R Clavicle',), 0.4)
+    rest_hand(s, 'R', 'Spine1', hips(s) + [0.118, 0.19, front(s) + 0.018], (-0.86, -0.1, 0.05), (0.1, 1, 0.1), (1, -0.5, -0.5), 48)
+    r = s.since_rest('Spine1') @ basis(np.array([0.04, -1.0, 0.06]), Z, 'zy')
+    carry_frames(s)
+    s.hold['holdR'] = (r, s.point('Spine1', hips(s) + np.array([-0.105, 0.17, 0.0])))
+    return s
+
+
+def trail(s):
+    """Running with the rifle in one hand: level at the hip, the muzzle ahead and a little down"""
+    n = len(s)
+    calm(s, ('R UpperArm', 'R Forearm', 'R Hand'), 0.3)
+    r = s.since_rest('Pelvis') @ (about(Y, deg(7)) @ about(X, deg(16)))
+    g = s.point('Spine1', hips(s) + np.array([-0.30, 0.015, 0.06]))
+    grip(s, 'R', g + r @ np.array([0.0, -0.045, -0.012]), r @ np.array([0.12, -0.35, 1.0]), r @ np.array([0, 1.0, 0.3]), (-0.35, 0.1, -1), close=70)
+    carry_frames(s)
+    s.hold['holdR'] = (r, g)
+    return s
+
+
+def turns(t, *points):
+    """smoothly through given rotations at given seconds"""
+    at = [p[0] for p in points]
+    out = np.broadcast_to(points[0][1], (len(t), 3, 3)).copy()
+    for i in range(len(at) - 1):
+        now = t >= at[i]
+        a, b = (np.broadcast_to(points[k][1], (len(t), 3, 3)) for k in (i, i + 1))
+        out[now] = mix(a, b, smooth((t - at[i]) / (at[i + 1] - at[i])))[now]
+    return out
+
+
+def open_bag(s):
+    """4 seconds: swings the long bag from the back to the front, opens it, lifts the rifle out of it and looks at it, puts it back, shuts the bag and swings it back.
+    The frame holdBack is the bag, holdL its lid, holdR the rifle. The opening looks up and ahead: the camera sees into it."""
+    from things import HINGE, IN_BAG, SLUNG
+    n = len(s)
+    t = np.arange(n) / mo.FPS
+    k = scale(s)
+    back(s)
+    r0, p0 = s.hold['holdBack']
+    slung = mo.matrix(np.array(SLUNG[3:]))
+    worn, at = r0 @ slung, p0 + np.einsum('tij,j->ti', r0, np.array(SLUNG[:3]))
+    lying = np.stack([np.array([0, -0.57, 0.82]), np.array([-1.0, 0, 0]), np.array([0, -0.82, -0.57])], 1)
+    beside = basis(np.array([1.0, 0.1, 0.1]), np.array([0.1, 0.6, 0.8]), 'zy')
+    bag = turns(t, (0.1, worn), (0.55, beside), (0.95, lying), (3.1, lying), (3.5, beside), (3.9, worn))
+    path = keys(t, (0, (0, 0, 0)), (0.1, (0, 0, 0)), (0.55, (1, 0, 0)), (0.95, (0, 1, 0)), (1.0, (0, 1, 0)), (3.05, (0, 1, 0)), (3.1, (0, 1, 0)), (3.5, (1, 0, 0)), (3.9, (0, 0, 0)), (4.0, (0, 0, 0)))
+    share = np.clip(path, 0, 1)
+    p = at * (1 - share[:, :1] - share[:, 1:2]).clip(0) + np.array([-0.38, 1.12 * k, 0.05]) * share[:, :1] + chest(s, (0.02, 1.0 * k, front(s) + 0.13)) * share[:, 1:2]
+    lid = deg(-125 * (smooth((t - 1.0) / 0.25) - smooth((t - 2.8) / 0.25)))
+    y = np.array([0, 1.0, 0])
+    lr = bag @ about(y, lid)
+    lp = p + np.einsum('tij,j->ti', bag, HINGE) - np.einsum('tij,j->ti', lr, HINGE)
+    on = lambda m, o, q: o + np.einsum('tij,j->ti', m, np.asarray(q, float))
+    look(s, 0, 34 * (smooth((t - 0.7) / 0.35) - smooth((t - 3.0) / 0.35)))
+    bend(s, lean=7 * (smooth((t - 0.7) / 0.35) - smooth((t - 3.0) / 0.35)))
+    loose = {b: fist(s, b) for b in 'LR'}
+    # the rifle comes out, a hand's breadth above the bag and turned a little towards him
+    lift = smooth((t - 1.35) / 0.3) - smooth((t - 2.45) / 0.3)
+    gr = about(Y, deg(-14 * lift)) @ about(X, deg(-24 * lift)) @ bag @ IN_BAG[0]
+    gp = on(bag, p, IN_BAG[1]) + np.outer(lift, (-0.03, 0.15, 0.05))
+    # the right hand brings the bag, opens the lid, takes the rifle, shuts the lid and swings the bag back; the left one carries it
+    edge, gun, strap_ = on(lr, lp, (-0.12, -0.06, -0.09)), on(gr, gp, (0.0, -0.05, -0.01)), on(bag, p, (-0.02, 0.1, -0.16))
+    w = lambda a, b: smooth((t - a) / (b - a))
+    steps = [(w(0.05, 0.25) - w(0.85, 1.0), strap_), (w(0.85, 1.0) - w(1.25, 1.45), edge), (w(1.25, 1.45) - w(2.6, 2.8), gun), (w(2.6, 2.8) - w(3.02, 3.15), edge), (w(3.02, 3.15) - w(3.75, 3.95), strap_)]
+    goal = loose['R'] * (1 - sum(a for a, _ in steps))[:, None] + sum(a[:, None] * q for a, q in steps)
+    held = (w(0.6, 0.95) - w(3.1, 3.5))[:, None]
+    for b, goal_, m in (('R', goal, sum(a for a, _ in steps)[:, None]), ('L', loose['L'] * (1 - held) + on(bag, p, (0.03, -0.36, 0.02)) * held, held)):
+        own = s.r[:, ID[f'{b} Hand']] @ s.rest.hand[b]['local']
+        to = unit(goal_ - s.places()[:, ID[f'{b} UpperArm']])
+        grip(s, b, goal_, unit(own[:, :, 0] * (1 - m) + to * m), unit(own[:, :, 1] * (1 - m) + np.array([0.0, 0.4, 1]) * m), (0.6 if b == 'L' else -0.6, -1, -0.3), close=48)
+    carry_frames(s, 0.0)
+    s.hold['holdBack'], s.hold['holdL'], s.hold['holdR'] = (bag, p), (lr, lp), (gr, gp)
+    return s
+
+
+# ------------------------------------------------------------------------------------------------ at a wall
+
+
+def around_corner(rest, source, side):
+    """4.5 seconds: the wall is beside him, 0.3 m away (side 1: on his left, -1: right), and ends 0.35 m ahead. He leans out and looks round it from 1.4 to 2.8 s.
+    The right arm hangs, as if the rifle under it were not there."""
+    s = loop(rest, source, 4.5)
+    t = np.arange(len(s)) / mo.FPS
+    out = smooth((t - 0.95) / 0.5) - smooth((t - 2.75) / 0.5)
+    s.root += np.stack([side * (-0.03 + 0.07 * out), -0.03 - 0.03 * out, -0.09 + 0.2 * out], 1)
+    bend(s, lean=3 + 19 * out, side=side * 15 * out, yaw=side * 8 * out)
+    plant(s, 'LR'[side < 0], side * 0.07, 0.17, side * 12)
+    plant(s, 'RL'[side < 0], side * -0.12, -0.24, side * -28)
+    face(s, side * (8 + 62 * out), 6)
+    if side > 0:
+        # the hand lies on the wall and goes to its edge
+        grip(s, 'L', np.array([0.27, 1.24, 0.17]) + np.outer(out, (0.0, -0.02, 0.17)), (0.15, 0.55, 0.85), (-0.15, 0.85, -0.5), (0.5, -1, -0.3), close=12)
+    else:
+        rest_hand(s, 'L', 'Spine1', hips(s) + [0.1, 0.16, front(s) + 0.02], (-0.86, -0.1, 0.05), (0.1, 1, 0.1), (1, -0.5, -0.5), 40)
+    return along_leg(s)
+
+
+def at_wall(rest, source, seconds=6):
+    """Leans with the back against a wall 0.28 m behind him, one foot on it"""
+    s = loop(rest, source, seconds)
+    n, k = len(s), scale(s)
+    calm(s, TRUNK, 0.5)
+    s.root[:] = s.root * [0.3, 0, 0.3] + [0.02, hips(s)[1] - 0.045, -0.095]
+    bend(s, lean=-5)
+    plant(s, 'L', 0.09, 0.14, 14)
+    q = about(Y, deg(-14)) @ about(X, deg(78))
+    for b in ('Foot', 'Toe'):
+        s.r[:, ID[f'R {b}']] = q @ rest.R[ID[f'R {b}']]
+    reach(s, 'R', 'leg', np.broadcast_to((-0.13, 0.37 * k, -0.175), (n, 3)), (-0.15, 0, 1))
+    pocket(s, 'L')
+    return along_leg(s)
+
+
 # ------------------------------------------------------------------------------------------------ other loads and places
 
 TRUNK = ('Spine', 'Spine1', 'Spine2', 'L Clavicle', 'R Clavicle')
@@ -438,15 +573,15 @@ def enter_car(rest, source):
     # trunk and hips turn and bend as somebody really did who sat down on a chair beside him, only quicker
     s = mo.sample(o, np.clip(keys(t, (0, 0.5), (0.85, 0.9), (1.2, 1.45), (1.45, 1.85), (1.75, 2.3), (2.0, 2.9), (2.4, 3.6), (2.8, 3.9)) * o.fps, 0, len(o) - 1), False)
     high, sole, floor = rest.P[0][1], rest.P[ID['L Foot']][1], 0.25 + rest.P[ID['L Foot']][1]
-    s.root = keys(t, (0, (0, high, 0)), (0.32, (0.05, high - 0.02, 0.11)), (0.72, (-0.08, high - 0.02, -0.05)), (0.9, (0, high - 0.03, 0)), (1.12, (0.24, high - 0.1, 0.17)), (1.3, (0.4, 0.67, 0.42)),
-                  (1.5, (0.45, 0.57, 0.74)), (1.72, (0.43, 0.54, 0.98)), (1.95, (0.40, 0.53, 1.03)), (2.1, (0.40, 0.53, 1.03)), (2.8, (0.40, 0.53, 1.03)))
+    s.root = keys(t, (0, (0, high, 0)), (0.32, (0.05, high - 0.02, 0.11)), (0.72, (-0.08, high - 0.02, -0.05)), (0.9, (0, high - 0.03, 0)), (1.12, (0.2, high - 0.13, 0.16)), (1.3, (0.36, 0.64, 0.4)),
+                  (1.5, (0.43, 0.54, 0.74)), (1.72, (0.42, 0.5, 0.98)), (1.95, (0.40, 0.49, 1.03)), (2.1, (0.40, 0.49, 1.03)), (2.8, (0.41, 0.49, 1.03)))
     side = s.since_rest('Pelvis') @ X
     side = unit(side * [1, 0, 1])
-    lean = keys(t, (0, 0), (0.3, 15), (0.72, 0), (0.95, 12), (1.27, 52), (1.46, 46), (1.74, 16), (2.05, -6), (2.3, -4), (2.8, -12))
+    lean = keys(t, (0, 0), (0.3, 15), (0.72, 0), (0.95, 14), (1.2, 58), (1.46, 50), (1.74, 18), (2.05, -6), (2.3, -10), (2.8, -20))
     for bone, part in (('Spine', 0.3), ('Spine1', 0.3), ('Spine2', 0.25), ('Neck', 0.25)):
         s.turn(bone, about(side, deg(lean * part)))
     # he leans out to the door that he pulls shut
-    out = keys(t, (0, 0), (1.9, 0), (2.25, 30), (2.48, 12), (2.65, 0), (2.8, 0))
+    out = keys(t, (0, 0), (1.9, 0), (2.25, 15), (2.48, 7), (2.65, 0), (2.8, 0))
     for bone in ('Spine', 'Spine1', 'Spine2'):
         s.turn(bone, about(X, deg(-out / 3)))
     way = {'R': keys(t, (0, (-0.12, sole, 0.02)), (0.8, (-0.12, sole, 0.02)), (0.86, (-0.12, sole, 0.02)), (1.02, (0.06, 0.34, 0.12)), (1.2, (0.42, 0.52, 0.48)),
@@ -466,7 +601,7 @@ def enter_car(rest, source):
     pull = np.stack([x - 0.62 * np.cos(a) + 0.06 * np.sin(a), np.full(n, 0.84), z - 0.62 * np.sin(a) + 0.06 * np.cos(a)], 1)
     wheel = np.broadcast_to((0.82, 0.94, 1.04), (n, 3))
     loose = {b: fist(s, b) for b in 'LR'}
-    for b, w, at, v in (('L', smooth((t - 0.04) / 0.26) * (1 - smooth((t - 0.58) / 0.16)), handle, smooth((t - 2.06) / 0.28) * (1 - smooth((t - 2.56) / 0.2))), ('R', smooth((t - 1.2) / 0.4), wheel, 0 * t)):
+    for b, w, at, v in (('L', smooth((t - 0.04) / 0.26) * (1 - smooth((t - 0.58) / 0.16)), handle, smooth((t - 2.06) / 0.28) * (1 - smooth((t - 2.56) / 0.2))), ('R', smooth((t - 0.98) / 0.36), wheel, 0 * t)):
         m = np.maximum(w, v)[:, None]
         goal = loose[b] * (1 - m) + np.where(v[:, None] > w[:, None], pull, at) * m
         own = s.r[:, ID[f'{b} Hand']] @ rest.hand[b]['local']
@@ -529,6 +664,10 @@ def build(rest, gender):
     bend(s, lean=5)
     out['hurry'] = carry_frames(s)
     if gender == 'm':
+        sprint = gait(rest, src['sprint'], *SPRINT)
+        out['sprint'] = carry_frames(sprint.copy())
+        out['sprintRifle'] = trail(sprint)
+        out['walkCoat'], out['walkLeg'] = under_coat(walk.copy()), along_leg(walk.copy())
         out['enterCar'] = enter_car(rest, src['sitdown'])
 
     s = walk.copy()
@@ -543,6 +682,12 @@ def build(rest, gender):
 
     s = stance(loop(rest, src['idle'], 6), **dict(BOTH, w=-0.5))
     calm(s, ('L Clavicle', 'R Clavicle'), 0.3)
+    if gender == 'm':
+        hidden = s.copy()
+        pocket(hidden, 'L')
+        out['idleCoat'], out['idleLeg'] = under_coat(hidden.copy()), along_leg(hidden)
+        out['openBag'] = open_bag(mo.sample(s, np.arange(4 * mo.FPS + 1.0), True))
+        out['peekLeft'], out['peekRight'] = around_corner(rest, src['idle'], 1), around_corner(rest, src['idle'], -1)
     scan = 34 * wave(len(s)) + 14 * wave(len(s), 2, 0.2)
     bend(s, lean=2, yaw=0.22 * scan)
     face(s, scan, 9)
@@ -553,6 +698,8 @@ def build(rest, gender):
     out['leanWindow'] = at_window(rest, src['idle'])
     out['fall'] = fall(rest, src['idle'])
     out['lie'] = motion_end(out['fall'])
+
+    out['waitWall'] = at_wall(rest, src['idle2'])
 
     for name, base in (('walkShoulder', walk), ('idleShoulder', stand)):
         s = base.copy()

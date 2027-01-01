@@ -17,7 +17,7 @@ for (const [name, look] of [['wide', { x: 0, z: 0, fov: 17, range: 2000, depress
       const v = window.__pid.view, gl = v.renderer.getContext(), px = new Uint8Array(4), draw = v.draw, wait = () => { v.renderer.setRenderTarget(null); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px) }; let state
       v.without = w; v.fix(d); v.draw = function (s, dt) { state = s; draw.call(this, s, dt) }
       for (let i = 0; i < 8; i++) await window.__pid.picture()
-      delete v.draw; wait(); const from = performance.now(); for (let i = 0; i < 12; i++) { draw.call(v, state, 0); wait() } return (performance.now() - from) / 12
+      delete v.draw; wait(); const from = performance.now(); for (let i = 0; i < 12; i++) { v.pace.forget(); draw.call(v, state, 0); wait() } return (performance.now() - from) / 12
     }, [without, dots])
     console.log(name.padEnd(7), (without ? `without ${without}` : 'everything').padEnd(14), dots, 'dots a point', ms.toFixed(1), 'ms', JSON.stringify(await p.evaluate(() => window.__pid.stats())))
   }

@@ -28,9 +28,9 @@ def arc_plate(start, radius, sweep_angle, half_width, shrink, thick, colour, n=8
     return plate(np.concatenate([np.stack([z + nz * w, y + ny * w], 1), np.stack([z - nz * w, y - ny * w], 1)[::-1]]), thick, colour, bevel=0.003)
 
 
-def rifle():
+def rifle_parts():
     """0.88 m from butt to muzzle; the origin is the top of the pistol grip"""
-    return assemble([
+    return [
         of(plate([(-0.062, 0.05), (-0.062, 0.006), (-0.13, -0.014), (-0.315, -0.088), (-0.32, 0.034), (-0.2, 0.038)], 0.0195, WOOD, bevel=0.007), 0.5),
         of(plate([(-0.313, -0.09), (-0.318, 0.036), (-0.33, 0.034), (-0.326, -0.088)], 0.0185, STEEL), 0.45),
         of(plate([(-0.07, 0.008), (0.2, 0.0), (0.205, 0.044), (-0.055, 0.048), (-0.072, 0.044)], 0.017, STEEL, bevel=0.003), 0.45),
@@ -48,7 +48,11 @@ def rifle():
         of(plate([(0.505, 0.018), (0.535, 0.018), (0.528, 0.1), (0.516, 0.1)], 0.0085, STEEL), 0.45),
         of(plate([(0.178, 0.06), (0.235, 0.06), (0.188, 0.09), (0.176, 0.087)], 0.0095, STEEL), 0.45),
         of(sweep([(-0.016, 0.047, 0.1), (-0.05, 0.05, 0.1)], 0.0055, 5, STEEL_LIGHT), 0.4),
-    ])
+    ]
+
+
+def rifle():
+    return assemble(rifle_parts())
 
 
 def launcher():
@@ -131,6 +135,45 @@ def guitar_case():
     return assemble([of(case, 0.8), of(pocket, 0.8)] + [move(of(strap([(x * s, y, z) for x, y, z in rim[:3]], 0.045, BLACK * 1.5), 0.8)) for s in (1, -1)])
 
 
+BAG = [(-0.095, -0.58), (0.095, -0.58), (0.128, -0.545), (0.13, 0.42), (0.11, 0.475), (0.07, 0.5), (-0.07, 0.5), (-0.11, 0.475), (-0.13, 0.42), (-0.128, -0.545)]
+HINGE = np.array([0.13, 0.0, -0.075])
+COLD, WARM = 1.0, 0.3  # for a part that has another temperature than the thing it belongs to
+
+
+def bag_half(z, half, colour, tint, bevel, shrink=1.0):
+    """one half of a long bag: a board of this outline, its middle at z"""
+    r = np.array([[0, 0, 1], [0, 1, 0], [-1, 0, 0]], float)
+    return of(move(plate([(x * shrink, y * shrink) for x, y in BAG], half, colour, tint, bevel=bevel), r, (0, 0, z)), 0.8)
+
+
+def long_bag():
+    """a soft bag for something long, 1.08 m, on the back; z = 0 touches the back, the lid is the outer half"""
+    grey = srgb(170, 170, 170)
+    rim = [of(strap([(x, y, -0.0755) for x, y in BAG + BAG[:1]], 0.014, grey * 1.35, across=(0, 0, 1), tint=1.0), 0.6)]
+    r = np.array([[0, 0, 1], [0, 1, 0], [-1, 0, 0]], float)
+    pocket = of(move(plate([(-0.085, -0.5), (0.085, -0.5), (0.09, -0.12), (-0.09, -0.12)], 0.012, grey * 0.72, 1.0, bevel=0.006), r, (0, 0, -0.152)), 0.8)
+    return [bag_half(-0.0375, 0.0375, grey, 1.0, 0.02)], [bag_half(-0.111, 0.036, grey * 0.92, 1.0, 0.026), pocket] + rim
+
+
+def bag_closed():
+    body, lid = long_bag()
+    rim = [(0.1, 0.24, -0.02), (0.085, 0.27, 0.05), (0.07, 0.22, 0.13), (-0.04, 0.02, 0.215), (-0.15, -0.2, 0.17), (-0.17, -0.3, 0.02)]
+    return assemble(body + lid + [of(strap(rim, 0.045, BLACK * 1.6), 0.8)])
+
+
+def bag_open():
+    """The same bag with a rifle in it, lying on pale foam, which is warm from his back. Three frames (`open_bag` in clips.py): holdR the rifle, holdL the lid, holdBack the bag"""
+    body, lid = long_bag()
+    foam = [of(bag_half(z, 0.002, srgb(*c), 0.0, 0.0, 0.94), 0.9, WARM) for z, c in ((-0.0755, (216, 208, 190)), (-0.0745, (196, 188, 170)))]
+    # without its magazine, or it would be wider than the bag
+    gun = [of(g, 0.5, COLD) for g in rifle_parts() if g[0][:, 1].min() > -0.15]
+    return assemble(gun + [left(p, 2) for p in body + foam[:1]] + [left(p) for p in lid + foam[1:]])
+
+
+# where the rifle lies in the frame of the bag
+IN_BAG = np.array([[0, -1, 0], [0, 0, 1], [-1, 0, 0]], float), np.array([0, -0.16, -0.1])
+
+
 def broom():
     """1.45 m, on the shoulder: the hand is near the lower end, the fan of straw stands up behind"""
     straw, dark = srgb(206, 168, 92), srgb(150, 112, 56)
@@ -209,7 +252,8 @@ def phone():
 
 
 THINGS = {'rifle': rifle, 'launcher': launcher, 'machinegun': machinegun, 'umbrella': umbrella_open, 'umbrellaClosed': umbrella_closed, 'guitarCase': guitar_case,
-          'broom': broom, 'surfboard': surfboard, 'tube': tube, 'beachChair': beach_chair, 'shoppingBags': shopping_bags, 'backpack': backpack, 'phone': phone}
+          'broom': broom, 'surfboard': surfboard, 'tube': tube, 'beachChair': beach_chair, 'shoppingBags': shopping_bags, 'backpack': backpack, 'phone': phone,
+          'longBag': bag_closed, 'longBagOpen': bag_open}
 
 HELD = [0, 0, 0, 0, 0, 0, 1]
 
@@ -218,6 +262,8 @@ def tilt(axis, degrees, at=(0, 0, 0)):
     a = np.radians(degrees) / 2
     return [*map(float, at), *(np.sin(a) * unit(axis)).tolist(), float(np.cos(a))]
 
+
+SLUNG = tilt(Z, 22, (0.02, 0.05, 0))
 
 # the frame it hangs on, and its place (x, y, z) and turn (quaternion) in that frame for each movement
 POSES = {
@@ -236,6 +282,8 @@ POSES = {
     'beachChair': ('handR', {'*': HELD}),
     'shoppingBags': ('handR', {'*': HELD}),
     'backpack': ('back', {'*': HELD}),
+    'longBag': ('back', {'*': SLUNG}),
+    'longBagOpen': ('handR', {'*': HELD}),
     # not in the contract: whoever phones with empty hands has one
     'phone': ('handR', {'*': tilt(X, -28, (0.014, 0.012, 0.004))}),
 }

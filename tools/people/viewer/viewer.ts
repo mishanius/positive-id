@@ -3,9 +3,9 @@
  *   ?who=walk:rifle:0,idle:umbrella:2   clip : thing : avatar : seed : seconds, from left to right (everything after the clip may be left out)
  *   ?sheet=clips | things    every movement, or every carried thing, instead of `who`
  *   &px=130     height of a standing person in pixels     &gap=1.6  metres between them   &row=8  people in one row
- *   &down=45    how steeply the camera looks down          &turn=30  which way they face, degrees; `each` turns them all round
+ *   &down=45    how steeply the camera looks down          &turn=30  which way they face, degrees; `each` turns every row all round
  *   &mode=day|whot|bhot   &time=noon|morning|…   &phone=1   &many=300  a crowd to measure the speed
- *   &car=sedan|suv|pickup  the people take its windows or its bed
+ *   &car=sedan|suv|pickup  the people take its windows or its bed; with &enter the first one gets in or out at the driver's door (enterCar, leaveCar)
  *   &blocks=0|1  pictures as webp or as finished blocks for the chip; left out: what the chip can do
  */
 import * as THREE from 'three'
@@ -35,7 +35,7 @@ function people(from: number): void {
     const [clip, thing, avatar, seed, phase] = text.split(':'), u = ((i % row) - (Math.min(row, list.length) - 1) / 2) * gap, v = ((rows - 1) / 2 - Math.floor(i / row)) * num('deep', 2.6)
     crowd.x[i] = right[0] * u + away[0] * v; crowd.z[i] = right[1] * u + away[1] * v
     // 0 looks at the camera
-    crowd.heading[i] = from + ((turn === 'each' ? (i * 360) / list.length : Number(turn)) * Math.PI) / 180
+    crowd.heading[i] = from + ((turn === 'each' ? ((i % row) * 360) / Math.min(row, list.length) : Number(turn)) * Math.PI) / 180
     crowd.clip[i] = CLIPS.indexOf(clip as Clip); crowd.prop[i] = Math.max(CARRIED.indexOf((thing || 'none') as Carried), 0)
     crowd.avatar[i] = Number(avatar || 0); crowd.seed[i] = Number(seed || ((i * 0.377 + 0.13) % 1)); crowd.phase[i] = Number(phase || num('t', 0.3))
   })
@@ -55,12 +55,16 @@ function many(n: number, avatars: number): void {
 /** the car stands in the middle, its long side to the camera */
 async function riders(kind: VehicleKind, from: number): Promise<void> {
   const data = (await (await fetch('./vehicles/vehicles.json')).json()) as VehiclesData, h = from + (num('turn', 90) * Math.PI) / 180
-  const places = data.kinds[kind].places.filter((p) => p.kind !== 'seat')
+  const { width, places: all } = data.kinds[kind], places = q.has('enter') ? [] : all.filter((p) => p.kind !== 'seat')
   traffic.count = 1; traffic.kind[0] = VEHICLES.indexOf(kind); traffic.heading[0] = h; traffic.colour[0] = 0xe8e8e6; traffic.heat[0] = 0.8
   for (let i = 0; i < Math.min(crowd.count, places.length); i++) {
     const p = places[places.length - 1 - i]!
     crowd.x[i] = Math.sin(h) * p.z + Math.cos(h) * p.x; crowd.z[i] = Math.cos(h) * p.z - Math.sin(h) * p.x; crowd.y[i] = p.y; crowd.heading[i] = h + p.heading
   }
+  if (!q.has('enter')) return
+  const x = width / 2 + 0.5, z = all[0]!.z - 0.4, smooth = (v: number) => THREE.MathUtils.smoothstep(v, 0, 1), t = crowd.clip[0] === CLIPS.indexOf('leaveCar') ? 2.8 - crowd.phase[0]! : crowd.phase[0]!
+  crowd.x[0] = Math.sin(h) * z + Math.cos(h) * x; crowd.z[0] = Math.cos(h) * z - Math.sin(h) * x; crowd.heading[0] = h - Math.PI / 2
+  traffic.door = f32().fill(-1); traffic.door[0] = smooth((t - 0.4) / 0.45) - smooth((t - 2.2) / 0.4)
 }
 
 /** how long the page is held up: a message to itself comes back at once unless something else is running */

@@ -24,9 +24,9 @@ def of(pt, rough, metal=0.0):
     return pt
 
 
-def left(pt):
-    """held by the other hand"""
-    pt[2][:, 6] = 1
+def left(pt, frame=1):
+    """held by the other hand; 2: hangs on the back, while the rest is in the hands"""
+    pt[2][:, 6] = frame
     return pt
 
 

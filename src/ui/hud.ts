@@ -6,8 +6,10 @@ import { clamp, el, flag } from './dom.ts'
 import { Hints } from './hints.ts'
 import { SmallMap } from './map.ts'
 import { Menu } from './menu.ts'
+import { Orders } from './orders.ts'
 import { nearness, Panel } from './panel.ts'
 import { Sight } from './sight.ts'
+import { ahead } from './still.ts'
 import { Store, type Settings } from './store.ts'
 import { fingers } from './touch.ts'
 import './play.css'
@@ -23,7 +25,7 @@ import './menu.css'
  * For the game to read or to call:
  *   hud.settings.mouseSpeed (1 is normal) and .invertZoom: for the mouse and the wheel only, never for pan() and zoom() from here
  *   hud.settings.fps                      30 or 60: how many pictures a second a phone should draw
- *   full screen on a phone is asked for here, inside the tap on Start
+ *   full screen on a phone is asked for here, inside the taps of the menus
  *   hud.city(data)                        hands over the loaded CityData for the small map
  *
  * Who does what:
@@ -72,6 +74,7 @@ export class Hud {
   private map = new SmallMap((x, z) => this.go(x, z))
   private hints = new Hints(this.store)
   private card = new Card()
+  private orders = new Orders()
   private panel: Panel
   private menu: Menu
   private shade = el('div.shade')
@@ -83,7 +86,7 @@ export class Hud {
   /** seconds until the counts are written again */
   private wait = 0
   /** what the counts, the map and the buttons take from the picture at the sides and at the top */
-  private air = { x: 74, y: 250 }
+  private air = { x: 74, y: 250, p: 1 }
   /** seconds for which the warning about somebody in the ring still stands */
   private care = 0
   /** when the player last steered a laser away */
@@ -96,7 +99,7 @@ export class Hud {
     this.panel = new Panel({ ...on, circle: (d) => { if (d) { this.hints.done('fly'); this.hints.followed() } circle(d) }, steer: () => { this.sent = performance.now(); on.steer?.() } }, () => this.stop())
     const whole = (then: () => void): void => { this.whole(); then() }
     this.menu = new Menu({ ...on, start: (n) => whole(() => on.start(n)), resume: () => whole(() => on.resume()), restart: () => whole(() => on.restart()), next: () => whole(() => on.next?.()) }, this.store, () => this.touch)
-    this.play = el('div.play', this.shade, this.map.root, this.map.place, this.panel.root, this.card.root, this.hints.root, this.sight.root)
+    this.play = el('div.play', this.shade, this.map.root, this.map.place, this.panel.root, this.card.root, this.orders.alarm, this.orders.root, this.hints.root, this.sight.root)
     root.classList.add('hud')
     root.append(this.play, this.menu.root)
     fingers(root, () => this.was.phase === 'playing', on, (what, x, y) => {
@@ -142,7 +145,9 @@ export class Hud {
     if (this.wait > 0) return
     this.wait = 0.05
     const look = outlook(s)
-    this.areas = s.hints ?? []
+    // in a chase there is one place to go to: the door, later where he was seen last
+    const c = s.chase, goal = c && [{ x: c.x, z: c.z, r: 0, fresh: 0 }], go = !!c && (c.phase === 'alert' || c.phase === 'lost' || (c.phase === 'door' && !c.mark))
+    this.areas = goal ? (go ? goal : []) : s.hints ?? []
     // who walks along the edge of the ring must not make the warning flicker
     this.care = s.danger?.unarmed ? 0.8 : s.danger ? Math.max(0, this.care - 0.05) : 0
     if ((s.lock.state === 'blocked' || s.laser.blocked) && !this.store.learned('blocked')) { this.store.learn('blocked'); this.hints.fly() }
@@ -153,9 +158,11 @@ export class Hud {
     this.sight.words(s, this.care > 0, away)
     this.panel.update(s, near, this.store.learned('blocked'), this.care > 0, away)
     if (!this.map.moving) this.map.draw(s, look, dt)
-    this.sight.point(look, s.lock.state === 'locked' || s.lock.state === 'blocked' || s.missiles.inFlight, this.air)
-    // a phone has no room for the card and the hints at once
-    this.hints.update(s, look, this.tall(s), this.touch && this.card.up)
+    this.orders.update(s, this.touch)
+    if (goal) this.sight.point(outlook({ ...s, hints: goal }), !go, { x: this.air.x, y: Math.max(this.air.y, this.orders.low + this.air.p * 30) }, true)
+    else this.sight.point(look, s.lock.state === 'locked' || s.lock.state === 'blocked' || s.missiles.inFlight, this.air, false)
+    // a phone has no room for the card and the hints at once, and a chase is no time for lessons
+    this.hints.update(s, look, this.tall(s), !!c || (this.touch && this.card.up))
     this.panel.hot(this.hints.warm)
     this.feel(s)
   }
@@ -169,6 +176,7 @@ export class Hud {
       this.hints.begin(this.touch, s)
       this.before = { killed: s.unarmedKilled, flying: false, locked: false }
     }
+    if (s.phase === 'won') ahead(s.levels)
     this.menu.show(s)
     this.size()
   }
@@ -202,7 +210,7 @@ export class Hud {
     flag(this.root, 'wide', w > h)
     this.sight.size(w, h, dpr)
     const p = u / (this.touch ? 12 : 13), upright = h >= w
-    this.air = { x: (upright ? 102 : 150) * p, y: (upright ? Math.min(h * 0.33 / p, 250) : 74) * p }
+    this.air = { x: (upright ? 102 : 150) * p, y: (upright ? Math.min(h * 0.33 / p, 250) : 74) * p, p }
     this.panel.size(this.touch)
     this.map.size(dpr)
   }

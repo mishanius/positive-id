@@ -93,11 +93,13 @@ export class SmallMap {
   }
 
   draw(s: HudState, look: Outlook, dt: number): void {
-    const f = s.footprint, hints = s.hints ?? []
+    // during a chase there is only one place that counts
+    const c0 = s.chase, goal = c0 && (c0.phase === 'alert' || c0.phase === 'door' || c0.phase === 'lost') ? c0 : null
+    const f = s.footprint, hints = c0 ? [] : s.hints ?? []
     if (!this.streets.length || !this.side || f.length < 8) return
     this.caption(look)
-    if (s.zoom >= IN) this.want = CLOSER
-    else if (s.zoom < OUT) this.want = 1
+    if (s.zoom < OUT || goal) this.want = 1
+    else if (s.zoom >= IN) this.want = CLOSER
     this.now += (this.want - this.now) * (this.calm.matches ? 1 : 1 - Math.exp(-dt / 0.08))
     if (Math.abs(this.now - this.want) < 0.02) this.now = this.want
     this.moving = this.now !== this.want
@@ -105,7 +107,7 @@ export class SmallMap {
     const reach = this.half / this.now, free = this.half - reach, v = this.view
     v.x = clamp(look.x, -free, free); v.z = clamp(look.z, -free, free); v.reach = reach
 
-    const key = `${this.now.toFixed(2)} ${v.x.toFixed(0)} ${v.z.toFixed(0)} ${f.map((q) => q.toFixed(0))} ${s.sight.azimuth.toFixed(2)} ${look.inside} ${this.here?.[0]} ${hints.map((h) => `${h.x.toFixed(0)},${h.z.toFixed(0)},${h.r.toFixed(0)},${h.fresh.toFixed(2)}`)}`
+    const key = `${this.now.toFixed(2)} ${v.x.toFixed(0)} ${v.z.toFixed(0)} ${f.map((q) => q.toFixed(0))} ${s.sight.azimuth.toFixed(2)} ${look.inside} ${this.here?.[0]} ${hints.map((h) => `${h.x.toFixed(0)},${h.z.toFixed(0)},${h.r.toFixed(0)},${h.fresh.toFixed(2)}`)} ${goal ? `${goal.x.toFixed(0)} ${goal.z.toFixed(0)} ${goal.left.toFixed(1)}` : ''}`
     if (key === this.last) return
     const { c, dpr } = this, px = this.root.width, m = px / (2 * reach), sx = (x: number) => (x - v.x + reach) * m, sz = (z: number) => (z - v.z + reach) * m
     c.clearRect(0, 0, px, px)
@@ -120,6 +122,12 @@ export class SmallMap {
       // a new report: one calm ring that grows out of the area
       if (h.fresh > 0) { c.beginPath(); c.arc(x, y, r * (1 + 0.8 * (1 - h.fresh)), 0, 7); c.lineWidth = 1.5 * dpr; c.strokeStyle = `rgb(${tone} / ${(h.fresh * 0.9).toFixed(2)})`; c.stroke() }
     })
+    if (goal) {
+      // a point that calls: rings run out of it, one every second
+      const gx = sx(goal.x), gy = sz(goal.z), t = 1 - (goal.left % 1)
+      c.beginPath(); c.arc(gx, gy, (5 + 15 * t) * dpr, 0, 7); c.lineWidth = 2 * dpr; c.strokeStyle = `rgb(${AMBER} / ${(1 - t).toFixed(2)})`; c.stroke()
+      c.beginPath(); c.arc(gx, gy, 5 * dpr, 0, 7); c.lineWidth = 3 * dpr; c.strokeStyle = 'rgb(0 0 0 / .7)'; c.stroke(); c.fillStyle = `rgb(${AMBER})`; c.fill()
+    }
     const x = sx(look.x), y = sz(look.z), ax = Math.sin(s.sight.azimuth), ay = Math.cos(s.sight.azimuth)
     this.words(px, sx, sz, m, x, y, hints)
     // the drone flies far outside the map: it is shown where its line of sight comes in

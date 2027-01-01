@@ -9,6 +9,8 @@ import { type Car, KIND } from './traffic.ts'
 const CARS = [{ kind: KIND.sedan, x: 1.39, z: -0.48 }, { kind: KIND.pickup, x: 1.41, z: -0.16 }]
 /** seconds: of getting in, and when the door begins to open, is open, begins to close, is closed */
 const ENTER = 2.8, OPENS = 0.4, OPEN = 0.85, CLOSES = 2.2, CLOSED = 2.6
+/** seconds from the hit to the second explosion, that of his tank: in the slow picture nearly half a second */
+const BURST = 0.13
 /** m/s: the first steps out of the house, and then */
 const HURRY = 2, RUN = 3.6
 
@@ -31,6 +33,8 @@ export class Chase {
   private way: [x: number, z: number][] = []
   private place: [x: number, z: number, heading: number]
   private age = 0
+  /** seconds since the hit, until his tank blows up as well; -1: it has */
+  private burns = 0
 
   private constructor(sim: Simulation, at: Start, top: number, shy: number) {
     this.sim = sim
@@ -51,10 +55,10 @@ export class Chase {
 
   /**
    * Looks for a house with a street in front of it, `least` to `most` metres from the cross: somebody who comes out there in `soon` seconds can be seen from
-   * above all the way to his car, and nobody sees now that the car appears. Null when there is none.
+   * above all the way to his car. Nobody should see now that the car appears: not in the picture, or `near` not in its middle. Null when there is none.
    */
-  static find(sim: Simulation, rng: Rng, least: number, most: number, soon: number, top: number, shy = 0): Chase | null {
-    const { life, traffic, drone, town: { world, lanes } } = sim, [cx, , cz] = drone.target, eye: Vec3 = [0, 0, 0], out: Vec3 = [0, 0, 0]
+  static find(sim: Simulation, rng: Rng, least: number, most: number, soon: number, top: number, shy = 0, near = 0.7): Chase | null {
+    const { life, traffic, drone, armed, town: { world, lanes } } = sim, [cx, , cz] = drone.target, eye: Vec3 = [0, 0, 0], out: Vec3 = [0, 0, 0]
     drone.later(soon + 4, eye)
     const seen = (x: number, z: number, y = 1.2): boolean => !world.between(x, y, z, eye[0], eye[1], eye[2], true)
     const doors = life.doors.filter((d) => { const far = flat(d.x - cx, d.z - cz); return far > least && far < most }).map((d) => ({ d, turn: rng.next() })).sort((a, b) => a.turn - b.turn)
@@ -66,13 +70,13 @@ export class Chase {
         if (s < 12 || s > way.length - 30 || way.zebras.some((z) => Math.abs(z.s - s) < 9) || traffic.on[at.lane].some((o) => Math.abs(o.s - s) < 14)) continue
         lanes.at(at.lane, s)
         const { x, z, dx, dz } = lanes, rear = [x - dx * 3.3 - dz * 1.5, z - dz * 3.3 + dx * 1.5] as const
-        if (!seen(x, z) || !seen(d.x + Math.sin(d.heading), d.z + Math.cos(d.heading)) || !seen((d.x + x) / 2, (d.z + z) / 2) || world.between(d.x + Math.sin(d.heading) * 0.6, 0.8, d.z + Math.cos(d.heading) * 0.6, rear[0], 0.8, rear[1], true)) continue
+        if (armed.views(x, z, 1.2, 2) < 5 || !seen(x, z) || !seen(d.x + Math.sin(d.heading), d.z + Math.cos(d.heading)) || !seen((d.x + x) / 2, (d.z + z) / 2) || world.between(d.x + Math.sin(d.heading) * 0.6, 0.8, d.z + Math.cos(d.heading) * 0.6, rear[0], 0.8, rear[1], true)) continue
         // parked cars would be in his way
         let free = true
         for (let k = 0.15; k <= 1; k += 0.2) traffic.near(d.x + (rear[0] - d.x) * k, d.z + (rear[1] - d.z) * k, (o) => { if (flat(o.x - d.x - (rear[0] - d.x) * k, o.z - d.z - (rear[1] - d.z) * k) < o.length / 2 + 0.3) free = false })
         drone.project(x, 1, z, out)
         // a car that suddenly stands there is only a dot, or outside the picture
-        if (!free || (Math.abs(out[0]) < 0.7 && Math.abs(out[1]) < 0.6 && (4.6 / drone.height) * sim.lines > 7)) continue
+        if (!free || (Math.abs(out[0]) < near && Math.abs(out[1]) < near && (4.6 / drone.height) * sim.lines > 7)) continue
         return new Chase(sim, { x: d.x, z: d.z, heading: d.heading, lane: at.lane, s, car: rng.pick(CARS) }, top, shy)
       }
     }
@@ -98,9 +102,13 @@ export class Chase {
   get held(): boolean { return this.stage === 'stands' || this.stage === 'enters' }
 
   step(dt: number): void {
-    const { man: p, car: c, sim: { traffic, crowd } } = this
+    const { man: p, car: c, sim: { traffic, crowd, town: { world } } } = this
     this.age += dt
-    if (c.mode === 'wreck' || !p.alive) { this.open = 0; this.stage = 'over'; if (traffic.racer === this.racer) traffic.racer = null; return }
+    if (c.mode === 'wreck' || !p.alive) {
+      this.open = 0; this.stage = 'over'; if (traffic.racer === this.racer) traffic.racer = null
+      if (c.mode === 'wreck' && this.burns >= 0 && (this.burns += dt) > BURST) { this.burns = -1; this.sim.events.push({ type: 'impact', x: c.x, y: c.y + 0.8, z: c.z, nx: 0, ny: 1, nz: 0, surface: 'vehicle' }) }
+      return
+    }
     if (this.stage === 'walks' && this.age > 2.2) this.stage = 'runs'
     // whatever holds him up on twenty metres, he is not late for ever
     if (this.stage === 'runs' && this.age > 16) { this.stage = 'stands'; this.age = 0 }
@@ -111,6 +119,8 @@ export class Chase {
       if (this.age > 0.35) { this.stage = 'enters'; this.age = 0; [p.x, p.z, p.heading] = this.place; p.clip = CLIP.enterCar; p.phase = 0 }
     } else if (this.stage === 'enters') {
       p.phase = this.age
+      // the seat of the pickup is higher: he steps on the sill
+      if (c.kind === KIND.pickup) p.y = world.ground.height(p.x, p.z) + 0.25 * smooth((this.age - 1.3) / 0.6)
       this.open = this.age < OPEN ? smooth((this.age - OPENS) / (OPEN - OPENS)) : 1 - smooth((this.age - CLOSES) / (CLOSED - CLOSES))
       if (this.age >= ENTER) this.drive()
     }

@@ -105,6 +105,7 @@ export const CLIPS = [
   'idle', 'idle2', 'walk', 'walk2', 'run', 'talk', 'phone', 'sit',
   'walkRifle', 'idleRifle', 'runRifle', 'aimRifle', 'walkShoulder', 'walkUmbrella', 'standBed', 'leanWindow', 'fall', 'lie',
   'idleShift', 'idlePockets', 'idleFolded', 'talkHands', 'listen', 'walkOld', 'hurry', 'enterCar', 'leaveCar',
+  'sprint', 'check', 'peekLeft', 'peekRight', 'waitWall',
 ] as const
 export type Clip = (typeof CLIPS)[number]
 
@@ -112,9 +113,10 @@ export type Clip = (typeof CLIPS)[number]
 export const CARRIED = [
   'none', 'rifle', 'launcher', 'machinegun',
   'umbrella', 'umbrellaClosed', 'guitarCase', 'broom', 'surfboard', 'tube', 'beachChair', 'shoppingBags', 'backpack',
+  'longBag', 'rifleBag', 'rifleCoat', 'rifleLeg',
 ] as const
 export type Carried = (typeof CARRIED)[number]
-export const isWeapon = (carried: number): boolean => carried >= 1 && carried <= 3
+export const isWeapon = (carried: number): boolean => (carried >= 1 && carried <= 3) || carried > CARRIED.indexOf('longBag')
 
 /**
  * public/people/people.json. The movements are baked: a row of people.bin is one moment, eight bytes of it (two 32 bit numbers)
@@ -261,7 +263,7 @@ export interface WorldQuery {
 
 export interface HudState {
   /** `waits`: the clock stands, because nobody has touched anything yet (eight seconds at most); `tip`: this level is the first that needs this advice */
-  mission: { number: number; name: string; brief: string; timeLeft: number; waits?: boolean; tip?: 'radio' | 'warm' }
+  mission: { number: number; name: string; brief: string; timeLeft: number; waits?: boolean; tip?: 'radio' | 'warm'; voice?: Greeting }
   phase: 'menu' | 'brief' | 'playing' | 'paused' | 'won' | 'lost'
   /** all levels and what has been reached in them, filled while the game is paused or a level is over; `clock`: minutes of the day */
   levels?: LevelState[]
@@ -312,6 +314,9 @@ export interface HudState {
   }
 }
 
+/** what the radio says at the start of a level: the new thing in it */
+export type Greeting = 'start1' | 'start2' | 'start3' | 'start4' | 'start5' | 'start6' | 'crowd' | 'coat' | 'run' | 'doors' | 'pairs' | 'little' | 'few' | 'ready' | 'orders' | 'final'
+
 export interface LevelState { number: number; name: string; place: string; light: TimeOfDay; clock: number; won: boolean; open: boolean; stars: number; of: number }
 
 export interface ChaseState {
@@ -322,7 +327,7 @@ export interface ChaseState {
   left: number; of: number
   /** from the cross to the point */
   metres: number
-  /** the marked man on the screen, 0..1 from the top left, only while he is marked */
+  /** the door in 'alert', then the marked man, on the screen: 0..1 from the top left; missing when it is not in the picture, and when he is not marked any more */
   mark?: { x: number; y: number; w: number; h: number }
   /** how much of the order is there, 0..1; and whether the cross is near the car now */
   follow: number; near: boolean

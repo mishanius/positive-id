@@ -1,6 +1,6 @@
 /**
  * Plays the real game with fingers, in a browser on another machine, and takes a picture at every step.
- *   DIST=<built game> OUT=<folder> CHROME=<browser> node play.mjs [upright|sideways] [visitor|levels|round3]
+ *   DIST=<built game> OUT=<folder> CHROME=<browser> node play.mjs [upright|sideways] [visitor|still|levels|chase|round3]
  * It checks what only shows in the real thing: that a drag moves the ground with the finger, that a pinch zooms round the fingers,
  * that a tap on a person locks this person, that the buttons do what they say, and that nothing of this makes a mouse event.
  */
@@ -32,9 +32,9 @@ if (process.argv[3] === 'visitor') {
   // Everything is read through the protocol, because evaluate() of Playwright counts as a gesture of the user, which would give the page its sound
   const cdp = await context.newCDPSession(page), peek = async (e) => (await cdp.send('Runtime.evaluate', { expression: e, returnByValue: true })).result.value
   await page.goto(`http://127.0.0.1:${server.address().port}/`)
-  while (!(await peek(`!!document.querySelector('.hud.playing .card.show')`))) await page.waitForTimeout(200)
+  while (!(await peek(`!!document.querySelector('.hud.playing .card.show:not(.orders)')`))) await page.waitForTimeout(200)
   const names = Object.fromEntries([...fs.readFileSync(path.join(process.env.DIST, 'table.txt'), 'utf8').matchAll(/(\w+): \[([\d.]+), ([\d.]+)\]/g)].map((m) => [m[1], +m[2]]))
-  const extra = async () => { const s = await peek(`(() => { const q = document.querySelector('#quiet'), t = (s) => document.querySelector(s)?.innerText.replace(/\\n/g, ' / ') ?? ''; return { record: !!document.querySelector('#record'), quiet: q.hidden ? 'hidden' : q.textContent, card: t('.card.show'), hint: t('.hints:not(.later) p'), clock: t('.time'), gesture: navigator.userActivation.hasBeenActive, heard: window.__heard.map((h) => h[1]) } })()`); s.heard = s.heard.map((from) => Object.keys(names).find((k) => Math.abs(names[k] - from) < 0.01) ?? from.toFixed(1)).join(' ') || 'nothing'; return JSON.stringify(s) }
+  const extra = async () => { const s = await peek(`(() => { const q = document.querySelector('#quiet'), t = (s) => document.querySelector(s)?.innerText.replace(/\\n/g, ' / ') ?? ''; return { record: !!document.querySelector('#record'), quiet: q.hidden ? 'hidden' : q.textContent, card: t('.card.show:not(.orders)'), hint: t('.hints:not(.later) p'), clock: t('.time'), gesture: navigator.userActivation.hasBeenActive, heard: window.__heard.map((h) => h[1]) } })()`); s.heard = s.heard.map((from) => Object.keys(names).find((k) => Math.abs(names[k] - from) < 0.01) ?? from.toFixed(1)).join(' ') || 'nothing'; return JSON.stringify(s) }
   log('the level runs:', await extra()); await shot('visitor-card')
   await page.waitForTimeout(4500); log('later:', await extra()); await shot('visitor-hint')
   await page.waitForTimeout(6000); log('later:', await extra())
@@ -42,13 +42,52 @@ if (process.argv[3] === 'visitor') {
   await page.waitForTimeout(3000); log('3 s after the first touch:', await extra()); await shot('visitor-playing')
   await browser.close(); server.close(); process.exit(0)
 }
+if (process.argv[3] === 'still') {
+  // the still picture and the living one behind it, without the words: both are compared outside. Level 1, then the third for who has won two
+  for (const kept of ['[]', '[0,1,3]']) {
+    await page.goto(`http://127.0.0.1:${server.address().port}/?debug=1`); await page.evaluate((v) => localStorage.setItem('pid.levels', v), kept); await page.reload()
+    await page.addStyleTag({ content: '#hud, #record, #quiet { display: none !important }' })
+    await page.waitForFunction(() => document.querySelector('#still img')?.complete && window.__pid); const name = await page.evaluate(() => document.querySelector('#still img').currentSrc.split('/').pop())
+    // the game is stopped in the very moment in which the still picture begins to go
+    await page.evaluate(() => { const s = document.querySelector('#still'); new MutationObserver(() => window.__pid.freeze()).observe(s, { attributes: true }) }); await page.screenshot({ path: `${process.env.OUT}/still-${tag}-${kept.length > 2 ? 3 : 1}-a.png` })
+    await page.waitForFunction(() => !document.querySelector('#still'), null, { timeout: 20000 }); await page.waitForTimeout(300)
+    await page.screenshot({ path: `${process.env.OUT}/still-${tag}-${kept.length > 2 ? 3 : 1}-b.png` }); log(`kept ${kept}: level ${await page.evaluate(() => window.__pid.state().mission.number)}, picture ${name}`)
+  }
+  await browser.close(); server.close(); process.exit(0)
+}
+if (process.argv[3] === 'chase') {
+  // a whole chase in the real game, followed by a script, with a picture of every part: once too late and lost, then to the end
+  await page.goto(`http://127.0.0.1:${server.address().port}/?debug=1`)
+  await page.waitForFunction(() => window.__pid, null, { timeout: 60000 }); await page.evaluate(() => window.__pid.ready)
+  await page.addStyleTag({ content: '#record { display: none !important }' }); await page.waitForTimeout(3000)
+  const text = () => page.evaluate(() => { const s = window.__pid.state(), c = s.chase, t = (q) => { const e = document.querySelector(q); return e && getComputedStyle(e).visibility !== 'hidden' && +getComputedStyle(e).opacity > 0.5 ? e.innerText.replace(/\s+/g, ' ') : '' }; return `${c?.phase ?? 'no chase'} ${c ? `${c.left.toFixed(0)}/${c.of} s, ${c.metres.toFixed(0)} m, follow ${c.follow.toFixed(2)}${c.near ? ' near' : ''}` : ''} | plate "${t('.orders')}" | arrow "${t('.guide')}" | frame "${t('.bracket')}" | under the cross "${t('.laser')}" "${t('.message')}" | button "${t('.fire')}"` })
+  const phase = (want, wait = 40000) => page.waitForFunction((w) => window.__pid.state().chase?.phase === w, want, { timeout: wait }).then(() => true, () => { log('never came:', want); return false })
+  // the camera on the door, the man or the car, ten times a second, like a very good hand
+  const follow = (on) => page.evaluate((o) => { clearInterval(window.__eye); if (o) window.__eye = setInterval(() => { const g = window.__pid.game, c = g.sim.chase; if (!c || g.hud.phase !== 'playing') return; const p = c.stage === 'drives' ? c.car : c.man.visible ? c.man : { x: c.door[0], z: c.door[2] }; window.__pid.look({ x: p.x, z: p.z, fov: o }) }, 100) }, on)
+  for (const round of ['lost', 'stopped']) {
+    // the alert comes after two minutes; the level begins once more when the whole city has arrived, so the clock is put forward until it is there
+    await page.evaluate(() => { window.__pid.start(3); const id = setInterval(() => { const g = window.__pid.game; if (g.hud.chase) clearInterval(id); else if (g.seconds < 121) g.seconds = 121 }, 500) }); await phase('alert'); await page.waitForTimeout(700); log(await text()); await shot(`chase-${round}-alert`)
+    if (round === 'stopped') { await follow(3); await page.waitForTimeout(1500); log(await text()); await shot('chase-door') }
+    await phase('door'); await page.waitForTimeout(1500); log(await text()); await shot(`chase-${round}-man`)
+    if (round === 'lost') { await phase('lost'); await page.waitForTimeout(600); log(await text()); await shot('chase-lost'); await phase('away'); await page.waitForTimeout(500); log(await text()); continue }
+    await phase('car'); await page.waitForTimeout(3500); log(await text()); await shot('chase-car')
+    await phase('approved'); await page.waitForTimeout(700); log(await text()); await shot('chase-cleared')
+    await page.evaluate(() => window.__pid.lock()); await page.waitForTimeout(700); await follow(0); log('lock', await page.evaluate(() => window.__pid.state().lock.state)); await page.evaluate(() => window.__pid.fire()); await page.waitForTimeout(5000); log(await text()); await shot('chase-flight')
+    await phase('stopped'); await page.waitForTimeout(900); log(await text()); await shot('chase-stopped')
+  }
+  await page.waitForTimeout(3500); log('afterwards:', await text())
+  await browser.close(); server.close(); process.exit(0)
+}
 if (process.argv[3] === 'levels') {
   // from level to level: win the first by script, the card with the stars, the next one by itself; lose it, one tap, the same again; the list behind the pause
   await page.goto(`http://127.0.0.1:${server.address().port}/?debug=1`)
   await page.waitForFunction(() => window.__pid, null, { timeout: 60000 }); await page.evaluate(() => window.__pid.ready)
   await page.addStyleTag({ content: '#record { display: none !important }' })
-  const text = () => page.evaluate(() => { const s = window.__pid.state(), p = document.querySelector('.page:not(.leave)'), c = document.querySelector('.card.show'); return `level ${s.mission.number} ${s.phase} ${s.mission.timeLeft.toFixed(0)} s${s.mission.waits ? ' waits' : ''} | ${(p ?? c)?.innerText.replace(/\s+/g, ' ') ?? ''}` })
+  const text = () => page.evaluate(() => { const s = window.__pid.state(), p = document.querySelector('.page:not(.leave)'), c = document.querySelector('.card.show:not(.orders)'); return `level ${s.mission.number} ${s.phase} ${s.mission.timeLeft.toFixed(0)} s${s.mission.waits ? ' waits' : ''} | ${(p ?? c)?.innerText.replace(/\s+/g, ' ') ?? ''}` })
   log('begins:', await text())
+  // the worker keeps the still pictures as they come: after a win the one of the next level has to be there as well
+  const stills = () => page.evaluate(async () => { const out = []; for (const k of await caches.keys()) for (const r of await (await caches.open(k)).keys()) if (/still/.test(r.url)) out.push(r.url.split('/').pop()); return `${navigator.serviceWorker.controller ? 'worker' : 'no worker'}: ${out.join(' ')}` })
+  await page.waitForFunction(() => navigator.serviceWorker.controller, null, { timeout: 40000 }).catch(() => log('no worker')); log('kept at the beginning,', await stills())
   const shots = await page.evaluate(() => {
     const p = window.__pid
     for (let round = 0; round < 12 && p.state().armed.left; round++) for (const a of p.find('armed')) { p.look({ x: a.x, z: a.z, fov: 1.6 }); p.step(0.2); p.lock(); p.step(0.4); if (p.state().lock.state !== 'locked' || !p.state().missiles.left) continue; p.fire(); p.step(11.5); if (p.state().phase !== 'playing') return p.state().result?.shots; if (!p.state().armed.left) break }
@@ -56,7 +95,7 @@ if (process.argv[3] === 'levels') {
   })
   await page.waitForFunction(() => window.__pid.state().phase !== 'playing', null, { timeout: 15000 }).catch(() => log('the level did not end'))
   await page.waitForTimeout(900); log(`after ${shots} missiles:`, await text(), JSON.stringify(await page.evaluate(() => window.__pid.state().result))); await shot('won')
-  await page.waitForTimeout(2900); log('3.8 s after the end:', await text()); await shot('next')
+  await page.waitForTimeout(2900); log('3.8 s after the end:', await text(), '| kept,', await stills()); await shot('next')
   await page.evaluate(() => { window.__pid.game.hud.unarmedKilled = 4 }); await page.waitForFunction(() => window.__pid.state().phase === 'lost', null, { timeout: 15000 }).catch(() => log('not lost'))
   await page.waitForTimeout(700); log('lost:', await text()); await shot('lost'); await page.waitForTimeout(3500); log('3.5 s later:', await text())
   await page.touchscreen.tap(w / 2, h * 0.3); await page.waitForTimeout(500); log('one tap:', await text())
@@ -106,7 +145,7 @@ const middle = ([ax, az, bx, bz, cx, cz, dx, dz]) => { const px = cx - ax, pz = 
 const press = async (selector, hold = 60) => { const b = await page.locator(selector).first().boundingBox(); const p = [b.x + b.width / 2, b.y + b.height / 2]; await touch('touchStart', [p]); await page.waitForTimeout(hold); const down = await page.evaluate((s) => document.querySelector(s).classList.contains('down'), selector); await touch('touchEnd', []); return down }
 
 // nothing has been touched: the level runs, its clock and the sound wait
-const begins = () => page.evaluate(() => { const { mission } = window.__pid.state(); return `${mission.timeLeft.toFixed(1)} s${mission.waits ? ', waits' : ''}, ${window.__heard.length} sounds, card ${document.querySelector('.card').classList.contains('show') ? 'there' : 'gone'}, hint "${document.querySelector('.hints:not(.later) p')?.innerText.replace('\n', ' / ') ?? ''}"` })
+const begins = () => page.evaluate(() => { const { mission } = window.__pid.state(); return `${mission.timeLeft.toFixed(1)} s${mission.waits ? ', waits' : ''}, ${window.__heard.length} sounds, card ${document.querySelector('.card:not(.orders)').classList.contains('show') ? 'there' : 'gone'}, hint "${document.querySelector('.hints:not(.later) p')?.innerText.replace('\n', ' / ') ?? ''}"` })
 await page.waitForTimeout(900); log('without a touch:', await begins()); await shot('1-card')
 await page.waitForTimeout(4200); log('4.2 s later:', await begins()); await shot('2-hint')
 await page.touchscreen.tap(w / 2, h * 0.3); await page.waitForTimeout(1600); log('1.6 s after the first touch:', await begins())

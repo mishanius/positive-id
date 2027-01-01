@@ -11,12 +11,15 @@
 import * as THREE from 'three'
 import { CARRIED, CLIPS, isWeapon, type CrowdState, type PeopleData } from '../../contracts.ts'
 import { blocksWork, loadBlocks } from '../../load/blocks.ts'
+import { checks, shows } from '../../sim/shows.ts'
 import { needed, shared, surfaceMaterial } from '../surface.ts'
 import { clothes, type Wardrobe } from './clothes.ts'
 import { movementOf, type Shown } from './movement.ts'
 
 const PEOPLE = 512, ITEMS = 12288
-const SHOWN: Shown[] = [...CARRIED, 'phone']
+const SHOWN: Shown[] = [...CARRIED, 'phone', 'longBagOpen']
+/** the rifle under a coat is a short one */
+const SHORT = 0.72, CHECK = CLIPS.indexOf('check'), COAT = CARRIED.indexOf('rifleCoat')
 /** texels in the row of one person: place, size (below 0: mirrored); turn, picture, metres a pixel; moment, head; last moment; upper, lower, hair, shoes, thing (colours); place and turn of the thing */
 const TEXELS = 11
 /** corners in one row of their table, four texels each: every chip has pictures of 2,048 */
@@ -154,20 +157,22 @@ if (float(stripOf()) < uThings) {
   vCut = vec2(gear ? 0. : pattern, fract(shoe.r * 91.7 + upper.g * 57.3));
 } else {
   vec4 at = about(9), how = about(10);
-  // a thing for both hands says which corner belongs to the other one
-  bone(int(at.w + .5) + int((c.w >> 16) & 1u), when, before, q, p);
+  // a thing for both hands says which corner belongs to the other one, or to the back
+  bone(int(at.w + .5) + int((c.w >> 16) & 3u), when, before, q, p);
   n = spin(how, n);
   vRest = placeOf(c, 1.25);
   // weapons are drawn a little larger when the person is small, and true to size close by; and a barrel is half a pixel wide when a person is
-  // 45 pixels tall: every part swells by a share of a pixel, so the outline stays readable
-  x = spin(how, vRest * fract(colour.a)* 2.) + at.xyz + n * min(turn.w * .42, .02);
+  // 45 pixels tall: every part swells by a share of a pixel, so the outline stays readable. Not while it is hidden
+  float kind = floor(colour.a), open = kind > 2.5 ? before.w : 1.;
+  x = spin(how, vRest * fract(colour.a)* 2.) + at.xyz + n * min(turn.w * .42, .02) * open;
   P = spin(q, x) + p * vec3(place.w, place.w, 1.); N = spin(q, n) * side; // its triangles are turned inside out in the mirror
   vec3 paint = vec3(c.z & 255u, (c.z >> 8) & 255u, (c.z >> 16) & 255u) / 255.;
   vUpper = paint * paint * mix(vec3(1.), colour.rgb * 1.8, float(c.z >> 24) / 255.);
   // steel stays cold: a dark line on a warm body. Cloth, wood and plastic get as hot in the sun as the street; what is on the back lies
   // between ground and body, so its outline melts into neither
-  float kind = floor(colour.a);
-  vOwn = vec4(vec2(c.w & 255u, (c.w >> 8) & 255u) / 255., kind < .5 ? 1.2 : kind < 1.5 ? 4.5 : 13., kind < .5 ? 0. : 2.6);
+  // in an open bag the rifle is steel too, and the foam under it is warm from his back
+  uint other = c.w >> 8 & 255u; if (kind > 2.5 || other > 127u) kind = 0.;
+  vOwn = vec4(float(c.w & 255u) / 255., 0., kind < .5 ? 1.2 : kind < 1.5 ? 4.5 : 13., kind < .5 ? 0. : other > 0u ? 8.5 : 2.6);
   vLower = vec3(0.); vWarm = vec4(0.); vCut = vec2(-1., 0.);
 }
 P.x *= side; N.x *= side;
@@ -238,7 +243,6 @@ s.albedo = vUpper;
 float marks = sfNoise(vRest * vec3(60., 60., 14.)) * .6 + sfNoise(vRest * vec3(170., 170., 50.)) * .4 - .5;
 s.albedo *= 1. + .75 * marks * smoothstep(.04, .012, sfPixel);
 s.roughness = clamp(vOwn.x - .25 * marks, .2, .95);
-s.metal = vOwn.y;
 #endif
 #ifdef SF_HEAT
 s.sunWarm = vOwn.z;
@@ -271,8 +275,8 @@ export class Crowd {
   private keys: number[][] = []; private stretch: Uint8Array[] = []; private rows = new Int32Array(0)
   /** first strip and number of strips: 3 levels a person, one a thing */
   private levels = new Int32Array(0); private readonly loads = new Int32Array(SHOWN.length * 2)
-  /** for every pair of clip and thing: the movement, its share of the speed, the thing that is shown */
-  private readonly instead = new Uint8Array(CLIPS.length * CARRIED.length); private readonly pace = new Float32Array(CLIPS.length * CARRIED.length); private readonly shown = new Uint8Array(CLIPS.length * CARRIED.length)
+  /** for every pair of clip and thing: the movement, the one in which a hidden rifle is seen, its share of the speed, the thing that is shown */
+  private readonly instead = new Uint8Array(CLIPS.length * CARRIED.length); private readonly out = new Int16Array(CLIPS.length * CARRIED.length).fill(-1); private readonly pace = new Float32Array(CLIPS.length * CARRIED.length); private readonly shown = new Uint8Array(CLIPS.length * CARRIED.length)
   /** place and turn of every thing in every movement: 7 numbers each; and the bone it hangs on */
   private pose = new Float32Array(0); private readonly socket = new Float32Array(SHOWN.length)
   // what was drawn last (two rows, the share between them), to melt movements into each other and to let the dead grow cold
@@ -343,6 +347,7 @@ export class Crowd {
     CLIPS.forEach((clip, c) => CARRIED.forEach((carried, p) => {
       const to = movementOf(clip, carried), k = c * CARRIED.length + p, now = data.clips[clip], then = data.clips[to.clip]!
       this.instead[k] = names.indexOf(to.clip)
+      if (to.out) this.out[k] = names.indexOf(to.out)
       // phase counts the way: the same way needs another time in a movement with another speed
       this.pace[k] = now.speed > 0 && then.speed > 0 ? now.speed / then.speed : 1
       this.shown[k] = SHOWN.indexOf(to.thing)
@@ -365,7 +370,8 @@ export class Crowd {
     for (let i = 0; i < count; i++) {
       const x = crowd.x[i]!, y = crowd.y[i]!, z = crowd.z[i]!
       const wanted = crowd.avatar[i]!
-      body[i] = data.avatars[wanted]!.rig && !isWeapon(crowd.prop[i]!) ? this.plain[Math.floor(crowd.seed[i]! * 97) % this.plain.length]! : wanted
+      // a chest rig would give away who hides his rifle
+      body[i] = data.avatars[wanted]!.rig && (!isWeapon(crowd.prop[i]!) || crowd.prop[i]! > 3) ? this.plain[Math.floor(crowd.seed[i]! * 97) % this.plain.length]! : wanted
       look[i] = crowd.visible[i] ? needed(x, y + 0.9, z, 1.5) : 0
       tall[i] = look[i] ? 1.75 * pixelsPerMetre(Math.hypot(x - eye.x, y - eye.y, z - eye.z)) : 0
     }
@@ -392,7 +398,10 @@ export class Crowd {
       if (this.back[clip]) f = frames - f
       const k = this.stretch[own]![Math.floor(f)]!, end = k + 1 === keys.length, from = keys[k]!, to = end ? (loop ? frames : from) : keys[k + 1]!
       const a = first + k, b = first + (end ? (loop ? 0 : k) : k + 1), between = to > from ? (f - from) / (to - from) : 0
-      const before = this.lastClip[i]!, wish = armed || !crowd.alive[i] ? 0 : glance(seed, now) * this.glance[clip]!
+      // a hidden rifle comes out for a moment: the same legs, other arms. Not while one movement still melts into another
+      const before = this.lastClip[i]!, other = this.out[pair]!, faded = now - this.fadeStart[i]! - this.fadeTime[i]!
+      const seen = other < 0 || clip !== before || faded < 0 ? 0 : (crowd.clip[i] === CHECK ? checks(crowd.phase[i]!) : shows(seed, crowd.phase[i]!)) * Math.min(faded / 0.3, 1), shift = seen > 0 ? this.rows[other * 2 + 1]! - first : 0
+      const wish = (armed && (other < 0 || seen > 0)) || !crowd.alive[i] ? 0 : glance(seed, now) * this.glance[clip]!
       gaze[i * 2 + 1]! += (wish - gaze[i * 2 + 1]!) * (before < 0 ? 1 : ease); gaze[i * 2]! += (gaze[i * 2 + 1]! - gaze[i * 2]!) * (before < 0 ? 1 : ease)
       if (clip !== before) {
         const jumped = Math.abs(x - this.lastX[i]!) + Math.abs(z - this.lastZ[i]!) > 2
@@ -400,7 +409,8 @@ export class Crowd {
         for (let j = 0; j < 3; j++) this.fadeFrom[i * 3 + j] = last[i * 3 + j]!
         this.lastClip[i] = clip
       }
-      last[i * 3] = a; last[i * 3 + 1] = b; last[i * 3 + 2] = between; this.lastX[i] = x; this.lastZ[i] = z
+      const half = seen > 0.5 ? shift : 0
+      last[i * 3] = a + half; last[i * 3 + 1] = b + half; last[i * 3 + 2] = between; this.lastX[i] = x; this.lastZ[i] = z
       if (crowd.alive[i]) this.died[i] = Infinity
       else if (this.died[i]! > now) this.died[i] = now
       if (!look[i]) continue
@@ -414,13 +424,15 @@ export class Crowd {
       // at the lowest level nobody sees the steps between two moments
       who[o + 8] = level < 2 || between < 0.5 ? a : b; who[o + 9] = b; who[o + 10] = level < 2 ? between : 0; who[o + 11] = gaze[i * 2]!
       who[o + 12] = this.fadeFrom[i * 3]!; who[o + 13] = this.fadeFrom[i * 3 + 1]!; who[o + 14] = this.fadeFrom[i * 3 + 2]!; who[o + 15] = late < 1 && late >= 0 ? 1 - late * late * (3 - 2 * late) : 0
+      if (seen > 0) { who[o + 12] = a + shift; who[o + 13] = b + shift; who[o + 14] = between; who[o + 15] = seen }
       who[o + 19] = 2 * ((seed * 91.7) % 1) - 1 - (this.died[i]! < now ? Math.min((now - this.died[i]!) / 40, 14) : 0)
       who[o + 23] = man ? 27 : 0
       n = this.put(n, levels, (avatar * 3 + level) * 2, i)
       if (this.loads[thing * 2 + 1]) {
-        const p = (clip * SHOWN.length + thing) * 7, t = this.pose, weapon = isWeapon(thing)
-        // the kind of matter (0 steel, 1 on the back, 2 anything else) before the point, half of the size behind it
-        who[o + 35] = (weapon ? 0 : this.socket[thing] === data.sockets.back ? 1 : 2) + (weapon ? 0.5 + 0.15 * Math.min(Math.max((100 - px) / 50, 0), 1) : 0.5)
+        const p = (clip * SHOWN.length + thing) * 7, t = this.pose, weapon = thing >= 1 && thing <= 3, worn = this.socket[thing] === data.sockets.back || SHOWN[thing] === 'longBagOpen'
+        // the kind of matter (0 steel, 1 on the back, 2 anything else, 3 steel that hides) before the point, half of the size behind it
+        const open = other < 0 ? 1 : seen
+        who[o + 35] = (weapon ? (other < 0 ? 0 : 3) : worn ? 1 : 2) + 0.5 * (crowd.prop[i] === COAT ? SHORT + (1 - SHORT) * open : 1) + (weapon ? 0.15 * open * Math.min(Math.max((100 - px) / 50, 0), 1) : 0)
         who[o + 36] = t[p]!; who[o + 37] = t[p + 1]!; who[o + 38] = t[p + 2]!; who[o + 39] = this.socket[thing]!
         who[o + 40] = t[p + 3]!; who[o + 41] = t[p + 4]!; who[o + 42] = t[p + 5]!; who[o + 43] = t[p + 6]!
         n = this.put(n, this.loads, thing * 2, i)

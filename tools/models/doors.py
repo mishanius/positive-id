@@ -43,24 +43,28 @@ def open_car(mesh, spec):
     """mesh: places, normals, uv, colours, triangles, parts of a closed car; the same of one that can be opened"""
     p, n, uv, c, t, part = mesh; row = np.column_stack([p, n, uv, c]).astype(float); gap = spec['gap']; lines = []
     for (z0, y0), (z1, y1) in zip(gap, gap[1:] + gap[:1]): d = math.hypot(z1 - z0, y1 - y0); lines.append((z0, y0, -(y1 - y0) / d, (z1 - z0) / d))
-    gz, gy = np.array(gap).T; body, door, rest = [], [], []
+    gz, gy = np.array(gap).T; body, door, along, rest = [], [], [], []
     for tri in t:
         q = row[tri]; g = np.cross(q[1, :3] - q[0, :3], q[2, :3] - q[0, :3]); m = q[:, :3].mean(0); near = gz.min() - .05 < m[2] < gz.max() + .1 and gy.min() < m[1] < gy.max()
         if part[tri].max() > 0: rest.append((q, part[tri])); continue
-        # the mirror hangs on the door; what does not look to the left is no door
-        if near and q[:, 0].max() > spec['mirror'] and m[1] > gy.min() + .45 and m[2] > gz.mean(): door.append(q); continue
-        if m[0] < .45 or g[0] <= .2 * np.linalg.norm(g): body.append(q); continue
+        # the mirror hangs on the door
+        if near and q[:, 0].max() > spec['mirror'] and m[1] > gy.min() + .45 and m[2] > gz.mean(): along.append(q); continue
+        if m[0] < .45: body.append(q); continue
+        cut, left = q, []
         for z, y, nz, ny in lines:
-            q, out = split(q, z, y, nz, ny) if len(q) else (q, q); body += fan(out)
-        door += fan(q)
+            cut, out = split(cut, z, y, nz, ny) if len(cut) else (cut, cut); left += fan(out)
+        body += left if len(cut) > 2 else [q]
+        # what does not look to the left is not the skin of the door but goes along: handle, foot of the mirror, ledge below the window
+        (door if g[0] > .2 * np.linalg.norm(g) else along).extend(fan(cut))
     door = np.array(door); inner = door[:, ::-1].copy(); inner[..., 0] -= np.where(inner[..., 1].mean(1) < spec['belt'], THICK, FRAME)[:, None]; inner[..., 3:6] *= -1; inner[..., 8:12] = np.where(inner[..., 9:10] > .5, (.03, 0, 0, 1), (.09, 0, .02, 1)); rim, jamb = [], []
-    # its outline: edges that only one triangle has. Between both skins runs the painted edge of the door, and on the body the painted frame, turned the other way
+    # its outline: edges on the gap that only one triangle has (handle and window have such edges too). Between both skins runs the painted edge of the door,
+    # and on the body the painted frame, turned the other way
     edges = {}
-    for q in door[(door[..., 0].max(1) < spec['mirror'])]:
+    for q in door:
         for i in range(3): a, b = q[i], q[(i + 1) % 3]; k = tuple(np.round(a[1:3], 3)), tuple(np.round(b[1:3], 3)); edges.pop(k[::-1], None) if k[::-1] in edges else edges.__setitem__(k, (a, b))
     for a, b in edges.values():
         away = np.cross(b[:3] - a[:3], (1, 0, 0)); long_ = np.linalg.norm(away)
-        if long_ < .004: continue
+        if long_ < .004 or min(max(abs((v[2] - z) * nz + (v[1] - y) * ny) for v in (a, b)) for z, y, nz, ny in lines) > .005: continue
         deep = np.array([THICK if max(a[1], b[1]) < spec['belt'] + .02 else FRAME, *[0] * 11]); q = np.array([b, a, a - deep, b - deep]); q[:, 8:12] = (a[8] > .5, 0, 0, 1); q[:, 3:6] = away / long_; w = q[::-1].copy(); w[:, 3:6] *= -1; w[:, 0] -= (0, 0, .02, .02)
         rim += [q[[0, 1, 2]], q[[0, 2, 3]]]; jamb += [w[[0, 1, 2]], w[[0, 2, 3]]]
     skin = float(np.median(door[..., 0][np.abs(door[..., 1] - spec['belt']) < .06])); z0, z1, h = gz.min() + .015, gz.max() - .1, spec['belt']
@@ -70,9 +74,10 @@ def open_car(mesh, spec):
     for s in (x, -x):
         inside += box((s - .24, f, z - .12), (s + .24, y + .03, z + .42), cloth, .1 if s > 0 else .03, skip='y'); inside += box((s - .23, y + .03, z - .2), (s + .23, y + .66, z - .07), cloth, .1 if s > 0 else .03, .14, skip='y'); inside += box((s - .12, y + .68, z - .33), (s + .12, y + .86, z - .23), cloth * .8, .04, .03)
     inside += box((-.1, f, z - .1), (.1, y + .08, z + .5), dark); inside += box((-side, y + .12, z + .6), (side, y + .5, front), dark, skip='Zx')
-    # the wheel: a flat ring before the driver, turned towards him
-    at, r = np.array([x, y + .44, z + .47]), .185; u, v = np.array([1., 0, 0]), np.array([0, math.cos(.45), -math.sin(.45)]); ring = [at + r * (math.cos(a) * u + math.sin(a) * v) for a in np.linspace(0, 2 * math.pi, 13)]
+    # the wheel: a flat ring before the driver, its top leans away from him
+    at, r = np.array([x, y + .44, z + .47]), .185; u, v = np.array([1., 0, 0]), np.array([0, math.cos(.45), math.sin(.45)]); ring = [at + r * (math.cos(a) * u + math.sin(a) * v) for a in np.linspace(0, 2 * math.pi, 13)]
     for a, b in zip(ring, ring[1:]): inside += face((a, b, at + (b - at) * .8, at + (a - at) * .8), .05); inside += face((b, a, at + (a - at) * .8, at + (b - at) * .8), .05)
-    parts = [(np.array(body + jamb), 0), (np.concatenate([door, rim]), 80), (np.concatenate([inner, ledge]), 81), (np.array(inside), 82)]; rows = np.concatenate([q.reshape(-1, 12) for q, _ in parts] + [np.concatenate([q for q, _ in rest])]); number = np.concatenate([np.full(len(q) * 3, k) for q, k in parts] + [np.concatenate([k for _, k in rest])])
+    parts = [(np.array(body + jamb), 0), (np.concatenate([door, along, rim]), 80), (np.concatenate([inner, ledge]), 81), (np.array(inside), 82)]; rows = np.concatenate([q.reshape(-1, 12) for q, _ in parts] + [np.concatenate([q for q, _ in rest])]); number = np.concatenate([np.full(len(q) * 3, k) for q, k in parts] + [np.concatenate([k for _, k in rest])])
     assert .9 < np.ptp(door[..., 2]) < 1.5 and door[..., 0].min() > .4, 'the door is not where it should be'
+    mid = np.array(body + jamb)[..., :3].mean(1); deep = np.min([(mid[:, 2] - z) * nz + (mid[:, 1] - y) * ny for z, y, nz, ny in lines], 0); assert not ((deep > .02) & (mid[:, 0] > .45)).any(), 'something of the body hangs in the opening'
     return rows[:, :3], rows[:, 3:6] / np.maximum(np.linalg.norm(rows[:, 3:6], axis=1, keepdims=True), 1e-9), np.clip(rows[:, 6:8], 0, 1), np.clip(rows[:, 8:12], 0, 1), np.arange(len(rows)).reshape(-1, 3), number

@@ -44,6 +44,9 @@ export function forget(renderer: THREE.WebGLRenderer, t: Target, what: 'colour' 
   gl.invalidateFramebuffer(gl.FRAMEBUFFER, what === 'samples' ? [gl.COLOR_ATTACHMENT0, gl.DEPTH_ATTACHMENT] : [gl.COLOR_ATTACHMENT0])
 }
 
+/** for steps that keep a single number for each dot */
+export const ONE: THREE.RenderTargetOptions = { format: THREE.RedFormat }
+
 export function target(width: number, height: number, options: THREE.RenderTargetOptions = {}): Target {
   return new THREE.WebGLRenderTarget<THREE.Texture>(Math.max(1, Math.round(width)), Math.max(1, Math.round(height)), {
     type: THREE.HalfFloatType, format: THREE.RGBAFormat, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false, generateMipmaps: false, ...options,

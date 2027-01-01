@@ -1,7 +1,7 @@
 import type { CityData, GameEvent, Vec3 } from '../contracts.ts'
 import { Armed, type Band } from './armed.ts'
 import type { Chase } from './chase.ts'
-import { CLIP, Crowd, type Person, TURNS_A_ROUND } from './crowd.ts'
+import { CLIP, Crowd, type Person, shown, TURNS_A_ROUND } from './crowd.ts'
 import { type Control, Drone, type Mark, type Prey } from './drone.ts'
 import { Ground } from './ground.ts'
 import { Lanes } from './lanes.ts'
@@ -291,7 +291,7 @@ export class Simulation {
     return t
   }
 
-  /** Has the cross rested on an armed man for a second, near enough to see what he carries? */
+  /** Has the cross rested on an armed man for a second, near enough to see what he carries? Who hides it has to be watched until it shows. */
   private recognise(dt: number): void {
     const { drone } = this
     const tall = ((1.75 * Math.sqrt(1 - drone.view[1] ** 2) + 0.3) / drone.height) * this.lines
@@ -301,7 +301,8 @@ export class Simulation {
       const c = this.traffic.cars[p.car], off = c ? Math.min(this.off(p.x, p.y + 0.9, p.z), this.off(c.x, c.y + 1, c.z) - c.width / 2) : this.off(p.x, p.y + 0.95, p.z)
       if (off < 1.5 && this.inView(p.x, p.y, p.z, BODY)) { who = c ? this.crowd.list.length + c.id : p.id; break }
     }
-    this.resting = who >= 0 && who === this.suspect ? this.resting + dt : 0
+    const p = this.crowd.list[who]
+    this.resting = who < 0 || who !== this.suspect ? 0 : this.resting + (!p || shown(p) ? dt : 0)
     this.suspect = who
   }
 

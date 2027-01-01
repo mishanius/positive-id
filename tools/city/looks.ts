@@ -37,6 +37,8 @@ const wallPaint = (hex: string, grey = 0.35): RGB => {
 const FRONTS: [RegExp, NonNullable<Look['front']>][] = [
   [/arched windows/i, 'arches'], [/arcade|arched ground/i, 'arcade'], [/dark glass from foot to top/i, 'glass'], [/floors turn/i, 'turn'], [/run in waves/i, 'waves'], [/step from floor to floor/i, 'steps'], [/leans out/i, 'lean'], [/level bands of balconies/i, 'level'], [/rounded corner tower with curved/i, 'round'], [/upright ribs|dome crown|stepped crown/i, 'ribs'], [/straight, small box/i, 'sides'],
 ]
+/** how bright a colour looks, 0..255 */
+const shine = (hex: string): number => [1, 3, 5].reduce((a, k, j) => a + parseInt(hex.slice(k, k + 2), 16) * [0.299, 0.587, 0.114][j]!, 0)
 const nearest = (hex: string): number => { const c = paint(hex, 1, 1), d = SHUTTERS.map((s) => Math.hypot(s[0] - c[0], s[1] - c[1], s[2] - c[2])); return d.indexOf(Math.min(...d)) }
 const word = <T extends string>(v: string | undefined, ...known: T[]): T | undefined => known.find((k) => k === v)
 
@@ -53,7 +55,8 @@ export function looksOf(data: CityData, facts: Facts, reach: number): (Look | nu
       wall: f.wall_lit ? wallPaint(f.wall) : wallPaint(f.wall).map((v, q) => v * 0.6 + [0.88, 0.87, 0.84][q]! * 0.4) as unknown as RGB,
       balconies: word(f.balconies, 'none', 'full', 'middle', 'sides'), rail: word(f.rail, 'glass', 'solid', 'bars'), closed: word(f.closed, 'none', 'some', 'most'), frames: word(f.frames, 'white', 'brown', 'dark', 'silver'), ground: word(f.ground, 'wall', 'lobby', 'shops', 'flats', 'columns'),
     }
-    if (f.second) l.second = wallPaint(f.second, 0.15)
+    // the darker part of a wall: nine times of ten that is the shade in its recesses, and only the others are paint
+    if (f.second && shine(f.second) > 0.6 * shine(f.wall)) l.second = wallPaint(f.second, 0.15)
     const front = b.kind === 'villa' ? undefined : FRONTS.find(([words]) => words.test(f.special ?? ''))?.[1]
     if (front) l.front = front
     if (f.stone !== undefined) l.stone = f.stone
@@ -65,7 +68,7 @@ export function looksOf(data: CityData, facts: Facts, reach: number): (Look | nu
     if (!kind || !colour) return undefined
     // both are measured on the finished picture: the shader darkens tiles by its pattern and brightens whitewash
     // fresh whitewash burns out in that picture: in the drone's it is as bright as a white wall, more than twice as light as the roofs just below it
-    const white = Math.min(1, Math.max(0, ([1, 3, 5].reduce((a, k, j) => a + parseInt(colour.slice(k, k + 2), 16) * [0.299, 0.587, 0.114][j]!, 0) - 200) / 14))
+    const white = Math.min(1, Math.max(0, (shine(colour) - 200) / 14))
     return b.roof === 'tiled' && kind !== 'tiled' ? undefined : (above(colour).map((v) => dark(Math.min(0.8, v * (b.roof === 'tiled' ? 1.12 : 0.76 + 0.92 * white)))) as unknown as RGB)
   }
   const lend = [...seen].map(([i, l]) => ({ b: data.buildings[i]!, l }))

@@ -9,6 +9,15 @@
   // On a slow line the small things go first: the menu shall stand while the city comes.
   if (PACK && matchMedia('(pointer: coarse)').matches) window.pack = fetch(PACK, { priority: 'low' })
 </script>
+<script>
+  // The still picture that stands here until the living one is there: the first view of the level that begins now, the first one that is not won (the rule of src/game/progress.ts).
+  // It is asked for already here, because a script further down waits for the style sheet. The build writes how many levels there are, and a word that changes with the pictures.
+  var LAST = 99, STILLS = '', level = 1, won = null
+  try { won = JSON.parse(localStorage.getItem('pid.levels')) } catch (e) { /* no storage: then it is always the first level */ }
+  if (Array.isArray(won)) while (level < LAST && won[level] & 1) level++
+  function stillName(way, n) { return 'still/' + way + '-' + n + '.webp' + (STILLS && '?' + STILLS) }
+  new Image().src = stillName(matchMedia('(orientation: landscape)').matches ? 'side' : 'up', level)
+</script>
 <meta name="description" content="You are the camera operator of a drone over a coastal city. Find the armed men, be sure, and hold the laser.">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=overlays-content">
 <meta name="theme-color" content="#04110e">
@@ -79,8 +88,8 @@
 </head>
 <body>
 <canvas id="picture"></canvas>
-<!-- the opening view as a still picture, until the living one is as good -->
-<picture id="still"><source media="(orientation: landscape)" srcset="/still/side.webp"><img src="/still/up.webp" alt=""></picture>
+<!-- the first view of the level as a still picture, until the living one is as good -->
+<script>document.write('<picture id="still"><source media="(orientation: landscape)" srcset="' + stillName('side', level) + '"><img src="' + stillName('up', level) + '" alt=""></picture>')</script>
 <!-- the same title as in src/ui/menu.ts, until the program is here; only its line breathes instead of filling up -->
 <div id="hud" class="hud"><div class="menu"><section class="page loading">
   <header><h1>POSITIVE ID</h1><p>Find them. Be sure. Hold the laser.</p><div class="progress early"><i></i></div></header>

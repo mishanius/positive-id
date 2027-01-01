@@ -37,6 +37,8 @@ export function outer(w: MeshWriter, t: MeshWriter, b: Building, index: number, 
   }
   const skin = b.kind === 'industrial' ? 3 : b.floors <= s.stoneFloors ? 1 : b.colour === 7 ? 2 : 0, light = s.trim[0] + s.trim[1] + s.trim[2] - (s.wall[0] + s.wall[1] + s.wall[2])
   const code = KIND[b.kind] | ((s.band ? (light > -0.05 ? 1 : light > -0.45 ? 3 : 2) : 0) << 3) | (skin << 5), habits = habitsOf(s)
+  // how wide the rooms are differs from house to house
+  const span = 2.85 + 0.9 * part(hash(own, 58), 0)
   const axis = mainAxis(p), c = Math.cos(axis), k = Math.sin(axis), dir = (a: number, z: number): [number, number, number] => { const l = Math.hypot(a, z) || 1; return [a / l, z / l, l] }
 
   steps.forEach((step, level) => {
@@ -44,7 +46,7 @@ export function outer(w: MeshWriter, t: MeshWriter, b: Building, index: number, 
     for (let i = 0; i < n; i += 2) {
       const [tx, tz, l] = dir(q[(i + 2) % n]! - q[i]!, q[(i + 3) % n]! - q[i + 1]!)
       if (l < 0.15) continue
-      const f = new Frame(w, q[i]!, q[i + 1]!, tx, tz), columns = Math.min(60, Math.max(1, Math.round(l / (b.kind === 'industrial' ? 5 : 3.2)))), nx = -tz, nz = tx
+      const f = new Frame(w, q[i]!, q[i + 1]!, tx, tz), columns = Math.min(60, Math.max(1, Math.round(l / (b.kind === 'industrial' ? 5 : span)))), nx = -tz, nz = tx
       w.calm(); w.paint(MAT.outer, level && s.accent[0] < s.wall[0] && r.chance(0.3) ? s.accent : s.wall, code, seed)
       w.dirt = Math.min(1, l / columns / 8); w.ao = step.to / 255; w.warm = columns / 255; w.e2 = habits / 255
       const at = (u: number, y: number): number => w.add(f.x(u, 0), y, f.z(u, 0), nx, 0, nz, (u / l) * columns, (y - base) / rise), a = at(0, y0)

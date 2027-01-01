@@ -1,5 +1,5 @@
 /** A house with everything on it, for when it fills the picture: every window is set into the wall, every balcony can be looked into. */
-import { blindOf, hasMachine, isClosed, K, shutterDown, SHUTTERS, shutterTone, type Column, type Design, type Wall } from './design.ts'
+import { blindOf, flatOf, flatPaint, hasMachine, isClosed, K, shutterDown, SHUTTERS, shutterTone, type Column, type Design, type Wall } from './design.ts'
 import { Frame, MAT, type MeshWriter, type RGB } from './mesh.ts'
 import { hash, part } from './rand.ts'
 import { roof, yard } from './roof.ts'
@@ -27,12 +27,12 @@ export function detail(w: MeshWriter, d: Design, part = -1): void {
   if (!from) yard(w, d, 'near')
 }
 
-/** paint of the wall itself on this floor */
-function skin(w: MeshWriter, d: Design, floor: number, accent: boolean): void {
-  const s = d.style
+/** paint of the wall itself on this floor; seed: of the column, where a flat has its own */
+function skin(w: MeshWriter, d: Design, floor: number, accent: boolean, seed = -1): void {
+  const s = d.style, c = accent ? s.accent : s.wall
   if (d.b.kind === 'industrial') w.paint(MAT.sheet, s.wall, 0, d.seed)
   else if (floor < s.stoneFloors) w.paint(MAT.stone, accent && s.stoneFloors === 99 ? s.accent : s.stone, 0, d.seed)
-  else w.paint(d.b.colour === 7 ? MAT.concrete : MAT.plaster, accent ? s.accent : s.wall, 0, d.seed)
+  else w.paint(d.b.colour === 7 ? MAT.concrete : MAT.plaster, seed < 0 ? c : flatPaint(s, c, seed, floor), 0, d.seed)
 }
 
 function facade(w: MeshWriter, d: Design, wall: Wall, from: number, to: number): void {
@@ -90,7 +90,7 @@ function band(f: Frame, d: Design, wall: Wall, k: number): void {
 /** One column on one of the upper floors. */
 function cell(f: Frame, d: Design, c: Column, k: number): void {
   const w = f.w, h = hash(c.seed, k), H = d.rise, s = d.style
-  skin(w, d, k, c.accent)
+  skin(w, d, k, c.accent, c.hole ? c.seed : -1)
   if (!c.hole) { f.front(c.u0, 0, c.u1, H, 0, 0.08, k === d.b.floors - 1 ? 0.4 : 0.08); return }
   const [x0, b0, x1, b1] = c.hole, a0 = c.u0 + x0, a1 = c.u0 + x1
   switch (c.kind) {
@@ -107,7 +107,7 @@ function cell(f: Frame, d: Design, c: Column, k: number): void {
     case K.laundry: f.front(c.u0, 0, c.u1, H, 0, 0.3, 0.05); laundry(f, d, a0, b0, a1, b1, h); break
     case K.balcony: {
       // some have painted the inside white, others keep it full of things
-      w.ao = 0.46 + 0.4 * part(h, 3); f.ring(c.u0, 0, c.u1, H, a0, b0, a1, b1, 0, 0, 0); w.ao = 1
+      w.ao = 0.4 + 0.6 * part(flatOf(c.seed, k), 3); f.ring(c.u0, 0, c.u1, H, a0, b0, a1, b1, 0, 0, 0); w.ao = 1
       window(f, d, a0, b0, a1, b1, 0.12, h, c, true)
       break
     }
@@ -255,23 +255,23 @@ function balconies(f: Frame, d: Design, wall: Wall, k: number): void {
     if (top) { w.paint(MAT.coping, s.trim); f.top(u0, r1, 0, D, 0.02); c = e; continue }
     w.paint(MAT.floor, TILE, 0, cols[c]!.seed); w.ao = 0.7; f.top(u0, r1, 0, D, 0); w.ao = 1
 
-    for (let q = c; q <= e; q = q + (e - q > 0 && (e - c) % 2 === 1 ? 2 : 1)) {
-      const last = Math.min(e, q + (e - q > 0 && (e - c) % 2 === 1 ? 1 : 0))
+    for (let q = c, last = c; q <= e; q = last + 1) {
+      last = q < e && cols[q + 1]!.seed & 1 ? q + 1 : q
       const v0 = q === c ? u0 : cols[q]!.u0, v1 = last === e ? u1 : cols[last]!.u1
-      const h = hash(cols[q]!.seed, k * 7 + 1)
+      const h = flatOf(cols[q]!.seed, k), front = flatPaint(s, s.front, cols[q]!.seed, k, true)
       if (q > c) { w.paint(MAT.plaster, s.wall); w.ao = 0.8; f.box(v0 - 0.06, v0 + 0.06, 0, d.rise - 0.2, 0, D - 0.02); w.ao = 1 }
       const closed = isClosed(d, h)
-      balconyFront(f, d, q === c ? r0 : v0, last === e ? r1 : v1, D, q === c && openL, last === e && openR, q === c && !openL, last === e && !openR, closed, h)
+      balconyFront(f, d, q === c ? r0 : v0, last === e ? r1 : v1, D, q === c && openL, last === e && openR, q === c && !openL, last === e && !openR, closed, h, front)
       if (!closed) things(f, d, v0, v1, D, h)
     }
     c = e
   }
 }
 
-function balconyFront(f: Frame, d: Design, u0: number, u1: number, D: number, openL: boolean, openR: boolean, sideL: boolean, sideR: boolean, closed: boolean, h: number): void {
+function balconyFront(f: Frame, d: Design, u0: number, u1: number, D: number, openL: boolean, openR: boolean, sideL: boolean, sideR: boolean, closed: boolean, h: number, front: RGB): void {
   const w = f.w, s = d.style, t = 0.1, high = 0.98
   const kind = closed ? 'solid' : s.rail, body = kind === 'solid' ? high : kind === 'half' ? 0.48 : 0.06
-  const wallPaint = () => { w.paint(d.b.colour === 7 ? MAT.concrete : MAT.plaster, s.front, 0, d.seed) }
+  const wallPaint = () => { w.paint(d.b.colour === 7 ? MAT.concrete : MAT.plaster, front, 0, d.seed) }
   wallPaint()
   f.front(u0, 0, u1, body, D, 0.25, 0.55); w.ao = 0.7; f.back(u0 + (openL ? 0 : t), 0, u1 - (openR ? 0 : t), body, D - t); w.ao = 1
   if (sideL) { f.left(u0, 0, D, 0, body); w.ao = 0.7; f.right(u0 + t, 0, D - t, 0, body); w.ao = 1 }

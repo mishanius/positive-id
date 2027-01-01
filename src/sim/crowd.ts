@@ -1,6 +1,7 @@
 import { CARRIED, CLIPS, type Clip, type WalkKind } from '../contracts.ts'
 import { clamp, ease, flat, type Rng, turn } from './math.ts'
 import type { Sizes } from './sizes.ts'
+import { checks, shows } from './shows.ts'
 import { FAR, type Traffic } from './traffic.ts'
 import type { Walks } from './walks.ts'
 import type { World } from './world.ts'
@@ -14,7 +15,7 @@ export const PROP = Object.fromEntries(CARRIED.map((name, i) => [name, i])) as R
 /** What a person is busy with. The last line belongs to armed men. */
 export type Doing =
   | 'walk' | 'stand' | 'phone' | 'talk' | 'sit' | 'inside' | 'ride' | 'flee' | 'dead'
-  | 'look' | 'aim' | 'hide' | 'cover' | 'meet'
+  | 'look' | 'aim' | 'hide' | 'cover' | 'meet' | 'wall' | 'check'
 
 export interface Person {
   id: number
@@ -22,6 +23,8 @@ export interface Person {
   heading: number; speed: number
   seed: number; avatar: number; prop: number
   armed: boolean; alive: boolean
+  /** an armed man who lives like everybody else, with his weapon hidden */
+  blends: boolean
   /** false inside a building or behind the glass of a car */
   visible: boolean
   clip: number; phase: number
@@ -79,6 +82,14 @@ const BODY = 0.27
 /** people think ten times a second, in turns */
 export const TURNS_A_ROUND = 6
 
+/** Can one see his weapon at this moment, if one looks closely? In his hands always, hidden ones now and then. */
+export function shown(p: Person): boolean {
+  if (p.prop < PROP.rifleBag) return true
+  if (p.clip === CLIP.check) return checks(p.phase) > 0.5
+  if (p.clip === CLIP.run || p.clip === CLIP.sprint) return p.prop === PROP.rifleLeg
+  return p.prop !== PROP.rifleBag && p.clip !== CLIP.sit && p.clip !== CLIP.hurry && shows(p.seed, p.phase) > 0.5
+}
+
 /** Everybody's body: where they are, how they walk, and how they step around each other, trees, lamps and cars. */
 export class Crowd {
   readonly list: Person[] = []
@@ -106,9 +117,9 @@ export class Crowd {
   /** Where somebody will be in so many seconds when he goes on along his way. Who stands stays. */
   later(p: Person, seconds: number, out: [x: number, z: number]): void {
     const { walks } = this
-    let { x, z } = p, left = p.doing === 'walk' ? seconds * p.comfort : 0
-    for (let i = p.leg; i < p.path.length && left > 0; i++) {
-      const dx = walks.x[p.path[i]] - x, dz = walks.z[p.path[i]] - z, d = flat(dx, dz), k = Math.min(1, left / (d || 1))
+    let { x, z } = p, left = p.doing === 'walk' ? seconds * (p.want > 2 ? p.want : p.comfort) : 0
+    for (let i = p.leg, n = p.path.length + (p.end ? 1 : 0); i < n && left > 0; i++) {
+      const last = i === p.path.length, dx = (last ? p.endX : walks.x[p.path[i]]) - x, dz = (last ? p.endZ : walks.z[p.path[i]]) - z, d = flat(dx, dz), k = Math.min(1, left / (d || 1))
       x += dx * k; z += dz * k; left -= d
     }
     out[0] = x; out[1] = z
@@ -143,7 +154,7 @@ export class Crowd {
     if (!kinds.length) kinds = able((a) => a.armed || !armed)
     const p: Person = {
       id, x, y: this.world.ground.height(x, z), z, heading: rng.range(-3.1, 3.1), speed: 0, seed: rng.next(), avatar: rng.pick(kinds.length ? kinds : [0]), prop: 0,
-      armed, alive: true, visible: true, clip: CLIP.idle, phase: rng.range(0, 5),
+      armed, alive: true, blends: false, visible: true, clip: CLIP.idle, phase: rng.range(0, 5),
       tx: x, tz: z, want: 0, face: NaN, way: 0, pace: 0, sx: 0, sz: 0, floor: 0, wall: true, comfort: armed ? rng.range(1.18, 1.4) : clamp(1.32 + (rng.next() + rng.next() + rng.next() - 1.5) * 0.36, 1, 1.6), side: rng.range(0.25, 0.75),
       path: [], leg: 0, end: false, endX: 0, endZ: 0, ax: x, az: z, bx: x, bz: z, kind: 0, zebra: -1, crossing: false, waited: 0, road: false,
       doing: 'stand', until: 0, goal: 0, goalIndex: -1, home: -1, circle: 1, speaks: false, outer: false, slow: false, mate: -1, car: -1, place: -1, hurries: 0, stuck: 0, rested: 0,
@@ -363,9 +374,12 @@ export class Crowd {
   /** What he carries does not matter here: the renderer knows how one walks with an umbrella or a broom. */
   animate(p: Person, dt: number): void {
     // out of any standing movement it takes a little more to start walking, or people tremble between the two
-    const walking = p.speed > (this.sizes.clips[p.clip].speed === 0 ? 0.35 : 0.22), armed = p.armed && p.prop > 0, running = p.speed > (armed ? 2.1 : 1.8)
+    const walking = p.speed > (this.sizes.clips[p.clip].speed === 0 ? 0.35 : 0.22), armed = p.armed && p.prop > 0 && p.prop <= PROP.machinegun, running = p.speed > (armed ? 2.1 : 1.8)
     let clip: number
-    if (armed) clip = running ? CLIP.runRifle : walking ? CLIP.walkRifle : p.doing === 'aim' ? CLIP.aimRifle : CLIP.idleRifle
+    if (p.speed > 4.4) clip = CLIP.sprint
+    else if (p.doing === 'check' && !walking) clip = CLIP.check
+    else if (p.doing === 'wall') clip = walking ? CLIP.walk : CLIP.waitWall
+    else if (armed) clip = running ? CLIP.runRifle : walking ? CLIP.walkRifle : p.doing === 'aim' ? CLIP.aimRifle : CLIP.idleRifle
     else if (running) clip = p.speed < 2.6 ? CLIP.hurry : CLIP.run
     else if (walking) clip = p.comfort < SLOW && OLD.has(p.avatar) && p.speed < 1.05 ? CLIP.walkOld : p.comfort < 1.14 ? CLIP.walk2 : CLIP.walk // the slow walk for slow people, so that feet do not hurry
     else if (p.doing === 'sit') clip = CLIP.sit

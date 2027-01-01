@@ -137,6 +137,8 @@ export class Field {
 
   private picture = 0
   private time = 0
+  /** dots of a metre a kilometre away, in the last picture */
+  private lens = 0
 
   update(camera: THREE.PerspectiveCamera, pixelsPerMetre: (distance: number) => number, time = 0): void {
     const eye = camera.position, { all, near, budget, models, weight } = this
@@ -154,8 +156,9 @@ export class Field {
         if (see) { const model = all[i * 8 + 6]!; budget.count(scale, models[model]!.from, weight[model]!, see === 1 ? 1 : 0) }
       }
     }
-    // a clock that stands still or jumps belongs to a single picture: everything is in its place at once
-    const stretch = budget.stretch(), passed = time - this.time, step = passed > 0 && passed < 1 ? passed / MELT : 1; this.time = time; this.picture++
+    // a clock that stands still or jumps belongs to a single picture, and with another lens at once nobody sees anything melt: then everything is in its place at once
+    const lens = pixelsPerMetre(1000), jump = Math.abs(Math.log2(lens / (this.lens || lens))) > 0.5; this.lens = lens
+    const stretch = budget.stretch(), passed = time - this.time, step = !jump && passed > 0 && passed < 1 ? passed / MELT : 1; this.time = time; this.picture++
     for (const { block: b, seen, scale } of near) {
       if (this.melts) this.settle(b, scale / stretch, step)
       for (let i = b.first; i < b.first + b.count; i++) {

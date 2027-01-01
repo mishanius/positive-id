@@ -2,6 +2,7 @@ import type { Vec3 } from '../contracts.ts'
 import { CLIP, type Crowd, type Person, PROP } from './crowd.ts'
 import type { Life } from './life.ts'
 import type { Rng } from './math.ts'
+import { type Restless, Runner } from './runner.ts'
 import { type Car, KIND, type Traffic } from './traffic.ts'
 import type { Walks } from './walks.ts'
 import type { World } from './world.ts'
@@ -9,6 +10,14 @@ import { flat } from './math.ts'
 
 export interface Band {
   foot: number
+  /** how many of them blend in: they live like everybody else, the weapon under the coat or along the leg */
+  blend?: number
+  /** of those: how many walk beside somebody unarmed at first, and how many carry the rifle in a long bag that they open now and then */
+  friends?: number; sacks?: number
+  /** how many of them never walk but run from house to house, and how */
+  run?: number; restless?: Restless
+  /** how many pairs of them work together: one looks out while the other runs */
+  pairs?: number
   /** pickups with two men standing in the bed, and cars like any other with two men inside */
   pickups: number; cars: number
   /** 0: they walk in the open and show their weapons; 1: they also hide under trees and in doorways, meet, and run for cover */
@@ -29,6 +38,8 @@ interface Ride {
   stop: number; out: boolean; back: number
 }
 
+/** how the first runners are: they stay at a wall for long, and never go into a house */
+const CALM: Restless = { rest: [12, 20], through: 0 }
 /** directions of the drone's circle that are tried for a clear view */
 const WAYS = 16
 const LOOKS: Vec3[] = Array.from({ length: WAYS }, (_, i) => {
@@ -58,6 +69,9 @@ export class Armed {
   /** who is on his way out of a crowd, and stays where it is empty for a while */
   private apart = new Set<number>()
   private shows: Uint8Array
+  private runner!: Runner
+  /** when somebody opens his bag next */
+  private opens = new Map<number, number>()
 
   constructor(crowd: Crowd, life: Life, traffic: Traffic, walks: Walks, world: World, rng: Rng) {
     this.crowd = crowd; this.life = life; this.traffic = traffic; this.walks = walks; this.world = world; this.rng = rng
@@ -80,6 +94,7 @@ export class Armed {
 
   populate(band: Band, x: number, z: number): void {
     this.band = band; this.x = x; this.z = z
+    this.runner = new Runner(this.crowd, this.life, this.walks, this.world, this.rng, band.restless ?? CALM)
     this.come(band)
   }
 
@@ -97,8 +112,9 @@ export class Armed {
     return this.men.length - before
   }
 
-  private come(band: { foot: number; pickups: number; cars: number }): void {
-    const { rng } = this, places: [number, number][] = []
+  private come(band: Partial<Band> & { foot: number; pickups: number; cars: number }): void {
+    const { rng } = this, places: [number, number][] = [], { blend = 0, friends = 0, sacks = 0, run = 0, pairs = 0 } = band
+    let first: Person | null = null
     for (let i = 0; i < band.foot; i++) {
       let node = -1
       for (let tries = 0; tries < 400; tries++) {
@@ -109,8 +125,18 @@ export class Armed {
       }
       if (node < 0) node = this.anywhere()
       places.push([this.walks.x[node], this.walks.z[node]])
-      const p = this.arm(this.walks.x[node], this.walks.z[node])
-      this.patrol(p)
+      const p = this.arm(this.walks.x[node], this.walks.z[node], i < blend), k = i - (band.foot - run)
+      if (k >= 0 && this.runner.begin(p, p.x, p.z, this.sees, this.time + rng.range(5, 7))) {
+        p.prop = PROP.rifle
+        // the second of a pair stands at the door of the first
+        if (k < pairs * 2) { if (k % 2 && first) this.runner.join(p, first); else first = p }
+        continue
+      }
+      if (!p.blends) { this.patrol(p); continue }
+      p.home = this.nearHeart(p.x, p.z)
+      if (i >= blend - sacks) { p.prop = PROP.rifleBag; this.opens.set(p.id, this.time + rng.range(3, 9)) }
+      if (i < friends) this.life.pair(p, this.life.create(p.x + 0.7, p.z, p.home))
+      this.life.choose(p)
     }
     for (let i = 0; i < band.pickups + band.cars; i++) {
       const open = i < band.pickups, car = this.traffic.create(open ? KIND.pickup : rng.pick([KIND.sedan, KIND.suv, KIND.suv]))
@@ -135,12 +161,20 @@ export class Armed {
     return this.traffic.placesOf(car).map((p, i) => (p.kind === kind ? i : -1)).filter((i) => i >= 0)
   }
 
-  private arm(x: number, z: number): Person {
-    const p = this.crowd.add(x, z, true, this.rng.chance(this.band.skill ? 0.35 : 0.7))
-    p.prop = [PROP.rifle, PROP.launcher, PROP.machinegun][this.rng.weighted([78, 11, 11])]
+  private arm(x: number, z: number, blends = false): Person {
+    const p = this.crowd.add(x, z, true, !blends && this.rng.chance(this.band.skill ? 0.35 : 0.7))
+    p.prop = blends ? (this.rng.chance(0.5) ? PROP.rifleCoat : PROP.rifleLeg) : [PROP.rifle, PROP.launcher, PROP.machinegun][this.rng.weighted([78, 11, 11])]
+    if (blends) { p.blends = true; p.comfort = this.rng.range(1.15, 1.5) }
     this.men.push(p)
     this.hidden.set(p.id, 0)
     return p
+  }
+
+  /** The busy place to which somebody here belongs. */
+  private nearHeart(x: number, z: number): number {
+    let best = -1, near = 260
+    this.life.hearts.forEach((h, i) => { const d = flat(h.x - x, h.z - z); if (d < near) { near = d; best = i } })
+    return best
   }
 
   private enter(p: Person, car: Car): void {
@@ -219,6 +253,8 @@ export class Armed {
   think(p: Person): void {
     const { rng } = this, now = this.time
     this.watch(p)
+    if (p.blends) { this.blend(p); return }
+    if (this.runner.has(p)) { this.runner.think(p, now, this.sees, p.id === this.hunted); return }
     switch (p.doing) {
       case 'walk': {
         const leg = p.leg, run = p.goal === COVER
@@ -247,6 +283,18 @@ export class Armed {
         else if (Math.floor(now * 10) % 10 === 0 && this.inSight(p.x, p.z) && rng.chance(0.5)) this.takeCover(p)
         break
     }
+  }
+
+  /** He does what everybody does; only his bag is opened now and then, and that is how one knows him. */
+  private blend(p: Person): void {
+    const now = this.time, next = this.opens.get(p.id)
+    if (p.doing === 'check') { p.want = 0; if (now > p.until) p.doing = 'walk'; return }
+    // where nobody sees it he does not open it
+    if (next !== undefined && now > next && p.doing === 'walk' && !this.hidden.get(p.id) && !p.road && p.zebra < 0 && p.mate < 0) { p.doing = 'check'; p.want = p.pace = 0; p.phase = 0; p.until = now + 4; this.opens.set(p.id, now + this.rng.range(10, 12)); return }
+    // in the easy levels he does not walk behind a house while a missile comes to him
+    if (p.id === this.hunted && p.doing === 'walk' && this.stops(p)) { this.life.pause(p, 9); return }
+    this.life.think(p)
+    if (p.doing !== 'walk') this.apart.delete(p.id)
   }
 
   get easy(): boolean { return !this.band.skill }
@@ -291,12 +339,14 @@ export class Armed {
   /** Nobody may stay out of sight for long: after 18 seconds he goes to where he can be seen. */
   private watch(p: Person): void {
     if (Math.floor(this.time * 10) % 10 !== p.id % 10) return
-    const seen = p.visible && this.views(p.x, p.z, p.y + 1.2, 2) > 0, old = this.hidden.get(p.id) ?? 0
+    // who lives like everybody has no reason to show himself: so for him it counts where the drone is now
+    const seen = p.visible && (p.blends ? this.inSight(p.x, p.z) : this.views(p.x, p.z, p.y + 1.2, 2) > 0), old = this.hidden.get(p.id) ?? 0
     this.hidden.set(p.id, seen ? 0 : old + 1)
+    if (this.runner.has(p) || p.doing === 'check') return
     if (seen) this.leaveCrowd(p)
     if (seen || old < 18 || p.goal === CAR) return
     if (p.doing === 'inside') { p.until = 0; return }
-    const spot = this.walks.nearest(p.x, p.z, 90, (n) => this.walks.inside(n) && this.openness(n) >= 6)
+    const spot = this.walks.nearest(p.x, p.z, 90, (n) => this.walks.inside(n) && this.openness(n) >= 6 && (!p.blends || this.inSight(this.walks.x[n], this.walks.z[n])))
     if (spot >= 0 && !(p.doing === 'walk' && p.goal === PATROL && p.goalIndex === spot)) this.go(p, spot, PATROL)
   }
 
@@ -305,8 +355,10 @@ export class Armed {
     const { walks } = this, others = (x: number, z: number, r: number): number => this.crowd.list.reduce((n, q) => n + (!q.armed && q.alive && q.visible && q.car < 0 && Math.abs(q.x - x) < r && Math.abs(q.z - z) < r ? 1 : 0), 0)
     const among = others(p.x, p.z, 7) ? (this.among.get(p.id) ?? 0) + 1 : 0
     this.among.set(p.id, among)
+    // his companion is always there: after a while they go different ways
+    if (p.mate >= 0) { if (among < 16) return; this.life.part(p) }
     // whoever walks beside him is let past: he stops and looks round
-    if (among % 9 === 6 && p.doing === 'walk' && p.zebra < 0 && !p.road && this.crowd.list.every((q) => q.armed || !q.alive || !q.visible || q.car >= 0 || q.doing === 'walk' || flat(q.x - p.x, q.z - p.z) > 8)) { this.lookRound(p, 'look'); p.until = this.time + this.rng.range(5, 8); return }
+    if (among % 9 === 6 && p.doing === 'walk' && p.zebra < 0 && !p.road && this.crowd.list.every((q) => q.armed || !q.alive || !q.visible || q.car >= 0 || q.doing === 'walk' || flat(q.x - p.x, q.z - p.z) > 8)) { const long = this.rng.range(5, 8); if (p.blends) this.life.pause(p, long); else { this.lookRound(p, 'look'); p.until = this.time + long } return }
     // on his way out he does not think again
     if (among < 12 || p.goal === CAR || this.apart.has(p.id)) return
     let best = -1, few = Infinity
@@ -314,6 +366,10 @@ export class Armed {
     for (let i = 0; i < 14 && near.length; i++) { const n = this.rng.pick(near), k = others(walks.x[n], walks.z[n], 22) * 12 + flat(walks.x[n] - p.x, walks.z[n] - p.z); if (k < few) { few = k; best = n } }
     if (best >= 0 && this.go(p, best, PATROL)) { this.among.set(p.id, 0); this.apart.add(p.id) }
   }
+
+  private sees = (x: number, z: number): boolean => this.inSight(x, z)
+  /** He runs from house to house. */
+  runs(p: Person): boolean { return this.runner.has(p) }
 
   /** Can the drone see this point now? */
   private inSight(x: number, z: number): boolean { return !this.world.between(x, 1.2, z, this.eye[0], this.eye[1], this.eye[2], true) }
@@ -413,7 +469,7 @@ export class Armed {
     const { rng } = this
     for (const p of this.men) {
       const d = flat(p.x - x, p.z - z)
-      if (!p.alive || p.car >= 0 || !p.visible || d > 150) continue
+      if (!p.alive || p.car >= 0 || !p.visible || d > 150 || p.blends || this.runner.has(p)) continue
       if (this.band.skill) this.takeCover(p)
       else if (p.doing === 'walk') { this.lookRound(p, 'look'); p.face = Math.atan2(x - p.x, z - p.z); p.until = this.time + rng.range(2, 4) }
     }

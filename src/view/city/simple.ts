@@ -4,7 +4,7 @@
  * on the roof, a few faces each.
  */
 import type { Building } from '../../contracts.ts'
-import { blindOf, habitsOf, hasMachine, isClosed, K, type Column, type Design, type Wall } from './design.ts'
+import { blindOf, flatOf, flatPaint, habitsOf, hasMachine, isClosed, K, type Column, type Design, type Style, type Wall } from './design.ts'
 import { Frame, MAT, type MeshWriter, type RGB } from './mesh.ts'
 import { boxAround, clean, mainAxis, triangulate } from './poly.ts'
 import { hash, part } from './rand.ts'
@@ -12,6 +12,8 @@ import { crates, lidOf, roof, roofPlan, sound, yard } from './roof.ts'
 import { drawTower, pool } from './towers.ts'
 
 const TILE: RGB = [0.72, 0.67, 0.58]
+/** the front of a balcony from far away: glass and bars let some of the shade behind them through */
+const parapet = (s: Style): RGB => (s.rail === 'solid' ? s.front : (s.front.map((v, i) => v + ((s.rail === 'glass' ? s.railColour : ([0.5, 0.49, 0.47] as const))[i]! - v) * (s.rail === 'half' ? 0.12 : 0.2)) as unknown as RGB))
 
 export function simple(w: MeshWriter, d: Design): void {
   const s = d.style, floors = d.b.floors
@@ -54,7 +56,7 @@ function strip(f: Frame, d: Design, a: Column, b: Column, from: number, to: numb
   const hole = a.hole ?? (a.kind === K.open ? ([0.36, 0, wide, d.rise - 0.5] as const) : null)
   if (!hole && !s.band) { paint(w, d, from, a.accent); f.front(a.u0, y0, b.u1, y1, 0, 0.12, 0.12); return }
   const stone = from < s.stoneFloors, skin = d.b.kind === 'industrial' ? 3 : stone ? 1 : d.b.colour === 7 ? 2 : 0
-  const base = drawn && a.kind === K.balcony ? s.front : stone ? (a.accent && s.stoneFloors === 99 ? s.accent : s.stone) : a.accent ? s.accent : s.wall
+  const base = drawn && a.kind === K.balcony ? parapet(s) : stone ? (a.accent && s.stoneFloors === 99 ? s.accent : s.stone) : a.accent ? s.accent : s.wall
   const light = s.trim[0] + s.trim[1] + s.trim[2] - (s.wall[0] + s.wall[1] + s.wall[2])
   const band = !s.band || stone || a.kind === K.balcony ? 0 : light > -0.05 ? 1 : light > -0.45 ? 3 : 2
   // 12: a balcony that is only drawn
@@ -81,13 +83,13 @@ function balconies(f: Frame, d: Design, wall: Wall, k: number): void {
     const u0 = cols[c]!.u0 + (openL ? 0 : 0.06), u1 = cols[e]!.u1 - (openR ? 0 : 0.06), r1 = openR ? u1 + D : u1, r0 = openL ? u0 - D : u0
     if (top) { w.paint(MAT.plaster, s.trim, 0, d.seed); f.front(r0, -0.2, r1, 0.02, D); f.top(u0, r1, 0, D, 0.02); if (!openL) f.left(u0, 0, D, -0.2, 0.02); if (!openR) f.right(u1, 0, D, -0.2, 0.02); c = e; continue }
     w.paint(MAT.floor, TILE, 0, cols[c]!.seed); w.ao = 0.6; f.top(u0, r1, 0, D, 0); w.ao = 1
-    const pair = (e - c) % 2 === 1
-    for (let q = c; q <= e; q += pair ? 2 : 1) {
-      const last = pair ? q + 1 : q, v0 = q === c ? r0 : cols[q]!.u0, v1 = last === e ? r1 : cols[last]!.u1, h = hash(cols[q]!.seed, k * 7 + 1)
+    for (let q = c, last = c; q <= e; q = last + 1) {
+      last = q < e && cols[q + 1]!.seed & 1 ? q + 1 : q
+      const v0 = q === c ? r0 : cols[q]!.u0, v1 = last === e ? r1 : cols[last]!.u1, h = flatOf(cols[q]!.seed, k)
       const closed = isClosed(d, h), kind = closed ? 'solid' : s.rail
       const body = kind === 'solid' ? 1.01 : kind === 'half' ? 0.5 : 0.08
       const sides = [q === c && !openL, last === e && !openR] as const
-      w.paint(d.b.colour === 7 ? MAT.concrete : MAT.plaster, s.front, 0, d.seed)
+      w.paint(d.b.colour === 7 ? MAT.concrete : MAT.plaster, flatPaint(s, s.front, cols[q]!.seed, k, true), 0, d.seed)
       f.front(v0, -0.2, v1, body, D, 0.35, 0.5)
       if (sides[0]) f.left(v0, 0, D, -0.2, body)
       if (sides[1]) f.right(v1, 0, D, -0.2, body)

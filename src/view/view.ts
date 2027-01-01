@@ -4,6 +4,7 @@ import type { CityData, FrameState, Quality, TimeOfDay, View } from '../contract
 import { guard } from '../game/guard.ts'
 import { blocksWork } from '../load/blocks.ts'
 import { Builder, STRICT } from './builder.ts'
+import { Calm } from './calm.ts'
 import { Effects } from './fx/effects.ts'
 import { Join } from './join.ts'
 import { Pace } from './pace.ts'
@@ -40,15 +41,15 @@ const LEVELS: Record<Quality | 'safe', { shadow: number; samples: number; slices
   safe: { shadow: 0, samples: 0, slices: 0, steps: 3, wide: 844 },
 }
 /**
- * The most dots of a picture on a phone, two for each point of the page. Each takes 56 bytes of the chip's memory, and there are 165 MB for everything:
- * so many dots with two samples show more than two thirds of them with four.
+ * The most dots of a picture on a phone, two for each point of the page. Each takes 72 bytes of the chip's memory, 16 of them for the sum of the last pictures (calm.ts), and there are
+ * 185 MB for everything: so many dots, added up over half a second, show more than half as many again without that.
  */
-const DOTS = 1.2e6
+const DOTS = 1.15e6
 /** so many dots must one metre have before the shadow of these can be seen: kerbs only from near by, people not in the widest picture, where one is two dots tall */
 const SHADOW_FROM: Record<string, number> = { ground: 10, people: 1.6 }
 
 export class GameView implements View {
-  /** single pictures for tests: exposure and contrast settle at once; `without`: leave one part of the light out to see what it does */
+  /** single pictures for tests: exposure and contrast settle at once; `without`: leave parts out to see what they do: shadow, shade, grain, calm */
   still = false
   without = ''
   readonly scene = new THREE.Scene()
@@ -64,7 +65,7 @@ export class GameView implements View {
   private light!: Target; private joined!: Target
   private readonly join = new Join()
   readonly effects = new Effects(this.join)
-  private shade: ContactShade | null = null; private day!: DayCamera; private thermal!: ThermalCamera
+  private shade: ContactShade | null = null; private calm: Calm | null = null; private day!: DayCamera; private thermal!: ThermalCamera
   private width = 1280; private height = 720
   /**
    * The cameras draw their picture in the dots of the screen itself, however many the city was drawn with. Left to the page, which magnifies by a plain
@@ -122,13 +123,14 @@ export class GameView implements View {
     this.shadow = new SunShadow(this.level.shadow, this.phone)
     // computers have room for the large pictures
     this.blocks = this.phone && blocksWork(this.renderer.getContext())
-    const b = (this.builder = new Builder(this.renderer, this.level.samples, this.phone, guard.safe))
-    b.pass(this.day.last, 'day', true)
+    const b = (this.builder = new Builder(this.renderer, this.level.samples, this.phone, guard.safe, hour === 'night'))
+    b.pass(this.day.last, 'day', 'screen')
     for (const p of this.day.passes) b.pass(p)
     this.shades()
     for (const p of [this.join.passes[1]!, this.effects.volumes.march, this.effects.volumes.trails]) b.pass(p)
-    for (const p of [...this.thermal.passes, this.join.passes[2]!]) b.pass(p, 'heat')
-    b.pass(this.thermal.last, 'heat', true)
+    for (const p of this.thermal.passes) b.pass(p, 'heat', 'one')
+    b.pass(this.join.passes[2]!, 'heat')
+    b.pass(this.thermal.last, 'heat', 'screen')
     this.loader.early(this.phone, this.blocks)
     this.waking = Math.round(performance.now() - from)
   }
@@ -150,7 +152,8 @@ export class GameView implements View {
     this.parts = await this.loader.load(city, onProgress, this.phone, this.blocks)
     for (const o of [...this.parts.objects, this.effects.object]) this.scene.add(o)
     await Promise.all([this.builder.first(), this.sky.load(this.hour)])
-    this.builder.hurry = this.builder.held = false
+    // the next shaders wait until the first picture has been handed over: while the chip builds one it takes no picture and no shape, and the page would stand still for seconds
+    this.builder.hurry = false
     setTimeout(() => void this.sky.rest(), 1500)
     onProgress(1)
   }
@@ -168,13 +171,15 @@ export class GameView implements View {
   private make(): void {
     const { width: w, height: h, level } = this
     for (const t of [this.light, this.joined]) { t?.depthTexture?.dispose(); t?.dispose() }
-    for (const c of [this.shade, this.day, this.thermal]) c?.dispose()
+    for (const c of [this.shade, this.calm, this.day, this.thermal]) c?.dispose()
     // near and far lie close around the city, so 16 bits still tell 2 cm apart from two kilometres away
     const depth = new THREE.DepthTexture(w, h, this.phone ? THREE.UnsignedShortType : THREE.UnsignedIntType)
     depth.minFilter = depth.magFilter = THREE.NearestFilter
     this.light = target(w, h, { samples: level.samples, depthBuffer: true, depthTexture: depth })
     this.joined = target(w, h)
     this.shade = level.slices ? new ContactShade(w, h, level.slices, level.steps, this.renderer.extensions.has('EXT_color_buffer_float')) : null
+    // not on a machine that is too slow or has no second sample for a dot: there what moves would tremble
+    this.calm = level.samples && this.ease < 2 ? new Calm(w, h) : null
     // the new ones go on where the old ones were
     this.day = new DayCamera(w, h, !this.phone, this.day)
     this.thermal = new ThermalCamera(w, h, this.thermal)
@@ -196,7 +201,7 @@ export class GameView implements View {
     this.pace.limit(Math.min(Math.max(dpr, 1), this.phone ? Math.min(2.25, Math.sqrt(DOTS / (width * height))) : 1.5, this.level.wide / Math.max(width, height)), this.phone ? 1.3 : 0.75)
     const k = this.fixed ? Math.min(dpr, this.fixed) : this.still ? Math.min(dpr, 2560 / width) : this.pace.size, w = Math.round(width * k), h = Math.round(height * k)
     // a slow or a broken chip is spared that
-    const full = this.ease > 1 || !this.level.samples || guard.safe ? k : Math.max(k, Math.min(dpr, 3)), sw = Math.round(width * full), sh = Math.round(height * full)
+    const full = this.ease > 1 || !this.level.samples ? k : Math.max(k, Math.min(dpr, 3)), sw = Math.round(width * full), sh = Math.round(height * full)
     if (sw !== this.screen.width || sh !== this.screen.height) { this.screen = { width: sw, height: sh }; this.renderer?.setSize(sw, sh, false) }
     if (w === this.width && h === this.height && this.light) return
     this.width = w; this.height = h
@@ -224,7 +229,10 @@ export class GameView implements View {
   }
 
   /** the steps of the contact shade are built like everything else: until they are there the picture does without */
-  private shades(): void { if (this.shade) for (const p of [this.shade.toZ, this.shade.shade, this.shade.blur, this.join.passes[0]!]) this.builder.pass(p) }
+  private shades(): void {
+    if (this.shade) for (const p of [this.shade.toZ, this.shade.shade, this.shade.blur, this.join.passes[0]!]) this.builder.pass(p)
+    if (this.calm) this.builder.pass(this.calm.pass)
+  }
 
   /** the planes in front and behind lie close around what can be seen, so that depth stays exact at 2 km */
   private aim(state: FrameState): void {
@@ -270,12 +278,13 @@ export class GameView implements View {
     if (!this.still && !state.events.length && this.pace.full(this.renderer.getContext() as WebGL2RenderingContext)) { this.owed = dt; return }
     if (!this.effects.volumes.ready && !this.builder.hurry) this.effects.volumes.prepare()
     if (!this.still && !this.fixed) {
-      // while the city loads the phone needs its memory for that: all the dots come when it is there, while the still picture stands in front
-      if (!this.awake && this.complete) { this.awake = true; this.pace.wake(); this.fitPicture() } else if (this.pace.step()) this.fitPicture()
+      // while the city loads the phone needs its memory for that: all the dots come when it is there, or when somebody has taken the still picture away before. Behind that the page
+      // wants pictures as quickly as they come, and fewer afterwards
+      if (!this.awake && (this.complete || (this.phone && this.pace.rate < 60))) { this.awake = true; this.pace.wake(); this.fitPicture() } else if (this.pace.step()) this.fitPicture()
     }
     if (this.pace.tired) { this.pace.tired = false; if (this.ease < (this.phone ? 3 : 2)) { this.ease++; this.shadow.setSize(this.level.shadow); this.fitPicture(); this.make(); this.pace.rest() } }
     // the other camera comes as soon as its shaders are there: usually they have been ready for long
-    const r = this.renderer, thermal = state.camera.mode !== 'day' && this.builder.ready(true)
+    const r = this.renderer, thermal = state.camera.mode === 'day' ? !this.builder.ready(false) : this.builder.ready(true)
     this.builder.change(thermal)
     this.frame++
     if (state.time < this.time - 0.5) this.effects.clear()
@@ -285,7 +294,8 @@ export class GameView implements View {
     const measured = this.builder.has('probe'), now = `${thermal} ${this.sky.now} ${measured}`, { position: [x, y, z], fov } = state.camera, { was } = this
     const fresh = now !== this.last || Math.hypot(x - was.x, y - was.y, z - was.z) > 60 || Math.abs(Math.log(fov / was.w)) > 0.5
     this.last = now; was.set(x, y, z, fov)
-    if (fresh) this.pace.rest()
+    // the moment of a hit costs the page more than any other, and nobody shall see the picture change its dots then
+    if (fresh || this.effects.since < 4) this.pace.rest()
     r.info.reset(); this.drawn?.clear()
     this.aim(state)
     shared.sfClouds.value.y = -state.time * 6.5; shared.sfClouds.value.z = -state.time * 2.6
@@ -293,14 +303,16 @@ export class GameView implements View {
     // the map of the warm ground is not for the first moments: it comes when the shaders are done
     if (thermal || this.builder.idle) this.warmth.show(state.timeOfDay as TimeOfDay)
     this.shadow.fit(this.camera, state.camera, this.height)
+    const calm = !this.without.includes('calm') && this.builder.has('calm') ? this.calm : null
     this.effects.update(state, dt)
     this.parts.update(state, this.camera, this.pixelsPerMetre)
 
-    if (this.without === 'shadow') for (const m of shared.sfShadowM.value) m.makeScale(0, 0, 0).setPosition(9, 9, 0)
+    if (this.without.includes('shadow')) for (const m of shared.sfShadowM.value) m.makeScale(0, 0, 0).setPosition(9, 9, 0)
     this.dots = this.pixelsPerMetre(this.camera.position.distanceTo(this.spot))
     this.shadow.draw(r, this.scene, this.collect())
 
     const veil = this.sky.horizon
+    calm?.aside(this.camera)
     r.setRenderTarget(this.light)
     r.setClearColor(new THREE.Color().setRGB(thermal ? -8 : veil.x, thermal ? 0 : veil.y, thermal ? 0 : veil.z, THREE.LinearSRGBColorSpace), 1)
     r.clear()
@@ -308,7 +320,7 @@ export class GameView implements View {
 
     const distance = this.camera.position.distanceTo(this.spot), busy = this.effects.busy && this.builder.has(thermal ? 'join BLASTS' : 'join DAY BLASTS'), j = this.join.uniforms
     let picture = this.light
-    const shade = !thermal && this.without !== 'shade' && this.builder.has('join DAY') ? this.shade : null
+    const shade = !thermal && !this.without.includes('shade') && this.builder.has('join DAY') ? this.shade : null
     if (shade) {
       j.tShade.value = shade.draw(r, this.light, this.camera, distance, this.pixelsPerMetre(distance), this.frame % 64)
       j.uSame.value = shade.same.value; j.uStrength.value = shade.exact ? 1 : 0
@@ -319,14 +331,17 @@ export class GameView implements View {
       this.join.draw(r, this.light, this.joined, this.camera, distance, !thermal, busy)
       picture = this.joined
     }
+    // in the light of a hit everything changes from one picture to the next
+    if (calm) picture = calm.draw(r, picture, this.light, picture === this.joined, thermal, thermal ? 0 : 2 ** (this.day.stops ?? 0), fresh, this.effects.since)
     // stronger over warm ground, and only where the lens is long
     const shimmer = Math.min(1.5, 0.62 / state.camera.fov) * (thermal ? 0.7 : 1) * (0.5 + this.sky.hour.warm * 1.4) * (Math.min(this.width, this.height) / 1080)
     // the cloud of a hit must not make the rest of the picture brighter or darker
     const hold = this.effects.since < 7, settle = fresh || (this.still && !hold)
-    this.day.clean = this.without === 'grain'
+    this.day.clean = this.thermal.clean = this.without.includes('grain'); this.day.calm = !!calm && !this.without.includes('crisp')
     this.day.towards(this.camera)
     if (thermal) this.thermal.draw(r, picture, null, state.camera.mode === 'bhot', dt, this.frame, settle, this.effects.blind, state.time, shimmer, hold)
     else this.day.draw(r, picture, null, this.sky.white, this.sky.hour, dt, state.time + this.frame * 0.013, settle, shimmer, hold, measured)
+    this.builder.held = false
     if (!this.still) this.pace.handed(r.getContext() as WebGL2RenderingContext)
     if (this.drawn) this.suspicious = this.ask('some step of a picture')
     if (this.drawn && this.phone && r.info.render.triangles > 900_000) console.warn(`a picture of ${r.info.render.triangles} triangles in ${r.info.render.calls} calls: ${[...this.drawn].sort((a, b) => b[1] - a[1]).slice(0, 7).map(([k, n]) => `${k} ${Math.round(n / 1000)}k`).join(', ')}`)
@@ -345,7 +360,7 @@ export class GameView implements View {
   get complete(): boolean { return this.last !== '' && (this.parts.settled ?? true) }
 
   /** for tests: resolves when every shader and the light of every hour are there */
-  async settled(): Promise<void> { await this.sky.rest(); await this.builder.when(() => true) }
+  async settled(): Promise<void> { this.builder.held = false; await this.sky.rest(); await this.builder.when(() => true) }
 
   /** for tests: what the builder is doing */
   get building(): { waking: number; built: number; left: string[]; took: number; air: number[]; log: string[] } { const { built, left, took, air, log } = this.builder; return { waking: this.waking, built, left, took: Math.round(took), air, log } }

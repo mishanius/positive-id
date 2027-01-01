@@ -14,6 +14,8 @@ export interface Cue {
 }
 /** seconds the first line of a level waits: a page is silent until somebody touches it */
 const HELLO = 45
+/** who is in need of a friendly word during a chase: after so many seconds, and again after so many more */
+const HELP = { alert: ['go', 5], car: ['slip', 3], approved: ['now', 6] } as const, AGAIN = 14
 export interface Orders { say: Cue[]; play: SoundName[] }
 
 const cue = (rank: Cue['rank'], lines: SoundName[], after = 0, patience = 1.2): Cue => ({ rank, lines, after, patience })
@@ -37,6 +39,8 @@ export class Radio {
   private turning = 0
   private clock = 0
   private greeted = new Set<number>()
+  /** the chase: its part, whether the man has been seen, whether the car has been followed half of the way, and how long help has been needed */
+  private hunt = { phase: '', met: false, half: false, need: 0 }
 
   /** the messages of the game that have been heard already */
   private known = new WeakSet<HudState['messages'][number]>()
@@ -52,7 +56,7 @@ export class Radio {
 
     if (begun(s, w)) this.begin(s, say)
     if (s.phase !== w.phase) {
-      if (s.phase === 'won') say.push(cue(3, ['clear1', 'clear2'], 0.4, 3))
+      if (s.phase === 'won') say.push(cue(3, s.result?.stars.clean ? ['perfect', 'clear2'] : ['clear1', 'clear2'], 0.4, 3))
       if (s.phase === 'lost') say.push(cue(3, [s.lostBecause === 'fuel' ? 'overFuel' : 'over'], 0.4, 3))
     }
     if (playing) {
@@ -63,7 +67,8 @@ export class Radio {
       else if (s.danger?.unarmed && !s.missiles.inFlight && this.clock - this.warnedAt > 20) { this.warnedAt = this.clock; say.push(cue(2, ['civilians'], 0.4, 1.5)) }
       if (fresh('LASER MOVED')) say.push(cue(3, ['moved'], 0.1, 2.6))
       if (fresh('WEAPON CONFIRMED')) say.push(cue(2, ['weapon', 'eyes'], 0.1))
-      this.areas(s, dt, say)
+      this.chase(s, dt, say)
+      if (!s.chase) this.areas(s, dt, say)
       if (fresh('WAVE')) say.push(cue(1, ['wave'], 0.2, 4))
       if (w.phase === 'playing') {
         for (const [at, line] of [[120, 'fuel2'], [60, 'fuel1']] as const) if (w.time > at && s.mission.timeLeft <= at) say.push(cue(1, [line], 0, 6))
@@ -81,8 +86,30 @@ export class Radio {
     // who starts again knows the city: the greeting is for the first time only
     if (this.greeted.has(n)) return
     this.greeted.add(n)
-    say.push(cue(1, [(['start1', 'start2', 'start3', 'start4', 'start5', 'start6'] as const)[Math.min(6, Math.max(1, n)) - 1]], 0.9, HELLO))
-    if (n === 2 || n === 3 || n === 5) say.push(cue(0, ['civilians'], 9, 8))
+    const line = s.mission.voice ?? 'orders'
+    say.push(cue(1, [line], 0.9, HELLO))
+    if (['start2', 'start3', 'start5', 'crowd'].includes(line)) say.push(cue(0, ['civilians'], 9, 8))
+  }
+
+  /** The stage in the middle of a level: every part has its words, and who needs help gets a friendly one. What is said after the hit is decided with the blast. */
+  private chase(s: HudState, dt: number, say: Cue[]): void {
+    const c = s.chase, h = this.hunt
+    if (!c) { this.hunt = { phase: '', met: false, half: false, need: 0 }; return }
+    if (c.phase !== h.phase) {
+      if (c.phase === 'alert') say.push(cue(3, ['alert1', 'alert2'], 0.1, 3))
+      if (c.phase === 'car') say.push(cue(3, [h.phase === 'lost' ? 'him' : 'car'], 0.1, 2))
+      if (c.phase === 'lost') say.push(cue(3, [h.phase === 'car' ? 'news' : 'late'], 0.1, 3))
+      if (c.phase === 'approved') say.push(cue(3, ['cleared'], 0, 3))
+      if (c.phase === 'away') say.push(cue(3, ['escaped'], 0.2, 3))
+      h.phase = c.phase; h.need = 0
+    }
+    // about the man only when he is in the picture
+    if (c.phase === 'door' && c.mark && !h.met) { h.met = true; say.push(cue(3, ['him'], 0, 2)) }
+    if (c.phase === 'car' && c.follow >= 0.5 && !h.half) { h.half = true; say.push(cue(1, ['keep'], 0, 2)) }
+    if (c.phase !== 'alert' && c.phase !== 'car' && c.phase !== 'approved') return
+    const need = c.phase === 'alert' ? !c.mark : c.phase === 'car' ? !c.near : s.lock.state === 'off' && !s.missiles.inFlight, [line, after] = HELP[c.phase]
+    h.need = need ? h.need + dt : Math.min(0, h.need + dt)
+    if (h.need > after) { h.need = after - AGAIN; say.push(cue(1, [line], 0, 2)) }
   }
 
   /** The marked areas on the map: a word when there is a new one, and a friendly one for who looks elsewhere for long. */
@@ -125,6 +152,8 @@ export class Radio {
     if (!b || (b.wait -= dt) > 0) return
     this.blast = null
     if (s.unarmedKilled > s.unarmedLimit) return // the mission ends, and that is said then
+    // he was the one everybody was after: nobody counts the others now
+    if (s.chase?.phase === 'stopped' && !b.unarmed) { say.push(cue(3, ['stopped1', 'stopped2'], 0, 3)); return }
     if (b.unarmed) say.push(cue(3, [(['unarmed1', 'unarmed2', 'unarmed3'] as const)[Math.min(3, s.unarmedKilled) - 1]], 0.5))
     else if (!b.armed) { if (!b.moved) say.push(cue(3, ['missed1', 'missed2'])) }
     else say.push(cue(3, b.car ? ['vehicle'] : ['good', 'down']))
@@ -137,6 +166,7 @@ export class Radio {
   private stay(s: HudState, say: Cue[]): void {
     if (s.laser.blocked || s.lock.state === 'blocked' || s.steered || s.danger?.unarmed) return
     if (s.lock.state !== 'locked') say.push(cue(1, ['hold'], 0, 0.8))
+    else if (s.chase) say.push(cue(1, ['road'], 0, 0.8))
     else if (this.taught < 2) { this.taught++; say.push(cue(1, ['wait'], 0, 0.8)) }
   }
 

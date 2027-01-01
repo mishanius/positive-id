@@ -1,4 +1,4 @@
-// How a phone gets from the open page to the first picture, and what each step costs: start.mjs [wait=300] [mbit=100] [air=N] [again] [why]
+// How a phone gets from the open page to the first picture, and what each step costs: start.mjs [wait=300] [mbit=100] [air=N] [again] [why] [level=4]
 // why: which functions keep the page busy until the start button works, alone and with all they call (build without minify to read the names)
 // Runs with the built game and its pack. Prints when the start button works, every pause of the page over 50 ms with what went on in it, and for each shader when the
 // chip got it, when it was done, and how long the page stood still for it.
@@ -17,6 +17,8 @@ const srv = http.createServer((q, s) => {
 await new Promise((r) => (srv.listening ? r() : srv.once('listening', r)))
 const b = await chromium.launch({ executablePath: process.env.CHROME, args: ['--use-angle=gl-egl', '--ignore-gpu-blocklist', '--enable-gpu', '--disable-gpu-shader-disk-cache'] })
 const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true })
+// the game begins with the first level that is not won: level=4 begins at night, with the thermal camera
+await ctx.addInitScript((level) => { if (level > 1) localStorage.setItem('pid.levels', JSON.stringify([0, ...Array(level - 1).fill(1)])) }, Number(opt('level', 1)))
 await ctx.addInitScript(() => {
   const steps = (window.__steps = []), long = (window.__long = []), set = Storage.prototype.setItem; let last = ''
   Storage.prototype.setItem = function (k, v) { if (k === 'pid.run') { const s = JSON.parse(v).step; if (s !== last) { last = s; steps.push([Math.round(performance.now()), s]) } } return set.call(this, k, v) }

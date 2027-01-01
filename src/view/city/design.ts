@@ -6,7 +6,7 @@ import type { Building } from '../../contracts.ts'
 import { boxAround, clean, mainAxis, signedArea } from './poly.ts'
 import type { Look } from './looks.ts'
 import { ribsOf, towerOf, type Tower } from './towers.ts'
-import { hash, Rand } from './rand.ts'
+import { hash, part, Rand } from './rand.ts'
 import type { RGB } from './mesh.ts'
 
 export const K = {
@@ -106,7 +106,8 @@ export const SHUTTERS: RGB[] = [lin(0.62, 0.59, 0.52), lin(0.55, 0.5, 0.41), lin
 /** in old houses most flats have another one than the house, in new ones few; h: hash of the window */
 export function shutterTone(s: Style, h: number): number {
   const t = hash(h, 21)
-  return (t & 255) < (s.mixed ? 100 : 215) ? s.tone : ((t >>> 8) & 255) % 6
+  // wood goes, white plastic comes
+  return (t & 255) < (s.tone > 3 ? 130 : s.mixed ? 100 : 215) ? s.tone : ((t >>> 8) & 255) % (s.tone > 3 ? 3 : 6)
 }
 
 const WALL: RGB[] = [lin(0.64, 0.62, 0.56), lin(0.58, 0.52, 0.405), lin(0.47, 0.39, 0.28), lin(0.45, 0.45, 0.43), lin(0.5, 0.44, 0.34), lin(0.62, 0.61, 0.57), lin(0.56, 0.445, 0.345), lin(0.3, 0.29, 0.27)]
@@ -138,12 +139,12 @@ export function makeStyle(b: Building, r: Rand, own: Rand, look: Look): Style {
   // seven roofs of ten are whitened, every fourth one long ago; where the colour is known, it says what lies there
   const deck = look.roof ? (look.roof[0] > look.roof[1] * 1.12 ? 4 : light > 0.4 || on < 0.45 ? 0 : light < 0.12 || on < 0.75 ? 1 : on < 0.9 ? 2 : 3)
     : b.kind === 'commercial' || b.kind === 'industrial' ? (on < 0.6 ? 0 : 1) : on < 0.66 ? 0 : on < 0.82 ? 1 : on < 0.88 ? 2 : on < 0.92 ? 3 : 4
-  const mixed = look.closed ? look.closed !== 'none' && old : old
+  const mixed = look.closed ? look.closed !== 'none' : old
   return {
     wall, accent, front: look.second && own.chance(0.6) ? look.second : own.chance(0.22) ? lin(0.62, 0.61, 0.57) : own.chance(0.24) ? accent : wall, stone: look.stone === 99 && look.wall ? wall : shade(r.pick(STONE), own.range(0.95, 1.05)),
     trim: c === 5 ? BAND : own.chance(0.5) ? shade(wall, 1.06) : own.pick([lin(0.62, 0.6, 0.54), lin(0.42, 0.4, 0.36), shade(wall, 0.87)]),
     stoneFloors: look.stone ?? (c === 4 ? 1 + r.int(3) : tall && c !== 3 && c !== 7 && c !== 0 && r.chance(0.5) ? 99 : 0),
-    band: c === 5 ? 2 : r.chance(0.36) ? 0 : r.chance(0.55) ? 2 : 1,
+    band: c === 5 ? 2 : r.chance(0.72) ? 0 : r.chance(0.55) ? 2 : 1,
     frame: look.frames ? FRAMES[look.frames] : old ? lin(0.62, 0.61, 0.58) : r.pick([lin(0.66, 0.65, 0.62), lin(0.36, 0.37, 0.38), lin(0.1, 0.075, 0.055), lin(0.06, 0.065, 0.07)]),
     shutter: SHUTTERS[tone]!, tone,
     rail,
@@ -151,7 +152,7 @@ export function makeStyle(b: Building, r: Rand, own: Rand, look: Look): Style {
     balcony: tall ? r.range(1.6, 2.05) : r.range(1.35, 1.8),
     ground: look.ground ? ({ wall: 'solid', lobby: 'flats', shops: 'shops', flats: 'flats', columns: 'open' } as const)[look.ground] : b.kind === 'commercial' ? 'shops' : tall ? 'solid' : b.kind === 'slab' && floor < 0.1 ? 'open' : 'flats',
     deck, top: look.roof ?? (b.roof === 'tiled' ? own.pick(CLAY) : shade(ROOFS[deck]!, deck === 1 && own.chance(0.16) ? 0.52 : own.range(0.8, 1.13))),
-    mixed, closed: look.closed ? CLOSED[look.closed] : mixed ? 0.45 : 0.04, grime: age(b, own),
+    mixed, closed: look.closed ? CLOSED[look.closed] : mixed ? 0.34 : 0.05, grime: age(b, own),
   }
 }
 /** 0.1 just painted .. 1 untouched for thirty years: a few are new, most are somewhere in between; towers are younger and washed */
@@ -163,7 +164,9 @@ const age = (b: Building, own: Rand): number => (b.kind === 'tower' ? own.range(
 export const habitsOf = (s: Style): number => Math.min(3, Math.floor(s.grime * 4)) + 4 * s.tone + (s.mixed ? 32 : 0) + (s.closed > 0.6 ? 64 : 0) + (lightness(s.frame) < 0.2 ? 128 : 0)
 
 // one letter a column, from the corner (or the stairs) inwards
-const TALL = ['BBBB', 'BBBB', 'BBBW', 'BWSW', 'WBBS', 'BWLS', 'BBWS', 'BBBS']
+const TALL = ['BBWB', 'BWBB', 'BWBS', 'BWSW', 'WBBS', 'BWLS', 'BBWS', 'SBBW']
+/** fronts without any balcony */
+const PLAIN = ['W.WS', 'WWS.', 'SW.W', 'W.W', 'WSW.', 'W.SW', 'WW.S', '.WSW', 'WS.W', 'W.WL', 'WLS.']
 const FRONT = ['LSWB', 'SLWW', 'LWBB', 'SWWB', 'LSBB', 'WLSW']
 const BACK = ['BWWS', 'BBWS', 'BWSW', 'WBBW', 'BBWW']
 const SIDE = ['.S', 'W.', 'S.W', '.W', '..', '.SW']
@@ -180,11 +183,11 @@ export function makeDesign(b: Building, index: number, site: Site): Design {
   let longest = 0
   for (let i = 0; i < n; i += 2) longest = Math.max(longest, Math.hypot(p[(i + 2) % n]! - p[i]!, p[(i + 3) % n]! - p[i + 1]!))
   const pattern = { tall: r.pick(TALL), front: r.pick(FRONT), back: r.pick(BACK), side: r.pick(SIDE), nook: r.pick(['S', 'S.', 'LS', 'W']) }
-  const accentOn = r.pick([K.stair, K.small, K.laundry, K.blank, K.stair, -1, -1])
-  const window = { w: r.range(1.35, 1.75), sill: r.range(0.88, 1.02), top: r.range(2.2, 2.34), shift: r.pick([0, 0, 0.25, -0.25]) }
+  const accentOn = r.pick([K.stair, K.small, K.laundry, K.blank, K.stair, K.stair, -1])
+  const window = { w: r.range(1.35, 1.75), sill: hash(plan, 59) % 4 ? r.range(0.88, 1.02) : 0.42, top: r.range(2.2, 2.34), shift: r.pick([0, 0, 0.25, -0.25]) }
   const doors = site.doors.get(index) ?? []
   const walls: Wall[] = [], stairs: Design['stairs'] = []
-  const flats = b.kind === 'tower' || b.kind === 'slab'
+  const flats = b.kind === 'tower' || b.kind === 'slab', span = 2.85 + 0.9 * part(hash(plan, 58), 0)
 
   for (let i = 0; i < n; i += 2) {
     const ox = p[i]!, oz = p[i + 1]!, ex = p[(i + 2) % n]!, ez = p[(i + 3) % n]!, length = Math.hypot(ex - ox, ez - oz)
@@ -196,14 +199,16 @@ export function makeDesign(b: Building, index: number, site: Site): Design {
     const at = (u: number, d: number): boolean => site.built(ox + tx * u + nx * d, oz + tz * u + nz * d) > b.h * 0.55
     const hidden = at(length * 0.25, 0.7) && at(length * 0.5, 0.7) && at(length * 0.75, 0.7)
 
-    const count = Math.max(1, Math.round(length / (b.kind === 'industrial' ? 5 : b.kind === 'commercial' ? 4.2 : b.kind === 'public' ? 3.6 : 3.2)))
-    const w = length / count
+    const count = Math.max(1, Math.round(length / (b.kind === 'industrial' ? 5 : b.kind === 'commercial' ? 4.2 : b.kind === 'public' ? 3.6 : flats ? span : 3.2)))
+    // rooms are of different width, the same from both corners; cut: where each column begins, and the end
+    const wides = Array.from({ length: count }, (_, c) => (flats && count > 2 ? 0.8 + 0.4 * part(hash(plan, i * 67 + Math.min(c, count - 1 - c)), 1) : 1)), whole = wides.reduce((a, v) => a + v, 0), cut = [0]
+    for (const v of wides) cut.push(cut[cut.length - 1]! + (v * length) / whole)
     // columns that hold a door
     const doorAt = doors.map((d) => ({ u: (d.x - ox) * tx + (d.z - oz) * tz, d: Math.abs((d.x - ox) * nx + (d.z - oz) * nz) })).filter((d) => d.d < 2.5 && d.u > -0.5 && d.u < length + 0.5)
-      .map((d) => Math.min(count - 1, Math.max(0, Math.floor(d.u / w))))
+      .map((d) => Math.max(0, cut.findLastIndex((u) => u <= d.u && u < length - 0.01)))
     let kinds: Kind[]
     if (hidden || length < 1.7) kinds = Array(count).fill(K.blank)
-    else if (flats) kinds = flatColumns(count, length, longest, b.floors > 9, doorAt, pattern, outer, look.balconies, 2 + (own & 1))
+    else if (flats) kinds = flatColumns(count, length, longest, b.floors > 9, doorAt, pattern, outer, look.balconies, hash(plan, 57))
     else if (b.kind === 'villa') kinds = letters(length > 7 ? 'WBWS'.slice(0, count) : r.pick(['WS', 'SW', '.W', 'W']), count, false)
     else if (b.kind === 'public') kinds = Array.from({ length: count }, (_, k) => (length < 6 ? K.blank : k % 5 === 4 ? K.blank : K.glass))
     else if (b.kind === 'commercial') kinds = Array.from({ length: count }, (_, k) => (length < 6 ? K.blank : hash(plan, i * 31 + k) % 5 === 0 ? K.blank : K.glass))
@@ -217,20 +222,24 @@ export function makeDesign(b: Building, index: number, site: Site): Design {
     // a balcony needs air in front of it
     kinds = kinds.map((k, c) => {
       if (k !== K.balcony) return k
-      const u0 = c * w, u1 = u0 + w, d = style.balcony + 1
+      const u0 = cut[c]!, u1 = cut[c + 1]!, d = style.balcony + 1
       if (at(u0 + 0.2, d) || at((u0 + u1) / 2, d) || at(u1 - 0.2, d) || at((u0 + u1) / 2, d * 0.5)) return K.window
-      return w < 2.2 ? K.window : k
+      return u1 - u0 < 2.2 ? K.window : k
     })
     if (!outer[0] && i > 0 && kinds[0] === K.balcony && walls[walls.length - 1]!.up.at(-1)?.kind === K.balcony) kinds[0] = K.window
 
+    // two columns side by side belong to one flat: their seeds differ only in the lowest bit, so what a flat does to its front it does to both
+    let first = 0
+    const seeds = kinds.map((k, c) => { if (!c || c - first > 1 || (k === K.balcony) !== (kinds[c - 1] === K.balcony)) first = c; return (hash(own, i * 4099 + first) & 0xfffe) | (c - first) })
     const make = (kind: Kind, c: number, low: boolean): Column => {
-      const seed = hash(own, i * 4099 + c) & 0xffff
-      return { kind, u0: c * w, u1: (c + 1) * w, seed, hole: holeOf(kind, w, rise, window, low, b), accent: kind === accentOn }
+      // kitchens have smaller windows, living rooms larger ones
+      const size = hash(plan, i * 31 + Math.min(c, count - 1 - c)) & 15, wide = size < 4 ? 0.74 : size < 7 ? 1.25 : 1
+      return { kind, u0: cut[c]!, u1: cut[c + 1]!, seed: seeds[c]!, hole: holeOf(kind, cut[c + 1]! - cut[c]!, rise, wide === 1 ? window : { ...window, w: window.w * wide }, low, b), accent: kind === accentOn }
     }
     const up = kinds.map((k, c) => make(k, c, false))
     const low = kinds.map((k, c) => make(groundKind(k, c, b, style, hidden || length < 1.7, doorAt, length, longest, r, look.front === 'arcade' || look.front === 'arches'), c, true))
     walls.push({ ox, oz, tx, tz, length, up, low, outer, wrap: [false, false], hidden })
-    kinds.forEach((k, c) => { if (k === K.stair || (b.floors > 9 && doorAt.includes(c))) stairs.push({ x: ox + tx * (c + 0.5) * w, z: oz + tz * (c + 0.5) * w, tx, tz }) })
+    kinds.forEach((k, c) => { if (k === K.stair || (b.floors > 9 && doorAt.includes(c))) stairs.push({ x: ox + (tx * (cut[c]! + cut[c + 1]!)) / 2, z: oz + (tz * (cut[c]! + cut[c + 1]!)) / 2, tx, tz }) })
   }
 
   // two balconies that meet at an outer corner become one
@@ -284,13 +293,14 @@ const letters = (s: string, count: number, mirror: boolean): Kind[] =>
 
 function flatColumns(
   count: number, length: number, longest: number, tall: boolean, doors: number[],
-  pattern: { tall: string; front: string; back: string; side: string; nook: string }, outer: [boolean, boolean], seen: Look['balconies'], every: number,
+  pattern: { tall: string; front: string; back: string; side: string; nook: string }, outer: [boolean, boolean], seen: Look['balconies'], dice: number,
 ): Kind[] {
+  const every = 2 + (dice & 1)
   if (length < 5.5 || (!outer[0] && !outer[1] && length < 9)) return letters(pattern.nook, count, false)
   if (seen && length > longest * (tall ? 0.45 : 0.55)) {
     // where the balconies are has been seen; stairs and windows between them follow the plan. A real front never has them side by side from end to end
     // (bands along the whole wall: 3 percent of its drawing): after one or two comes a column of windows
-    const plain = letters(pattern.tall.replace(/B/g, 'W').replace(/WWW/, 'WSW'), count, true)
+    const plain = letters(seen === 'none' ? PLAIN[(dice >>> 1) % PLAIN.length]! : pattern.tall.replace(/B/g, 'W').replace(/WWW/, 'WSW'), count, true)
     return plain.map((k, i) => {
       if (!tall && doors.includes(i)) return K.stair
       const m = Math.min(i, count - 1 - i), in_ = (m + 0.5) / count
@@ -352,17 +362,33 @@ function holeOf(k: Kind, w: number, rise: number, win: { w: number; sill: number
 /** Most balconies of old houses have been closed with sliding windows, each flat in its own way. h: hash of the flat */
 export const isClosed = (d: Design, h: number): boolean => (h & 255) / 255 < d.style.closed
 
+/** dice of a flat on floor k, the same for both of its columns */
+export const flatOf = (seed: number, k: number): number => hash(seed & 0xfffe, k)
+
+const unlin = (v: number): number => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
+const COATS = [[0.86, 0.8, 0.7], [0.72, 0.75, 0.78]] as const
+/**
+ * What one flat has done to its piece of the front: a few have painted it anew, white or in another colour, the others show another year's dirt. The
+ * parapet of its balcony has a coat of its own. The shaders throw the same dice (cCoat).
+ */
+export function flatPaint(s: Style, c: RGB, seed: number, k: number, parapet = false): RGB {
+  const t = hash(seed & 0xfffe, k + 91), is = (n: number): number => ((t >>> (8 * n)) & 255) / 255, l = c.map(unlin), y = is(1)
+  const again = is(parapet ? 3 : 0) < (s.mixed ? 0.14 : 0.04) + (parapet ? (s.mixed ? 0.08 : 0.03) : 0)
+  const q = !again ? l.map((v) => v * (1 + (is(2) - 0.5) * (s.mixed ? 0.22 : 0.13))) : y < 0.5 ? l.map((v, i) => v + ([0.66, 0.65, 0.62][i]! - v) * 0.75) : l.map((v, i) => v * COATS[y < 0.8 ? 0 : 1]![i]!)
+  return lin(q[0]!, q[1]!, q[2]!)
+}
+
 /** An air conditioner hangs under the window: at every second one of an old house, at every sixth of a newer one. */
 export const hasMachine = (d: Design, h: number): boolean => ((h >>> 16) & 255) / 255 < (d.style.mixed ? 0.5 : 0.16)
 
-export const AWNING: RGB[] = [[0.75, 0.7, 0.6], [0.45, 0.55, 0.5], [0.62, 0.42, 0.33], [0.78, 0.76, 0.72], [0.38, 0.45, 0.56]]
-/** a blind against the sun before every fourth open balcony */
-export const blindOf = (h: number): RGB | null => (((h >>> 8) & 255) / 255 < 0.24 ? AWNING[h % AWNING.length]! : null)
+export const AWNING: RGB[] = [[0.75, 0.7, 0.6], [0.55, 0.6, 0.56], [0.66, 0.52, 0.44], [0.78, 0.76, 0.72], [0.5, 0.54, 0.6]]
+/** a blind against the sun before every sixth open balcony */
+export const blindOf = (h: number): RGB | null => (((h >>> 8) & 255) / 255 < 0.16 ? AWNING[h % AWNING.length]! : null)
 
 /** What the people in one flat have done to their window or balcony: how far the shutter is down (0..1), and more by its bits. */
 export function shutterDown(h: number): number {
   const a = (h & 255) / 255
-  return a < 0.3 ? 0 : a < 0.68 ? 0.18 + 0.62 * (((h >>> 8) & 255) / 255) : 1
+  return a < 0.25 ? 0 : a < 0.6 ? 0.18 + 0.62 * (((h >>> 8) & 255) / 255) : 1
 }
 
 /** A grid over the outlines: which house stands here? */

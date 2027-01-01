@@ -104,6 +104,9 @@ export class Panel {
     this.film.forEach((b, i) => flag(b, 'chosen', FILM[i][0] === s.mode))
 
     const held = s.lock.state === 'locked' || s.lock.state === 'blocked', m = s.missiles
+    // the wanted man is followed by hand, and the order to fire comes at the end
+    const wait = !m.inFlight && /door|car|lost/.test(s.chase?.phase ?? '')
+    flag(this.fire, 'not-yet', wait)
     // one clear thing to do at a time: letting go would leave the laser on him
     flag(this.unlock, 'show', held && !away)
     flag(this.fire, 'aimed', held && !m.inFlight && m.left > 0)
@@ -113,7 +116,7 @@ export class Panel {
     this.away = away
     flag(this.fire, 'away', away)
     put(this.word, away ? 'STEER' : m.inFlight ? String(Math.ceil(m.tgo)) : 'FIRE')
-    put(this.left, away ? 'AWAY' : m.inFlight ? 'SEC' : `${m.left} LEFT`)
+    put(this.left, away ? 'AWAY' : m.inFlight ? 'SEC' : wait ? 'NOT YET' : `${m.left} LEFT`)
     this.arcs(m)
     // height, range and place are only atmosphere, and only a large screen has room for it
     if (!this.touch) put(this.air, `${Math.round(s.drone.altitude)} m up   ${Math.round(s.sight.range)} m away   ${s.sight.lat.toFixed(4)} N  ${s.sight.lon.toFixed(4)} E`)

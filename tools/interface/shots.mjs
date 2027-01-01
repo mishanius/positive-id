@@ -22,7 +22,7 @@ const SIZES = {
   tablet: { w: 768, h: 1024, dpr: 1, touch: true }, tabletside: { w: 1180, h: 820, dpr: 1, touch: true },
   laptop: { w: 1280, h: 720, dpr: 1 }, desk: { w: 1920, h: 1080, dpr: 1 }, big: { w: 2560, h: 1440, dpr: 1 },
 }
-const STATES = ['loading', 'card', 'cardlong', 'start', 'search', 'guide', 'sure', 'locked', 'close', 'blocked', 'lost', 'flight', 'steer', 'steered', 'nobody', 'market', 'dust', 'byhand', 'flightblocked', 'hit', 'killed', 'late', 'report', 'empty', 'paused', 'far-levels', 'paused-levels', 'paused-how', 'paused-settings', 'paused-credits', 'won', 'wonchase', 'lostunarmed', 'lostfuel', 'over']
+const STATES = ['loading', 'card', 'cardlong', 'start', 'search', 'guide', 'sure', 'locked', 'close', 'blocked', 'lost', 'flight', 'steer', 'steered', 'nobody', 'market', 'dust', 'byhand', 'flightblocked', 'hit', 'killed', 'late', 'report', 'empty', 'chasealert', 'chasehere', 'chasedoor', 'chasecar', 'chaseoff', 'chaselost', 'chasecleared', 'chaseflight', 'chasestopped', 'chaseaway', 'paused', 'far-levels', 'paused-levels', 'paused-how', 'paused-settings', 'paused-credits', 'won', 'wonchase', 'lostunarmed', 'lostfuel', 'over']
 const [sizes = 'upright', states = 'all', stills = 'bright'] = process.argv.slice(2)
 // what has to be seen: a state that hides something important is a fault, however tidy it looks
 const PLAY = ['.arm', '.pip', '.time', '.armed', '.count', '.killed i', '.film button', '.thumb', '.map', '.fire']
@@ -30,11 +30,14 @@ const MUST = {
   card: ['LEVEL 1: FIRST LIGHT', 'Three armed men walk the streets. Find t', '.card .mark', '!PINCH OR TAP TWICE'], cardlong: ['LEVEL 12: UMBRELLA WEATHER'],
   start: ['3 ARMED MEN LEFT'], search: ['3 ARMED MEN LEFT'], guide: ['.guide svg', '.guide span'], sure: ['WEAPON CONFIRMED'], locked: ['LOCKED', 'WEAPON CONFIRMED', '.corner', '.reach .line'], close: ['SOMEBODY IS CLOSE', '.reach .line'], byhand: ['KEEP THE CROSS ON HIM.'], steer: ['STEER', 'AWAY', 'UNARMED PERSON WALKS IN', '.reach .line', '!LET GO'], steered: ['LASER MOVED. NOBODY GETS HURT.'], nobody: ['NOBODY? FLY ROUND, OR WAIT', '.turn button'], market: ['HOLD THE CROSS ON HIM: THE RADIO TELLS YOU'], dust: ['DUST: WARM PEOPLE SHINE IN WHITE HOT'], blocked: ['VIEW BLOCKED', '.corner'], lost: ['LOCK LOST'],
   flight: ['THE LASER FOLLOWS HIM. WAIT.', 'SEC', '.ring', '.corner'], flightblocked: ['LASER BLOCKED', 'VIEW BLOCKED', '.ring', '.corner'], hit: ['TARGET HIT'],
+  chasealert: ['GO! A WANTED MAN', '.guide svg', '.orders .rest', '8 LEFT', '!PINCH OR TAP TWICE', '!MOUSE'], chasehere: ['GO! A WANTED MAN', 'OUT IN 5 S', '.bracket .line'], chasedoor: ['STAY ON HIM', 'WANTED', '.bracket .line', 'NOT YET'],
+  chasecar: ['FOLLOW THE WHITE CAR', 'FOLLOW', '.ring', '.orders .rest', 'NOT YET'], chaseoff: ['FOLLOW THE SILVER PICKUP', 'CLOSER TO THE CAR', '.ring'], chaselost: ['FIND THE SILVER PICKUP', 'Going southwest, towards the bus station.', '.guide svg', 'NOT YET'],
+  chasecleared: ['CLEARED TO ENGAGE', 'Lock the white car, then fire.', '8 LEFT'], chaseflight: ['CLEARED TO ENGAGE', 'He keeps driving.', 'SEC', '.ring', '.corner'], chasestopped: ['WANTED MAN STOPPED', '.orders .one'], chaseaway: ['HE IS GONE', 'Back to the others.'],
   killed: ['UNARMED PERSON KILLED', '1 / 3'], late: ['1 ARMED MAN LEFT', '3 / 3'], report: ['REPORT: ARMED MAN CLOSE TO YOUR CROSS'], empty: ['MISSED', '0 LEFT'],
 }
 const PAGES = {
   loading: ['POSITIVE ID'], paused: ['Paused', 'Level 1: First light', 'Start again', 'Levels', 'How to play', 'Settings', 'Credits', 'Go on'],
-  'far-levels': ['Levels', 'Umbrella weather', 'Back'], 'paused-levels': ['Chapter 1', 'First light', 'Win the one before', 'Back'], 'paused-how': ['Back'], 'paused-settings': ['Back'], 'paused-credits': ['Back'],
+  'far-levels': ['Levels', 'Umbrella weather', 'Back'], 'paused-levels': ['Chapter 1', 'First light', 'Old market', 'Back'], 'paused-how': ['Back'], 'paused-settings': ['Back'], 'paused-credits': ['Back'],
   won: ['Level 1 won', 'Won', 'Nobody else hurt', 'In time', '!The chase', 'Next: Rush hour'], wonchase: ['Level 15 won', 'The chase', 'Next: Last ferry'],
   lostunarmed: ['Level 1 lost', 'Again', '!Won'], lostfuel: ['Level 1 lost', 'The drone ran out of fuel.', 'Again'], over: ['5 waves held', 'Score 14,250', 'Again'],
 }
@@ -71,6 +74,12 @@ const measure = ({ notch, touch, must }) => {
     if (size < 11.95) out.push(`text ${t.textContent.trim().slice(0, 24)}: ${size}`)
     if (r.top < safe[0] - 0.5 || r.right > w - safe[1] + 0.5 || r.bottom > h - safe[2] + 0.5 || r.left < safe[3] - 0.5) out.push(`edge ${t.textContent.trim().slice(0, 24)}: ${[r.left, r.top, r.right, r.bottom].map((v) => v.toFixed(0))}`)
   }
+  // a plate keeps clear of everything that can be touched, and of the numbers
+  for (const e of [...document.querySelectorAll('.card.show')]) {
+    const r = e.getBoundingClientRect(), near = [...boxes.map((b) => [b.n, b.r]), ...[...document.querySelectorAll('.top > div')].map((t) => [t.textContent.slice(0, 20), t.getBoundingClientRect()])].find(([, q]) => Math.min(r.right, q.right) - Math.max(r.left, q.left) > -4 && Math.min(r.bottom, q.bottom) - Math.max(r.top, q.top) > -4)
+    if (near) out.push(`plate on ${near[0]}`)
+    if (e.scrollHeight > e.clientHeight + 1 || e.scrollWidth > e.clientWidth + 1) out.push(`plate too small: ${e.textContent.slice(0, 24)} needs ${e.scrollWidth} x ${e.scrollHeight}, has ${e.clientWidth} x ${e.clientHeight}`)
+  }
   for (const m of must) {
     if (m.startsWith('!')) { if (texts.some((t) => t.text === m.slice(1))) out.push(`should not be there: ${m.slice(1)}`); continue }
     if (!touch && m.startsWith('.turn')) continue // a computer has keys for that
@@ -90,7 +99,7 @@ for (const size of pick(sizes, Object.keys(SIZES))) {
   page.on('pageerror', (e) => { bad++; console.log(size, 'ERROR', e.message.slice(0, 300)) })
   page.on('console', (m) => { if (m.type() === 'error') console.log(size, 'console:', m.text().slice(0, 200)) })
   for (const still of stills.split(',')) for (const state of pick(states, STATES)) {
-    await page.goto(`${url}?state=${state}&still=${still}${v.notch ? '&notch=1' : ''}${/market|dust|nobody/.test(state) ? '&played=1' : ''}`)
+    await page.goto(`${url}?state=${state}&still=${still}${v.notch ? '&notch=1' : ''}${/^(market|dust|nobody)$/.test(state) ? '&played=1' : ''}`)
     await page.evaluate(() => document.fonts.ready)
     await page.waitForTimeout(650)
     const m = await page.evaluate(measure, { notch: !!v.notch, touch: !!v.touch, must: MUST[state] ? [...PLAY, ...MUST[state]] : PAGES[state] ?? [] })

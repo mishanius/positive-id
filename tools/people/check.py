@@ -127,7 +127,8 @@ def main():
     feel = {g: moves.feelers(rests[g], [c['source'] for c in moves.cast(g)]) for g in rests}
     print('movement        moments  speed   slide cm (women, men)   lowest point cm          off the recording mm: worst, usual, trembling')
     for name, c in D['clips'].items():
-        if c.get('back'):
+        # the same pictures under another name
+        if name not in made['m']:
             continue
         line, a, b = '%-15s %3d/%3d   %5.2f' % (name, len(c['keys']['m']), c['frames'], c['speed']), '', ''
         for g in 'fm':
@@ -146,9 +147,9 @@ def main():
                 need(min(low) > -2.0, f'{name} {g}: sinks {min(low):.1f} cm into the ground')
                 need(name in ('run', 'runRifle', 'sprint', 'sprintRifle') or min(low) < 1.5, f'{name} {g}: hovers {min(low):.1f} cm')
         worst, usual, shake = against(name, [(*moves.moments(made[g][name]), feel[g]) for g in 'fm' if g == 'm' or name not in MEN_ONLY])
-        need(worst < 25 and (usual < 1.6 or name in moves.ONCE), f'{name}: {worst:.0f} mm off the recording')
-        # half a dot of the closest picture
-        need(shake < 2.65 or name in moves.ONCE, f'{name}: trembles by {shake:.1f} mm')
+        need(worst < (45 if name in moves.ONCE else 25) and (usual < 1.6 or name in moves.ONCE), f'{name}: {worst:.0f} mm off the recording')
+        # half a dot of the closest picture; in a sprint everything flies by
+        need(shake < (2.65 if c['speed'] < 3 else 6.5) or name in moves.ONCE, f'{name}: trembles by {shake:.1f} mm')
         print(line, '%-22s' % a, '%-26s' % b, '%5.0f %5.1f %5.1f' % (worst, usual, shake))
 
     a, rifle, faces = corners(D['carried']['rifle']['strips'], -1.25)

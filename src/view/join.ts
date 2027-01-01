@@ -24,7 +24,12 @@ float far(float d) { return uLens.x * uLens.y / (uLens.y - d * (uLens.y - uLens.
 float cloudy(vec2 p) { return noise(p) * .5 + noise(p * 2.1 + 7.) * .3 + noise(p * 4.7 + 3.) * .2; }
 #endif
 void main() {
-  ivec2 p = ivec2(gl_FragCoord.xy); vec4 c = texelFetch(tColour, p, 0); float d = texelFetch(tDepth, p, 0).r, z = uLens.x * uLens.y / (uLens.y - d * (uLens.y - uLens.x));
+  ivec2 p = ivec2(gl_FragCoord.xy); vec4 c = texelFetch(tColour, p, 0); float open = 1.; // how much of what lies behind the smoke is still seen
+#ifdef DAY
+  // over 2: it moves by itself (calm.ts). What is left is the share of its light that comes straight from the sun
+  if (c.a > 1.2) c.a = max(c.a - 2., 0.);
+#endif
+  float d = texelFetch(tDepth, p, 0).r, z = uLens.x * uLens.y / (uLens.y - d * (uLens.y - uLens.x));
 #ifdef DAY
   { float zz = z - uLens.z; vec2 s = vec2(textureSize(tShade, 0)), q = uvAt * s - .5, f = fract(q); ivec2 b = ivec2(floor(q)), top = ivec2(s) - 1; float v = 0., w = 0.;
     for (int i = 0; i < 4; i++) { ivec2 e = ivec2(i & 1, i >> 1); vec2 h = texelFetch(tShade, clamp(b + e, ivec2(0), top), 0).rg; float k = (e.x == 1 ? f.x : 1. - f.x) * (e.y == 1 ? f.y : 1. - f.y) * (.001 + clamp(1.5 - abs(h.g - zz) / uSame, 0., 1.)) + 1e-5; v += h.r * k; w += k; }
@@ -80,7 +85,7 @@ void main() {
   if (uCloudy > 0. && max(abs(pane.x - .5), abs(pane.y - .5)) < .5) {
     vec2 s = vec2(textureSize(tCloud, 0)), q = pane * uPart * s - .5, f = fract(q), b = floor(q); vec4 v = vec4(0.); float w = 0.;
     for (int i = 0; i < 4; i++) { vec2 e = vec2(i & 1, i >> 1), n = (b + e + .5) / s; float k = (e.x > .5 ? f.x : 1. - f.x) * (e.y > .5 ? f.y : 1. - f.y) / (1. + 4. * abs(far(textureLod(tDepth, uWindow.xy + n / uPart * uWindow.zw, 0.).r) - z)) + 1e-5; v += textureLod(tCloud, n, 0.) * k; w += k; }
-    v /= w; c.rgb = v.rgb + c.rgb * v.a;
+    v /= w; c.rgb = v.rgb + c.rgb * v.a; open = v.a;
   }
   // the flash itself: a ball of light in the air, in front of everything that lies behind it
   if (uFlash > .05) {
@@ -92,7 +97,7 @@ void main() {
 #endif
   }
 #endif
-  o = vec4(c.rgb, 1.);
+  o = vec4(c.rgb, open);
 }`
 
 export class Join {

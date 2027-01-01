@@ -51,7 +51,7 @@
 .gate[data-state='blocked'] .line, .gate[data-state='blocked'] .ink { stroke-dasharray: 4px 4px; }
 
 .ring { left: calc(var(--x) - var(--size) * 52 / 48); top: calc(var(--y) - var(--size) * 52 / 48); width: calc(var(--size) * 104 / 48); height: calc(var(--size) * 104 / 48); opacity: 0; transform: scale(1.12); transition: opacity 240ms, transform 240ms cubic-bezier(.2, .9, .2, 1); --thin: calc(1 / var(--k)); }
-.is-flying .ring { opacity: 1; transform: none; }
+.has-ring .ring { opacity: 1; transform: none; }
 .sight .ring .ink { stroke-width: calc(.7px + var(--thin) * 2.4px); stroke: rgb(0 0 0 / .34); vector-effect: none; }
 .ring .faint { fill: none; stroke: #fff; stroke-width: calc(var(--thin) * .9px); opacity: .55; }
 .ring .arc { fill: none; stroke: var(--own); stroke-width: calc(.6px + var(--thin) * 1.7px); }
@@ -187,6 +187,33 @@
 .wide.touch .card b { font-size: 1.3em; }
 .wide.touch .card span { font-size: 1.1em; }
 .hud:not(.touch) .card { left: 50%; right: auto; bottom: calc(var(--b) + 5em); width: 36em; margin-left: -18em; }
+
+/* ---------------------------------------------------------------- the chase */
+/* the orders lie beside the map, as high as it is */
+.orders { --tone: var(--warn); bottom: auto; top: calc(var(--t) + 56 * var(--p)); left: var(--l); right: calc(var(--r) + var(--map) + 12 * var(--p)); height: var(--map); padding: calc(12 * var(--p)); background: rgb(3 14 12 / .66); }
+.orders:is([data-phase='car'], [data-phase='approved'], [data-phase='stopped']) { --tone: var(--own); }
+.orders[data-phase='door'] { --tone: #ff8a7d; }
+.orders b { color: var(--tone); }
+.orders .mark { stroke: var(--tone); }
+.rest { position: absolute; left: 0; right: 0; bottom: 0; height: calc(4 * var(--p)); background: var(--tone); transform-origin: 0 0; }
+.orders .one { display: none; width: calc(40 * var(--p)); height: calc(40 * var(--p)); margin-top: calc(8 * var(--p)); }
+.orders[data-phase='stopped'] .one { display: block; animation: star 320ms 120ms cubic-bezier(.2, .9, .2, 1) backwards; }
+.wide .card.orders { left: calc(var(--l) + 14.5em); right: calc(var(--r) + 14.5em); top: var(--t); bottom: auto; height: auto; padding: 8px 14px 13px; text-align: center; }
+.wide .orders .one { margin: 4px auto 0; width: 30px; height: 30px; }
+.hud:not(.touch) .card.orders { left: 50%; right: auto; width: 32em; margin-left: -16em; top: var(--t); bottom: auto; height: auto; padding: 1em 1em 1.3em; text-align: center; }
+.alarm { position: absolute; inset: 0; border: calc(4 * var(--p)) solid var(--warn); opacity: 0; }
+/* the door, then the man: thinner than the lock, because nobody holds him */
+.bracket { position: absolute; inset: 0; color: var(--red); opacity: 0; }
+.is-marked .bracket { opacity: 1; }
+.bracket.door { color: var(--warn); }
+.bracket .line { stroke-width: 1.6px; }
+.bracket .ink { stroke-width: 3.4px; }
+.bracket b { position: absolute; left: 0; top: 0; white-space: nowrap; font-weight: 700; color: #ff8a7d; }
+.bracket.door b { color: var(--warn); }
+.guide.loud svg { scale: 1.5; }
+.guide.loud span { top: calc(41 * var(--p)); font-size: 1.25em; font-weight: 700; }
+.panel .fire.not-yet { color: rgb(255 255 255 / .7); }
+.fire.not-yet .ready { stroke: rgb(255 255 255 / .3); }
 
 /* ---------------------------------------------------------------- the hints of the first mission */
 /* in the dust: the button that the line is about */

@@ -5,6 +5,7 @@ import { tick } from './glyphs.ts'
 
 /** Seconds a missile flies, the whole turn of the ring. */
 const FLIGHT = 10
+const four = (): SVGSVGElement[] => [0, 1, 2, 3].map(() => draw('0 0 20 20', '<path d="M0 17V0H17" class="ink"/><path d="M0 17V0H17" class="line"/>', 'corner'))
 const quick = (t: number): number => 1 - (1 - clamp(t, 0, 1)) ** 4
 
 /**
@@ -19,8 +20,12 @@ export class Sight {
     return a
   })
   private pip = el('i.pip')
-  private corners = [[1, 1], [-1, 1], [-1, -1], [1, -1]].map(() => draw('0 0 20 20', '<path d="M0 17V0H17" class="ink"/><path d="M0 17V0H17" class="line"/>', 'corner'))
+  private corners = four()
   private gate = el('div.gate', ...this.corners)
+  /** the thin frame round a door and round a wanted man, and its word */
+  private edges = four()
+  private tag = el('b')
+  private bracket = el('div.bracket', ...this.edges, this.tag)
   private arc: SVGPathElement
   private ring = draw('-52 -52 104 104', '<circle r="48" class="ink"/><circle r="48" class="faint"/><path d="M0-48A48 48 0 0 1 0 48A48 48 0 0 1 0-48" class="arc" pathLength="100"/>', 'ring')
   private sure = el('p.sure', tick(), 'WEAPON CONFIRMED')
@@ -47,11 +52,13 @@ export class Sight {
   private calm = matchMedia('(prefers-reduced-motion: reduce)')
   /** a word of the interface itself, shown in the place of the messages */
   private own: HudState['messages'][number] | null = null
+  /** seconds for which the followed car still counts as near */
+  private by = 0
 
   constructor(go: (x: number, z: number) => void) {
     this.guide.setAttribute('aria-label', 'To the nearest marked area')
     press(this.guide, () => { if (this.goal) go(this.goal.x, this.goal.z) })
-    this.root.append(this.reach, this.guide, this.gate, ...this.arms, this.pip, this.ring, this.sure, this.laser, this.message)
+    this.root.append(this.reach, this.guide, this.gate, this.bracket, ...this.arms, this.pip, this.ring, this.sure, this.laser, this.message)
     this.arc = this.ring.querySelector('.arc')!
     this.message.setAttribute('role', 'status')
   }
@@ -72,6 +79,7 @@ export class Sight {
   frame(s: HudState, near: number, dt: number): void {
     this.follow(s.lock, dt)
     this.ground(s.danger)
+    this.wanted(s.chase)
     // the arms open as the picture gets closer, so that they never lie on the hands of the person in the middle, and
     // once more when the gate closes round somebody: then the camera follows by itself and the cross can step back
     const open = 9 + 25 * near, held = this.grip
@@ -81,12 +89,23 @@ export class Sight {
       for (const a of this.arms) a.style.transform = `rotate(${a.dataset.turn}deg) translate(-50%, ${gap}px) scaleY(${long.toFixed(3)})`
       flag(this.root, 'is-near', near > 0.6)
     }
-    const flying = s.missiles.inFlight
-    if (flying || this.shut >= 0) {
-      const done = flying ? clamp(1 - s.missiles.tgo / FLIGHT, 0, 1) : 1, shut = Math.round(done * 200) / 2
+    // one ring for both: the missile on its way, and how long the car has been followed
+    const share = s.missiles.inFlight ? 1 - s.missiles.tgo / FLIGHT : s.chase?.phase === 'car' ? s.chase.follow : -1
+    if (share >= 0 || this.shut >= 0) {
+      const shut = Math.round((share < 0 ? 1 : clamp(share, 0, 1)) * 200) / 2
       if (shut !== this.shut) { this.arc.setAttribute('stroke-dasharray', `${shut} 200`); this.shut = shut }
-      if (!flying) this.shut = -1
+      if (share < 0) this.shut = -1
     }
+  }
+
+  /** The door he will come out of, then the man himself, as long as the game marks him. */
+  private wanted(c: HudState['chase']): void {
+    const m = c?.mark
+    flag(this.root, 'is-marked', !!m)
+    if (!m) return
+    const least = 19 * this.k, x = m.x * this.w, y = m.y * this.h, h = Math.max(least, (m.h * this.h) / 2)
+    this.fit(this.edges, x, y, Math.max(least, (m.w * this.w) / 2), h)
+    this.tag.style.transform = `translate(${this.snap(x)}px, ${this.snap(y + h)}px) translate(-50%, .35em)`
   }
 
   /** The ring lies on the ground: an oval as wide and as high as the camera sees it. Its lines stay thin, so it is drawn anew when it changes. */
@@ -116,17 +135,23 @@ export class Sight {
     const pad = 2 * this.k, least = 46 * this.k
     const w = (Math.max(least, this.box.w * this.w + pad * 2) * scale) / 2, h = (Math.max(least, this.box.h * this.h + pad * 2) * scale) / 2
     const x = this.box.x * this.w, y = this.box.y * this.h
-    const a = this.snap(x - w), b = this.snap(x + w), c = this.snap(y - h), d = this.snap(y + h)
-    const place = [[a, c, 1, 1], [b, c, -1, 1], [b, d, -1, -1], [a, d, 1, -1]]
-    this.corners.forEach((q, i) => { const [px, py, sx, sy] = place[i]; q.style.transform = `translate(${px}px, ${py}px) scale(${sx}, ${sy})` })
+    this.fit(this.corners, x, y, w, h)
     this.gate.style.opacity = (held ? e : 1 - e).toFixed(2)
   }
 
-  /** The way to the nearest area: a small arrow on an oval that keeps clear of the counts and the buttons. `air` is what they take at the sides and at the top. */
-  point(look: Outlook, busy: boolean, air: { x: number; y: number }): void {
+  /** Puts four corners round a place in the picture; `w` and `h`: half of the width and the height. */
+  private fit(corners: SVGSVGElement[], x: number, y: number, w: number, h: number): void {
+    const a = this.snap(x - w), b = this.snap(x + w), c = this.snap(y - h), d = this.snap(y + h)
+    const place = [[a, c, 1, 1], [b, c, -1, 1], [b, d, -1, -1], [a, d, 1, -1]]
+    corners.forEach((q, i) => { const [px, py, sx, sy] = place[i]; q.style.transform = `translate(${px}px, ${py}px) scale(${sx}, ${sy})` })
+  }
+
+  /** The way to the nearest area: a small arrow on an oval that keeps clear of the counts and the buttons. `air` is what they take at the sides and at the top; `loud`: it is the way to a wanted man. */
+  point(look: Outlook, busy: boolean, air: { x: number; y: number }, loud: boolean): void {
     const way = busy ? null : look.way
     this.goal = way
     flag(this.guide, 'show', !!way)
+    flag(this.guide, 'loud', loud)
     if (!way) return
     const a = this.w / 2 - air.x, b = this.h / 2 - air.y, x = Math.cos(way.angle), y = Math.sin(way.angle), r = 1 / Math.hypot(x / a, y / b)
     this.guide.style.transform = `translate(${this.snap(this.w / 2 + x * r)}px, ${this.snap(this.h / 2 + y * r)}px)`
@@ -138,14 +163,19 @@ export class Sight {
 
   /** Words and colours, a few times a second. */
   words(s: HudState, close: boolean, away: boolean): void {
-    flag(this.root, 'is-flying', s.missiles.inFlight)
+    const c = s.chase, byHand = c?.phase === 'car'
+    // who comes and goes at the edge of the ring must not make the words flicker
+    this.by = c?.near ? 0.4 : Math.max(0, this.by - 0.05)
+    const off = byHand && !this.by
+    flag(this.root, 'has-ring', s.missiles.inFlight || byHand)
     flag(this.root, 'is-lit', s.laser.on)
-    flag(this.root, 'is-dark', s.laser.blocked)
+    flag(this.root, 'is-dark', s.laser.blocked || off)
+    if (c?.mark) { flag(this.bracket, 'door', c.phase === 'alert'); put(this.tag, c.phase === 'alert' ? `OUT IN ${Math.ceil(c.left)} S` : 'WANTED') }
     flag(this.root, 'is-sure', !!s.confirmed)
     const held = s.lock.state === 'locked' || s.lock.state === 'blocked'
     flag(this.root, 'is-close', close)
     // nobody is told to wait while somebody walks in, and a laser that was moved away has nobody under it
-    const line = !s.laser.on || s.steered || close ? '' : s.laser.blocked ? 'LASER BLOCKED' : held ? 'THE LASER FOLLOWS HIM. WAIT.' : 'KEEP THE CROSS ON HIM.'
+    const line = byHand ? (off ? 'CLOSER TO THE CAR' : 'FOLLOW') : !s.laser.on || s.steered || close ? '' : s.laser.blocked ? 'LASER BLOCKED' : held ? 'THE LASER FOLLOWS HIM. WAIT.' : 'KEEP THE CROSS ON HIM.'
     if (line) put(this.laser, line)
     flag(this.root, 'has-line', !!line)
     if (this.own && (this.own.age += 0.05) > 2) this.own = null

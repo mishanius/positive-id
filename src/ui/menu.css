@@ -99,8 +99,6 @@
 .level .when { grid-area: when; font-size: 13px; white-space: nowrap; opacity: .82; }
 .level .got { grid-area: got; display: flex; gap: 3px; }
 .level .one { width: 17px; height: 17px; }
-.level:disabled { color: rgb(255 255 255 / .55); cursor: default; }
-.level:disabled .when { opacity: 1; }
 .level.now { background: rgb(255 255 255 / .11); }
 .credits .scroll { font-size: 15px; line-height: 1.5; }
 .credits h3 { margin: 30px 0 12px; }

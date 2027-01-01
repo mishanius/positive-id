@@ -506,7 +506,9 @@ void cDecal(inout Surface s, int kind, int layer, vec2 q, vec2 size, vec2 p, flo
 
 const SURFACE = /* glsl */ `
   int layer = int(vMat.x + .5), kind = int(vMat.y + .5); cSeed = uint(vMat.z + .5) + 256u * uint(vMat.w + .5);
-  vec2 p = vWorld.xz, half_ = vec2(vColor.x * 255. * 256. + vColor.y * 255., vColor.z * 255. * 256. + vColor.a * 255.) * .001; cDx = dFdx(p); cDy = dFdy(p); float mask = 1.;
+  vec2 p = vWorld.xz, half_ = vec2(vColor.x * 255. * 256. + vColor.y * 255., vColor.z * 255. * 256. + vColor.a * 255.) * .001; cDx = dFdx(p) * 1.35; cDy = dFdy(p) * 1.35; float mask = 1.;
+  // one dot of a page is about one dot of the picture: what is painted finer than one and a third of them would come and go as the camera moves
+  sfPixel *= 1.35;
   if (layer != G_KERB && kind > 0 && kind < 16 && (mask = cMask(kind, vUv, half_, p)) < .02) discard;
   cLook(p);
   if (layer == G_KERB) cKerb(s, vUv, kind);
@@ -530,7 +532,7 @@ const SURFACE = /* glsl */ `
     else if (layer == G_PAVEMENT) tone = l * vec3(.68, .74, .84);
     // the yards of houses are hardly lighter than asphalt, only public squares shine
     else if (layer == G_PLAZA || layer == G_PATH) tone *= layer == G_PATH ? vec3(.92, .86, .92) : kind == ${SQUARE} ? vec3(.84, .82, .95) : vec3(.57, .56, .65);
-    else if (green) tone = sqrt(l) * vec3(.97, .73, .66);
+    else if (green) tone = sqrt(l) * vec3(1.12, .84, .76);
     else if (layer == G_GRASS) tone *= vec3(.69, .63, .60);
     else if (layer == G_SAND && kind != ${DUNES} && kind != D_TRACK) tone *= vec3(1.08, 1., .96);
     else tone *= mix(vec3(.48, .49, .57), vec3(.88, .84, .84), cDunes);

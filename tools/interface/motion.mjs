@@ -169,10 +169,10 @@ await page.evaluate(() => document.fullscreenElement && document.exitFullscreen(
 // the card of a level: four seconds, fingers go through it, and the first steps wait until it has gone
 const tap = async (x, y) => { await touch('touchStart', [[1, x, y]]); await page.waitForTimeout(50); await touch('touchEnd', []) }
 const made = () => page.evaluate(() => window.__calls.join(' ')), clean = () => page.evaluate(() => { window.__calls.length = 0 })
-const look = () => page.evaluate(() => `${Math.round(getComputedStyle(document.querySelector('.card')).opacity * 10) / 10} ${getComputedStyle(document.querySelector('.hints')).visibility}`)
+const look = () => page.evaluate(() => `${Math.round(getComputedStyle(document.querySelector('.card:not(.orders)')).opacity * 10) / 10} ${getComputedStyle(document.querySelector('.hints')).visibility}`)
 await page.evaluate(() => { localStorage.clear() }); await page.goto(page.url().replace(/&keep=1/, '')); await page.waitForTimeout(600)
 await level('card'); await page.waitForTimeout(500)
-const plate = await page.locator('.card').boundingBox(), card = [await look()]
+const plate = await page.locator('.card:not(.orders)').boundingBox(), card = [await look()]
 await clean(); await tap(plate.x + plate.width / 2, plate.y + plate.height / 2); await page.waitForTimeout(100); const through = await made()
 await page.waitForTimeout(2900); card.push(await look()); await page.waitForTimeout(1000); card.push(await look())
 check(card.join() === '1 hidden,1 hidden,0 visible' && /^lock\(/.test(through), `the card after 0.5, 3.6 and 4.6 s: ${card.join(', ')}; a tap on it: ${through}`)
@@ -189,7 +189,19 @@ check(!unseen && !early && (await made()) === 'next()', `in another tab for 3.5 
 await page.evaluate(() => window.__show('lostfuel')); await clean(); await page.waitForTimeout(3600); const alone = await made(); await tap(195, 220); await page.waitForTimeout(300)
 check(!alone && (await made()) === 'restart()', `lost: by itself ${alone || 'nothing'}, a tap: ${await made()}`)
 
-// the list of levels begins at the present one, scrolls under the thumb without starting anything, and only what is open can be started
+// the chase: the arrow leads to the door, the map shows the whole city even when the camera looks closely, a car at the edge of the ring does not make the words flicker, and the lessons come back
+const plateText = () => page.evaluate(() => [document.querySelector('.orders b').textContent, document.querySelector('.laser').textContent, getComputedStyle(document.querySelector('.hints')).visibility].join(' / '))
+await page.evaluate(() => { localStorage.clear() }); await page.goto(page.url().replace(/&keep=1/, '')); await page.waitForTimeout(600); await level('chasealert'); await page.evaluate(() => { const s = window.__state(); s.zoom = 90; s.fov = 0.6 }); await page.waitForTimeout(700)
+const lead = await page.locator('.guide').boundingBox(); await clean(); await tap(lead.x + 28, lead.y + 24); await page.waitForTimeout(100); const led = await made()
+const there = await tapMap((190 + 600) / 1200, (-140 + 600) / 1200), during = await plateText()
+check(led === 'goto(190, -140)' && Math.hypot(there[0] - 190, there[1] + 140) < 8 && /^GO! A WANTED MAN .* hidden$/.test(during), `alert: the arrow ${led}, the same place on the map ${there}, ${during}`)
+await level('chasecar'); await page.waitForTimeout(500); const word = async (near, wait) => { await page.evaluate((n) => { window.__state().chase.near = n }, near); await page.waitForTimeout(wait); return (await plateText()).split(' / ')[1] }
+const edge = [await word(true, 200), await word(false, 200), await word(true, 200), await word(false, 900), await word(true, 200)]
+check(edge.join() === 'FOLLOW,FOLLOW,FOLLOW,CLOSER TO THE CAR,FOLLOW', `at the edge of the ring: ${edge.join(', ')}`)
+await page.evaluate(() => { window.__state().chase = undefined }); await page.waitForTimeout(600)
+check(/visible$/.test(await plateText()) && (await page.evaluate(() => getComputedStyle(document.querySelector('.orders')).opacity)) === '0', `after the chase: the lessons are ${(await plateText()).split(' / ')[2]}, the plate is gone`)
+
+// the list of levels begins at the present one, scrolls under the thumb without starting anything, and a tap starts a level
 await page.evaluate(() => document.fullscreenElement && document.exitFullscreen()); await page.waitForTimeout(400)
 await page.setViewportSize({ width: 360, height: 560 }); await page.evaluate(() => window.__show('far-levels')); await page.waitForTimeout(300)
 const r = await page.locator('.scroll').boundingBox(), now = await page.locator('.now').boundingBox(), from = await page.evaluate(() => document.querySelector('.scroll').scrollTop)
@@ -197,7 +209,6 @@ await clean(); await touch('touchStart', [[1, 150, r.y + 40]]); for (let i = 1; 
 const to = await page.evaluate(() => document.querySelector('.scroll').scrollTop)
 check(now.y > r.y && now.y + now.height < r.y + r.height && to < from - 60 && !(await made()), `the list stands at the present level, scrolled from ${from.toFixed(0)} to ${to.toFixed(0)}, started: ${(await made()) || 'nothing'}`)
 const row = async (n) => { await page.evaluate((i) => document.querySelectorAll('.level')[i - 1].scrollIntoView({ block: 'center' }), n); await page.waitForTimeout(150); const b = await page.locator('.level').nth(n - 1).boundingBox(); await tap(b.x + 90, b.y + b.height / 2); await page.waitForTimeout(250); return made() }
-const shut = await row(14), open = await row(3)
-check(!shut && open === 'start(3)', `level 14, not open yet: ${shut || 'nothing'}; level 3: ${open}`)
+check((await row(3)) === 'start(3)', `a tap on level 3: ${await made()}`)
 await browser.close(); server.close()
 console.log(faults ? `${faults} faults` : 'all right'); process.exit(faults ? 1 : 0)

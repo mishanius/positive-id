@@ -66,8 +66,12 @@ function write(dist) {
     writeFileSync(`${dist}/${file}`, text.replace(place, value))
   }
   fill('index.html', /PACK = '[^']*', MORE = '[^']*'/, `PACK = '${first}', MORE = '${more}'`)
+  // one still picture for the first view of every level: the page asks only for the one it needs, and the phone keeps those of the first level from the beginning
+  const stills = globSync('still/*.webp', { cwd: dist }).sort(), last = stills.filter((f) => f.startsWith('still/up-')).length, word = createHash('sha256').update(Buffer.concat(stills.map((f) => readFileSync(`${dist}/${f}`)))).digest('hex').slice(0, 8)
+  if (!last) throw new Error('no still pictures: src/view/dev/still.mjs makes them')
+  fill('index.html', /LAST = \d+, STILLS = '[^']*'/, `LAST = ${last}, STILLS = '${word}'`)
   // all that the game needs without a line; a new build has a new name, whatever has changed in it
-  const files = ['./', first, more, 'manifest.webmanifest', ...globSync(['assets/*', 'fonts/*.woff2', 'icons/*', 'still/*'], { cwd: dist }).sort()]
+  const files = ['./', first, more, 'manifest.webmanifest', ...globSync(['assets/*', 'fonts/*.woff2', 'icons/*'], { cwd: dist }).sort(), `still/up-1.webp?${word}`, `still/side-1.webp?${word}`]
   const build = createHash('sha256').update(files.join() + readFileSync(`${dist}/index.html`)).digest('hex').slice(0, 8)
   fill('sw.js', /BUILD = '[^']*', FILES = \[[^\]]*\]/, `BUILD = '${build}', FILES = ${JSON.stringify(files)}`)
   for (const f of ['city.json', 'ground.bin']) rmSync(`${dist}/world/${f}`, { force: true })      // the full map is only for tools and test pages at home

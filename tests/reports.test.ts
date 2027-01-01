@@ -29,7 +29,7 @@ test('every armed man is inside his area or a new report follows within six seco
         assert.ok(out < 6.5, `mission ${mission}, seed ${seed}: man ${p.id} (${p.doing}, car ${p.car}) outside for ${out.toFixed(1)} s, ${d.toFixed(0)} m from the middle`)
         if (!a) continue
         if (!old.has(a)) { reports++; nearest = Math.min(nearest, d / a.r); assert.ok(d >= a.r * 0.2 && d <= a.r * 0.95, `${mission}/${seed}: ${d} of ${a.r}`) }
-        assert.ok([MISSIONS[mission - 1].hint, 130, 60, 40].includes(a.r), `${a.r}`)
+        assert.ok([MISSIONS[mission - 1].hint.radius, 130, 60, 40].includes(a.r), `${a.r}`)
       }
       old = new Set(areas)
     }
@@ -126,7 +126,7 @@ test('whoever searches an area for long gets closer reports, and hears that nobo
   const game = begin(3, 4), { sim } = game, { drone } = sim, p = sim.armed.men.find((q) => q.car < 0)!, { reports: r } = game as unknown as { reports: { about(p: object): Area | null } }
   // high over the roofs nothing can hide him, wherever he stands
   const look = (seconds: number, high = false): void => { for (let i = 0; i < seconds * 60; i++) { const a = r.about(p)!; drone.pose({ x: a.x, z: a.z, short: 3 }); Object.assign(p, { doing: 'look', until: 1e9, want: 0 }); if (high) p.y = 200; game.step() } }
-  assert.equal(r.about(p)!.r, MISSIONS[2].hint)
+  assert.equal(r.about(p)!.r, MISSIONS[2].hint.radius)
   // he stands where no drone sees him: under a roof, so to say
   p.visible = false; for (const q of sim.armed.men) if (q !== p) Object.assign(q, { visible: false })
   look(7); assert.ok(!game.hud.nobody); look(2); assert.ok(game.hud.nobody)
@@ -138,8 +138,11 @@ test('whoever searches an area for long gets closer reports, and hears that nobo
 })
 
 test('about a car the radio says more after half a minute', () => {
-  const game = begin(4, 2), { sim } = game, { drone, traffic } = { drone: sim.drone, traffic: sim.traffic }, c = traffic.cars.find((q) => q.armed)!, { reports: r } = game as unknown as { reports: { about(p: object): Area | null } }
-  const man = sim.armed.men.find((p) => p.car === c.id)!, said: string[] = []
-  for (let i = 0; i < 60 * 45 && !said.length; i++) { const a = r.about(man); if (a) drone.pose({ x: a.x, z: a.z, short: 3 }); game.step(); said.push(...game.hud.messages.filter((m) => /MEN IN A/.test(m.text)).map((m) => m.text)) }
+  const said: string[] = []
+  // in some games the men get out before that
+  for (const seed of [2, 3, 4, 5]) {
+    const game = begin(4, seed), { sim } = game, { drone, traffic } = sim, c = traffic.cars.find((q) => q.armed)!, { reports: r } = game as unknown as { reports: { about(p: object): Area | null } }, man = sim.armed.men.find((p) => p.car === c.id)!
+    for (let i = 0; i < 60 * 45 && !said.length; i++) { const a = r.about(man); if (a) drone.pose({ x: a.x, z: a.z, short: 3 }); game.step(); said.push(...game.hud.messages.filter((m) => /MEN IN A/.test(m.text)).map((m) => m.text)) }
+  }
   assert.match(said[0] ?? 'nothing', /^TWO MEN IN A (SMALL CAR|CAR|BIG CAR|VAN|TAXI|PICKUP|TRUCK), (GOING (NORTH|EAST|SOUTH|WEST)|STANDING)$/)
 })

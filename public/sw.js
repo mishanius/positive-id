@@ -6,8 +6,8 @@
 const BUILD = 'dev', FILES = []
 const KEPT = `game-${BUILD}`, PATIENCE = 2500
 const HOME = new URL('./', location).href, known = new Set(FILES.map((f) => new URL(f, HOME).href))
-/** a name that changes with its content: what is kept under it is never old */
-const named = (url) => /-[\w-]{8}\.\w+$/.test(url)
+/** a name that changes with its content: what is kept under it is never old. The sounds and the still pictures carry that word behind a question mark */
+const named = (url) => /(-[\w-]{8}\.\w+|\?\w{8})$/.test(url)
 
 async function keep() {
   const store = await caches.open(KEPT)
@@ -34,10 +34,11 @@ async function fresh(request, url) {
 async function answer(request) {
   const url = request.url.split('#')[0]
   if (request.mode === 'navigate' && url.split('?')[0].replace(/index\.html$/, '') === HOME) return fresh(HOME, HOME)
-  if (named(url) || known.has(url)) return (await caches.match(url)) ?? fetch(request)
-  const r = await fresh(request, url)
-  // everything else is kept as it comes: sounds, and what only some players see
-  if (r.status === 200 && !r.headers.has('x-kept')) {
+  const lasting = named(url) || known.has(url), kept = lasting && await caches.match(url)
+  if (kept) return kept
+  const r = await (lasting ? fetch(request) : fresh(request, url))
+  // everything else is kept as it comes: sounds, the still picture of a later level, and what only some players see
+  if (r.status === 200 && !r.headers.has('x-kept') && !known.has(url)) {
     const copy = r.clone()
     void caches.open(KEPT).then((store) => store.put(url, copy)).catch(() => { /* no room: then it is asked for again */ })
   }

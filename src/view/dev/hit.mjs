@@ -1,4 +1,4 @@
-// The first seconds of a hit in the running game on a phone page: hit.mjs [fov=3.3] [quality=low]. Locks on an armed man, fires, and keeps the real pictures at the moments
+// The first seconds of a hit in the running game on a phone page: hit.mjs [fov=3.3] [quality=low] [dots=2.05] [without=calm]. With `dots` so many for a point, however slow the machine is. Locks on an armed man, fires, and keeps the real pictures at the moments
 // below. Prints at which moments after the impact a picture was drawn at all: so it shows whether flash and ring were seen or lost in a pause.
 import { chromium } from 'playwright-core'
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'
@@ -10,14 +10,15 @@ const b = await chromium.launch({ executablePath: process.env.CHROME, args: ['--
 const p = await b.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 3 })
 p.on('console', (m) => { if (/error|warning/.test(m.type())) console.log(m.type(), m.text().slice(0, 300)) }); p.on('pageerror', (e) => console.log('error:', e.message.slice(0, 300)))
 await p.goto(`http://127.0.0.1:${srv.address().port}/?debug=1&quick&quality=${opt('quality', 'low')}`); await p.evaluate(() => window.__pid.ready); await p.waitForTimeout(12000)
-await p.evaluate(([fov, wanted]) => {
+await p.evaluate(([fov, wanted, dots, without]) => {
   const g = window.__pid, v = g.view, draw = v.draw.bind(v), canvas = document.querySelector('canvas')
+  if (+dots) v.fix(+dots); v.without = without
   g.start(1, 1); window.kept = []; window.drawn = []; let next = 0
   // in the same breath as the drawing, or the picture is gone from the canvas
   v.draw = (...a) => { const t = performance.now(); draw(...a); const s = v.effects.since; if (s < 20) { window.drawn.push([+s.toFixed(3), Math.round(performance.now() - t)]); if (next < wanted.length && s >= wanted[next]) { window.kept.push([s, canvas.toDataURL('image/png')]); while (next < wanted.length && s >= wanted[next]) next++ } } }
   for (let az = 0; az < 360; az += 30) { const t = g.find('armed')[0]; g.look({ x: t.x, z: t.z, azimuth: (az * Math.PI) / 180, depression: 0.8, fov: +fov }); g.lock(); g.step(0.4); if (g.state().lock.state === 'locked') break }
   g.fire()
-}, [opt('fov', '3.3'), WANTED])
+}, [opt('fov', '3.3'), WANTED, opt('dots', '0'), opt('without', '')])
 await p.waitForFunction((n) => window.kept.length >= n, WANTED.length - 3, { timeout: 60000 }).catch(() => console.log('no hit seen', ''))
 await p.waitForTimeout(6000)
 const { kept, drawn, state } = await p.evaluate(() => ({ kept: window.kept, drawn: window.drawn, state: window.__pid.state().armed }))

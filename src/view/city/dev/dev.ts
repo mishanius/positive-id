@@ -39,10 +39,19 @@ async function main(): Promise<void> {
   const gl = view.renderer.getContext(), px = new Uint8Array(4), finish = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px)
 
   const shot = async (s: Partial<Shot>): Promise<object> => {
-    // far:1 shows every house in its far form, from however near
-    if ('far' in s) Object.assign(city, { closest: () => ({ detailed: -1, near: -1, shadows: 0 }) })
+    // only:12 takes all houses away but this one
+    if ('only' in s) {
+      type Any = { index: number; piece: number; far: { show(i: number, on: boolean): void }; dark: { show(i: number, on: boolean): void }; near: { mesh: THREE.Object3D; shadow: THREE.Object3D | null } | null; parts: ({ mesh: THREE.Object3D } | null)[] }
+      const all = city as unknown as { houses: Any[]; update: typeof city.update }, before = Object.getPrototypeOf(city).update as typeof city.update
+      all.update = (...a) => { before.apply(city, a); for (const h of all.houses) if (h.index !== s.only) { h.far.show(h.piece, false); h.dark.show(h.piece, false); for (const q of [h.near, ...h.parts]) if (q) q.mesh.visible = false; if (h.near?.shadow) h.near.shadow.visible = false } }
+    }
+    // form:0 shows every house in its far form, form:1 in the middle one, from however near
+    if ('form' in s) Object.assign(city, { closest: () => ({ detailed: -1, near: s.form ? Infinity : -1, shadows: 0 }) })
     const v: Shot = { x: 0, y: 0, z: 0, fov: 6, down: 45, from: 160, range: 1700, mode: 'day', time: 'noon', repeat: 0, ...s }
     const d = (v.down * Math.PI) / 180, a = (v.from * Math.PI) / 180, l = v.range, at: Vec3 = [v.x, v.y, v.z]
+    // shift:0.5 looks past the same place half a dot to the right: laid over each other, whatever differs would shimmer while the camera moves
+    view.without = 'without' in s ? String(s.without) : 'shift' in s ? 'grain' : ''
+    if ('shift' in s) { const step = ((s.shift as number) * 2 * Math.tan((v.fov * Math.PI) / 360) * l) / (innerHeight * devicePixelRatio); at[0] -= Math.cos(a) * step; at[2] -= Math.sin(a) * step }
     const frame: FrameState = {
       time: 3, timeOfDay: v.time, crowd, traffic, events: [],
       camera: { position: [at[0] + Math.sin(a) * Math.cos(d) * l, at[1] + Math.sin(d) * l, at[2] - Math.cos(a) * Math.cos(d) * l], target: at, fov: v.fov, mode: v.mode },

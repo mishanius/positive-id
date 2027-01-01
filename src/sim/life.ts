@@ -16,16 +16,20 @@ export interface Mood {
   people: number
   /** share of people who carry something that looks like a weapon at first sight */
   alike: number
+  /** share of people with a long bag like the one in which somebody else hides a rifle */
+  bags?: number
   /** 0 .. 1: how much life gathers at a few busy places */
   gathered: number
   night: boolean
+  /** where the level is played: most busy places are round it */
+  at?: readonly [x: number, z: number]
 }
 
 /** Things that can be taken for a weapon, and how often each is seen; board and chair only near the beach. */
 const ALIKE: [number, number][] = [
   [PROP.umbrella, 3], [PROP.umbrellaClosed, 3], [PROP.guitarCase, 2], [PROP.broom, 3], [PROP.tube, 3], [PROP.surfboard, 5], [PROP.beachChair, 4],
 ]
-const BULKY = new Set([PROP.guitarCase, PROP.broom, PROP.tube, PROP.surfboard, PROP.beachChair, PROP.umbrella])
+const BULKY = new Set([PROP.guitarCase, PROP.broom, PROP.tube, PROP.surfboard, PROP.beachChair, PROP.umbrella, PROP.rifleLeg])
 
 /** What ordinary people do: they go places, sit, talk, wait for the bus, come and go through doors and by car, and run when something explodes. */
 export class Life {
@@ -92,10 +96,11 @@ export class Life {
     const { rng, crowd, walks } = this
     // busy places: squares, the beach, streets with many doors
     const wanted = mood.gathered > 0.7 ? 4 : 5
-    for (let tries = 0; tries < 200 && this.hearts.length < wanted; tries++) {
+    for (let tries = 0; tries < 400 && this.hearts.length < wanted; tries++) {
       const spot = this.spots.length && rng.chance(0.6) ? rng.pick(this.spots) : null
       const [x, z] = spot ? [walks.x[spot.node], walks.z[spot.node]] : (() => { const n = rng.pick(walks.main); return [walks.x[n], walks.z[n]] })()
-      if (this.hearts.some((h) => flat(h.x - x, h.z - z) < 170) || walks.near(x, z, 60).length < 8) continue
+      if (mood.at && this.hearts.length < 3 && tries < 300 && flat(x - mood.at[0], z - mood.at[1]) > 230) continue
+      if (this.hearts.some((h) => flat(h.x - x, h.z - z) < (mood.at ? 130 : 170)) || walks.near(x, z, 60).length < 8) continue
       const size = 26 + 80 * (1 - mood.gathered), edge = this.world.half - 3
       const around = (list: readonly Spotted[]): [readonly Spotted[], number[]] => [list, list.map((_, i) => i).filter((i) => flat(list[i].x - x, list[i].z - z) < size + 18)]
       this.hearts.push({
@@ -176,18 +181,20 @@ export class Life {
     if (rng.chance(this.mood.alike)) {
       const [prop] = ALIKE[rng.weighted(ALIKE.map(([kind, often]) => (kind === PROP.surfboard || kind === PROP.beachChair ? (beach ? often : 0) : often)))]
       p.prop = this.mood.night && prop === PROP.umbrella ? PROP.umbrellaClosed : prop
-    } else if (rng.chance(0.24)) p.prop = rng.chance(0.5) ? PROP.shoppingBags : PROP.backpack
+    } else if (rng.chance(this.mood.bags ?? 0)) p.prop = PROP.longBag
+    else if (rng.chance(0.24)) p.prop = rng.chance(0.5) ? PROP.shoppingBags : PROP.backpack
     return p
   }
 
-  private pair(a: Person, b: Person): void {
+  /** Two who walk side by side. */
+  pair(a: Person, b: Person): void {
     a.mate = b.id; b.mate = a.id
     a.side = 0.95; b.side = 0.15
     a.comfort = b.comfort = Math.min(a.comfort, b.comfort)
     if (BULKY.has(b.prop)) b.prop = 0
   }
 
-  private part(p: Person): void {
+  part(p: Person): void {
     const m = this.crowd.list[p.mate]
     if (m) m.mate = -1
     p.mate = -1
@@ -490,7 +497,7 @@ export class Life {
   fright(x: number, z: number): void {
     const { rng } = this
     for (const p of this.crowd.list) {
-      if (!p.alive || !p.visible || p.car >= 0 || p.armed) continue
+      if (!p.alive || !p.visible || p.car >= 0 || (p.armed && !p.blends)) continue
       const d = flat(p.x - x, p.z - z)
       if (d > 150) continue
       this.standUp(p)

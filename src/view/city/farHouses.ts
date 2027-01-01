@@ -48,6 +48,17 @@ float cLines(float x, float step, float w, float px) {
 }
 `
 
+/** The coat of paint of one flat, with the dice of flatPaint in design.ts. seed: of the column; parapet: 1 for the front of its balcony. */
+export const FLAT = /* glsl */ `
+/* SHUTTERS of design.ts */
+vec3 cShutter(int tone) { return tone == 0 ? vec3(.62, .59, .52) : tone == 1 ? vec3(.55, .50, .41) : tone == 2 ? vec3(.66, .65, .61) : tone == 3 ? vec3(.42, .41, .38) : tone == 4 ? vec3(.17, .11, .07) : vec3(.16, .20, .16); }
+vec3 cCoat(vec3 c, uint seed, float level, bool mixed, float parapet) {
+  vec4 t = cParts(cHash(seed & 65534u, uint(max(level, 0.)) + 91u));
+  if (mix(t.x, t.w, parapet) < (mixed ? .14 + .08 * parapet : .04 + .03 * parapet)) return t.y < .5 ? mix(c, vec3(.66, .65, .62), .75) : c * (t.y < .8 ? vec3(.86, .80, .70) : vec3(.72, .75, .78));
+  return c * (1. + (t.z - .5) * (mixed ? .22 : .13));
+}
+`
+
 /**
  * A flat roof, for both materials. paint: its colour on the whole, as seen from the air; kind: 0 whitened, 1 sheets of felt, 2 gravel, 3 tiles, 4 red-brown
  * paint; q: metres along the house's own axes; edge: 1 at the parapet .. 0 a step away from it.
@@ -59,11 +70,11 @@ vec3 cRoofLight(vec3 c) { return c * mix(vec3(.84, .84, 1.05), vec3(.99, .97, .9
 vec3 cRoof(int kind, vec2 q, float id, vec3 paint, float edge, float px, out float wet) {
   vec4 big = cNoise(q / 59. + id * .0137), mid = cNoise((q + id) / 23.), small = cNoise((q + id * 1.7) / 9.);
   // the darker the paint, the longer ago somebody has been up there with a brush
-  float age = 1. - smoothstep(.2, .56, dot(paint, vec3(.2126, .7152, .0722))), strip = sfHash(vec2(floor(q.y / 1.02), id)), old = mid.r * .6 + big.g * .4, rim = smoothstep(.05, .0, abs(old - .6)); vec3 c;
+  float age = 1. - smoothstep(.2, .56, dot(paint, vec3(.2126, .7152, .0722))), sheets = 1. - smoothstep(.35, .8, px), strip = mix(.5, sfHash(vec2(floor(q.y / 1.02), id)), sheets), old = mid.r * .6 + big.g * .4, rim = smoothstep(.05, .0, abs(old - .6)); vec3 c;
   wet = smoothstep(.56, .74, old);
   if (kind == 0) {
     // whitewash over old sheets: each of them wears in its own way, and all where people walk and where water stands
-    float sheet = cNoise(vec2(q.x / 47., (floor(q.y / 1.02) + id) * .0731)).r;
+    float sheet = mix(.5, cNoise(vec2(q.x / 47., (floor(q.y / 1.02) + id) * .0731)).r, sheets);
     c = paint * 1.17 * mix(vec3(1.), vec3(.60, .59, .565), smoothstep(.34, .74, big.r * .5 + sheet * .5) * (.45 + .5 * age)) * (.80 + .40 * mid.g) * (.90 + .20 * small.g) * (.955 + .09 * strip) * (1. - .16 * cLines(q.y, 1.02, .035, px) * (.4 + small.g));
     c *= mix(vec3(1.), vec3(.50, .49, .47), smoothstep(.62 - .10 * age, .84 - .10 * age, small.r * .35 + mid.r * .35 + sheet * .3) * .8);
   } else if (kind == 1) {
@@ -119,14 +130,15 @@ void cCurtain(inout Surface s, vec2 q, float rise, float every, vec3 paint, vec3
 
 const HEAD = /* glsl */ `
 flat varying vec4 vMat; varying vec4 vExt;
-${define(MAT)}${SIDES}${HASH}${NOISE}${RULER}${ROOF}${CURTAIN}`
+${define(MAT)}${SIDES}${HASH}${NOISE}${RULER}${FLAT}${ROOF}${CURTAIN}`
 
 /** the names are those of walls.ts: cWall, cColumn, cGlass, cDeck, without what is finer than 20 cm */
 const SURFACE = /* glsl */ `
   int m = int(vMat.x + .5), code = int(vMat.y + .5); cSeed = uint(vMat.z + .5) + 256u * uint(vMat.w + .5);
   bool flatTop = vNormal.y > .5; vec3 cT = flatTop ? vec3(1., 0., 0.) : normalize(vec3(vNormal.z, 0., -vNormal.x));
   bool roof = m == M_DECK || m == M_FARDECK; vec2 q = roof || m == M_TILES ? vUv : flatTop ? vWorld.xz : vec2(dot(vWorld, cT), vWorld.y);
-  cPx = max(abs(dFdx(q)) + abs(dFdy(q)), vec2(1e-4));
+  // a dot and a half: what is finer melts into its surroundings instead of sparkling while the camera moves
+  cPx = max(abs(dFdx(q)) + abs(dFdy(q)), vec2(1e-4)) * 1.4;
   vec3 paint = cPaint(vColor.rgb), V = normalize(cameraPosition - vWorld); float dirt = vColor.a, id = float(cSeed & 4095u);
   bool opened = m == M_FACADE || m == M_OUTER;
   if (!opened) { s.ao = vExt.x; T(s.heat = vExt.y * 16.;) }
@@ -140,10 +152,13 @@ const SURFACE = /* glsl */ `
       c = vec2((vUv.x + 128. - float(habits)) * 2. * wide, (vUv.y - level) * 3.05);
     } else if (m == M_OUTER) {
       // a whole wall in one rectangle: uv counts columns and floors, the dice of the house say what stands in each, the same from both ends
-      int what = code & 7, floors = int(vExt.x * 255. + .5), n = max(int(vExt.y * 255. + .5), 1), col = clamp(int(floor(vUv.x)), 0, n - 1), k = min(col, n - 1 - col); band = (code >> 3) & 3; skin = code >> 5; habits = int(vExt.z * 255. + .5);
-      opened = level >= 0. && int(level) < floors; c = vec2((vUv.x - float(col)) * wide, (vUv.y - level) * 3.05); flat_ = cHash(cSeed, uint(col) + 777u) & 65535u;
-      vec4 a = cParts(cHash(cSeed, uint(k) + 64u)), two = cParts(cHash(cSeed, uint(k >> 1) + 128u)), all = cParts(cHash(cSeed, 3u));
-      if (what < 2) kind = n >= (what == 1 ? 3 : 4) ? (two.x < (what == 1 ? .66 : .50) ? 12 : a.x < .20 ? 2 : a.x < .30 ? 0 : 1) : (a.x < .42 ? 0 : a.x < .74 ? 2 : 1);
+      int what = code & 7, floors = int(vExt.x * 255. + .5), n = max(int(vExt.y * 255. + .5), 1); vec4 all = cParts(cHash(cSeed, 3u)), own = cParts(cHash(cSeed, 4u));
+      // two columns make a flat, one a little wider than the other
+      float both = floor(vUv.x * .5), f = vUv.x - both * 2., cut = int(both) * 2 + 1 >= n ? 1. : (n & 1) == 0 && int(both) * 2 >= n / 2 ? 1.25 - own.x * .5 : .75 + own.x * .5; bool other = f >= cut;
+      int col = clamp(int(both) * 2 + int(other), 0, n - 1), k = min(col, n - 1 - col); band = (code >> 3) & 3; skin = code >> 5; habits = int(vExt.z * 255. + .5);
+      opened = level >= 0. && int(level) < floors; c = vec2((other ? f - cut : f) * wide, (vUv.y - level) * 3.05); wide *= other ? 2. - cut : cut; flat_ = cHash(cSeed, uint(col >> 1) + 777u) & 65534u | uint(col & 1);
+      vec4 a = cParts(cHash(cSeed, uint(k) + 64u)), two = cParts(cHash(cSeed, uint(k >> 1) + 128u));
+      if (what < 2) kind = n >= (what == 1 ? 3 : 4) ? (two.x < (what == 1 ? .38 : .24) + .36 * all.y ? 12 : a.x < .08 + .2 * own.z ? 2 : a.x < .13 + .2 * own.z + .34 * own.y ? 0 : 1) : (a.x < .42 ? 0 : a.x < .74 ? 2 : 1);
       else if (what == 2) kind = n < 3 || a.x < .14 ? 0 : 6;
       else if (what == 3) kind = a.x < .22 ? 0 : a.x < .36 ? 2 : 1;
       if (level < .5) {
@@ -151,11 +166,12 @@ const SURFACE = /* glsl */ `
         else if (what == 2) kind = kind == 6 && all.y < .5 ? 7 : kind;
         else if (what == 4) kind = (col & 1) == 0 && n > 2 ? 10 : 0;
       }
-      float w = wide, mid = w * .5, side = kind == 1 ? .66 + .2 * all.z : kind == 2 ? .36 : 1.2;
-      hole = kind == 1 ? vec4(mid - side, .95, mid + side, 2.28) : kind == 2 ? vec4(mid - side, 1.42, mid + side, 2.22) : kind == 6 ? vec4(.12, .8, w - .12, 2.55)
+      float w = wide, mid = w * .5, side = kind == 1 ? (.66 + .2 * all.z) * (a.y < .25 ? .74 : a.y < .44 ? 1.25 : 1.) : kind == 2 ? .36 : 1.2;
+      hole = kind == 1 ? vec4(mid - side, own.w < .3 ? .42 : .76 + .3 * own.w, mid + side, 2.18 + .2 * all.w) : kind == 2 ? vec4(mid - side, 1.42, mid + side, 2.22) : kind == 6 ? vec4(.12, .8, w - .12, 2.55)
         : kind == 7 ? vec4(.14, .08, w - .14, 2.5) : kind == 9 ? vec4(.36, 0., w, 2.55) : kind == 10 ? vec4(.45, .02, w - .45, 2.75) : kind == 11 ? vec4(mid - side, .06, mid + side, 2.26) : vec4(0.);
     }
-    uint h = cHash(flat_, uint(max(level, 0.))); vec4 r = cParts(h);
+    uint h = cHash(flat_, uint(max(level, 0.))); vec4 r = cParts(h); bool mixed = (habits & 32) > 0;
+    if (opened && level > .5 && kind != 0 && (kind == 12 || skin == 0 || skin == 2)) paint = cCoat(paint, flat_, level, mixed, kind == 12 ? 1. : 0.);
     if (opened) {
       float below = hole.y - c.y, under = step(0., below) * exp(-below * 1.4) * step(hole.x - .04, c.x) * step(c.x, hole.z + .04);
       dirt = (float(habits & 3) + .5) * .25 * (.12 + (kind == 9 || kind == 0 ? 0. : .9 * under));
@@ -186,16 +202,26 @@ const SURFACE = /* glsl */ `
       }
       float mouth = cBox(c, kind == 12 ? vec4(.1, 1.02, wide - .1, 2.84) : hole); if (kind == 13) { mouth *= cArch(c, hole); kind = 9; }
       if (kind == 12) {
-        // a balcony: a light parapet and its cap, the shade behind it or panes and plastic, the edge of the slab above
-        vec3 shade = r.z < (habits >= 64 && (habits & 64) > 0 ? .78 : (habits & 32) > 0 ? .34 : .05) ? mix(mix(vec3(.10, .11, .115) * (.6 + 1.8 * r.y), vec3(.52, .50, .45), step(.5, r.w)), vec3(.62), .1) : paint * mix(vec3(.28, .27, .265), vec3(.74, .72, .69), r.y * r.y);
-        s.albedo = mix(mix(s.albedo, paint * 1.06, min(cBox(c, vec4(0., -.2, wide, .02)) + cBox(c, vec4(0., 2.85, wide, 3.2)), 1.) * .8), shade, mouth); s.ao *= 1. - .3 * mouth;
+        // a balcony, by the dice of the whole flat: a light parapet and its cap, the edge of the slab above, and between them panes or plastic, or
+        // what stands in the shade: white curtains and walls here, an old cupboard there
+        h = cHash(flat_ & 65534u, uint(max(level, 0.))); r = cParts(h); bool shut = r.x < ((habits & 64) > 0 ? .78 : mixed ? .34 : .05);
+        vec3 shade = shut ? mix(r.y < .45 ? vec3(.60, .58, .51) : vec3(.14, .15, .157) * (.5 + 2. * r.w), vec3(.62), .1) : paint * mix(vec3(.28, .27, .265), vec3(1.02, 1., .97), r.w);
+        s.albedo = mix(mix(s.albedo, paint * 1.06, min(cBox(c, vec4(0., -.2, wide, .02)) + cBox(c, vec4(0., 2.85, wide, 3.2)), 1.) * .8), shade, mouth); s.ao *= 1. - .15 * mouth;
         s.albedo *= 1. + .16 * cBox(c, vec4(0., .95, wide, 1.02)) - .3 * cBox(c, vec4(0., 2.76, wide, 2.85)) * (1. - mouth);
-        // every fourth has a blind against the sun
-        if (r.x < .24) s.albedo = mix(s.albedo, mix(vec3(.52, .45, .33), r.w < .5 ? vec3(.17, .25, .23) : vec3(.34, .15, .09), step(.55, fract(r.w * 7.))), cBox(c, vec4(.15, 1.05 + .9 * r.y, wide - .15, 2.84)));
+        if (!shut) {
+          // every sixth has a blind against the sun (AWNING of design.ts)
+          if (r.y < .16) { uint a = h % 5u; s.albedo = mix(s.albedo, a == 0u ? vec3(.523, .448, .319) : a == 1u ? vec3(.263, .319, .274) : a == 2u ? vec3(.393, .233, .163) : a == 3u ? vec3(.570, .538, .477) : vec3(.214, .253, .319), cBox(c, vec4(.1, 1.05 + .9 * r.z, wide - .1, 2.84))); }
+          // towels and sheets over the rail
+          uint m = cHash(h, 15u); vec4 t = cParts(m); float x = c.x - .3 - .4 * wide * t.w, i = floor(x / .7);
+          if (t.z < .3 && (flat_ & 1u) == 0u && i >= 0. && i <= float(m & 3u)) { vec4 g = cParts(cHash(m, uint(i))); s.albedo = mix(s.albedo, g.z < .3 ? vec3(.71) : g.z < .5 ? vec3(.20, .25, .34) : g.z < .62 ? vec3(.40, .16, .13) : g.z < .8 ? vec3(.62, .54, .40) : vec3(.10, .11, .135), cBox(vec2(x - i * .7, c.y), vec4(.03, .71 - .45 * g.y, .62, 1.06)) * (1. - smoothstep(.3, .7, cPx.x))); }
+        }
         T(s.sunWarm *= 1. - .5 * mouth;) D(s.emission = vec3(1., .7, .4) * step(r.w, .32) * mouth * sfNight * .006;)
       } else if (kind == 9) {
         // open pillars: one looks into the shade under the house
         s.albedo = mix(s.albedo, mix(vec3(.05, .048, .045), vec3(.13, .125, .115), smoothstep(1.6, .0, c.y)), mouth); s.ao *= 1. - .7 * mouth; T(s.sunWarm *= 1. - .8 * mouth;)
+      } else if (kind == 3) {
+        // the screen before the place where washing dries: slats, and the dark between them
+        s.albedo = mix(s.albedo, (mixed && r.z < .4 ? vec3(.45, .44, .38) : cShutter((habits >> 2) & 7)) * mix(.22, 1., cLines(c.y + .02, .22, .1, cPx.y)), mouth); T(s.heat += .8 * mouth;)
       } else if (mouth > 0.) {
         // a window stands back in the wall: the sides of the opening hide a part of it and throw their shade on it (on a wall that the sun does not
         // reach there is no shade to throw)
@@ -205,31 +231,31 @@ const SURFACE = /* glsl */ `
         float span = hole.z - hole.x, n = kind == 6 || kind == 7 ? max(1., floor(span / 1.25 + .5)) : span > 2.3 ? 3. : span > 1. ? 2. : 1.;
         s.albedo = mix(mix(s.albedo, mix(paint * .9, vec3(.52, .49, .43), step(c.y, hole.y + max(view.y, .03))), mouth), ((habits & 128) > 0 ? vec3(.085, .062, .05) : vec3(.62, .62, .6)) * sunny, open); s.ao *= 1. - .2 * mouth;
         // roller shutters
-        float down = kind == 10 || kind == 7 && cParts(cHash(flat_, 5u)).y < .22 ? 1. : kind == 1 || kind == 4 || kind == 11 ? (r.x < .3 ? 0. : r.x < .68 ? .18 + .62 * r.y : 1.) : 0.;
+        float down = kind == 10 || kind == 7 && cParts(cHash(flat_, 5u)).y < .22 ? 1. : kind == 1 || kind == 4 || kind == 11 ? (r.x < .25 ? 0. : r.x < .6 ? .18 + .62 * r.y : 1.) : 0.;
         float shut = down > 0. ? cBox(c, vec4(back.x, mix(back.w, back.y, down), back.zw)) : 0.;
         float glass = cBox(c, vec4(back.xy + .05, back.zw - .05)) * (1. - .9 * step(1.5, n) * cLines(c.x - view.x - hole.x, span / n, .06, cPx.x)) * (1. - min(1., shut / max(open, 1e-3)));
         // behind a pane: the floor of the room, blinds or curtains, and what it mirrors of the bright street
         uint g = cHash(h & 65535u, 5u); vec4 a = cParts(g), t = cParts(cHash(g, 9u));
         vec3 room = vec3(.012, .013, .014) + mix(vec3(.26, .22, .17), vec3(.3, .3, .29), t.x) * .22 * exp(-1.25 * max(c.y - view.y, .05) * vn / max(V.y, .08));
-        if (kind == 2 || kind == 5) room = vec3(.16, .175, .18) * (.9 + .2 * a.x);
+        if (kind == 2 || kind == 5) room = vec3(.16, .175, .18) * (.5 + 1.9 * a.x * a.x);
         else if (kind == 6 || kind == 7) room = mix(room * (.8 + .9 * a.x), vec3(.41, .40, .37), step(a.y, .3) * (.25 + .7 * a.z));
         else if (kind == 8) room *= 1.6;
         else if (a.w < .62) room = mix(room, mix(vec3(.46, .45, .43), mix(vec3(.4, .31, .22), vec3(.25, .3, .36), t.x), step(.7, a.z)) * (t.z < .35 ? .54 : .87), .85 * (t.z < .35 ? 1. : min(1., (.12 + .42 * t.y) * (t.w < .6 ? 2. : 1.))));
         // what a pane mirrors is as bright on a wall in the shade
-        room += vec3(.086, .091, .093) * (ln > 0. ? 1. : 2.5) * (.3 + 1.5 * smoothstep(.3, .7, cNoise(vec2(q.x / 31. + a.x, q.y / 23. + a.y)).r) + .8 * a.x * a.x);
+        room += vec3(.086, .091, .093) * (ln > 0. ? 1. : 2.5) * (.5 + 1.3 * smoothstep(.3, .7, cNoise(vec2(q.x / 31. + a.x, q.y / 23. + a.y)).r) + .8 * a.x * a.x);
         s.albedo = mix(s.albedo, room * mix(.6, 1., sunny), glass);
         D(s.roughness = mix(mix(s.roughness, .5, open), .07, glass); s.normal = normalize(vNormal + (cT * (a.x - .5) + vec3(0., a.y - .5, 0.)) * .025 * glass);
           s.emission = mix(vec3(1., .66, .34), vec3(.85, .93, 1.), step(.72, t.x)) * step(a.z, kind == 2 || kind == 5 ? .2 : kind == 6 || kind == 7 ? .12 : kind == 8 ? .95 : .34) * sfNight * (.0035 + .011 * t.y) * (.35 + .65 * dot(room, vec3(1.6))) * glass;)
         T(s.mirror = mix(s.mirror, .7, glass); s.sunWarm = mix(s.sunWarm, 1.5, glass); s.heat = mix(s.heat, -3. + 5. * smoothstep(.78, 1., t.w), glass);)
         // their colour: that of the house, or what single flats have put in later
-        vec4 b = cParts(cHash(h, 21u)); int tone = b.x * 255. < ((habits & 32) > 0 ? 99.5 : 214.5) ? (habits >> 2) & 7 : int(b.y * 255. + .5) % 6;
-        vec3 slat = kind == 7 || kind == 10 ? vec3(.36, .37, .37) : tone == 0 ? vec3(.62, .59, .52) : tone == 1 ? vec3(.55, .50, .41) : tone == 2 ? vec3(.66, .65, .61) : tone == 3 ? vec3(.42, .41, .38) : tone == 4 ? vec3(.17, .11, .07) : vec3(.16, .20, .16);
+        vec4 b = cParts(cHash(h, 21u)); int own = (habits >> 2) & 7, tone = b.x * 255. < (own > 3 ? 129.5 : mixed ? 99.5 : 214.5) ? own : int(b.y * 255. + .5) % (own > 3 ? 3 : 6);
+        vec3 slat = kind == 7 || kind == 10 ? vec3(.36, .37, .37) : cShutter(tone);
         s.albedo = mix(s.albedo, slat * .88 * sunny, shut); D(s.roughness = mix(s.roughness, .6, shut);) T(s.mirror = mix(s.mirror, .05, shut); s.sunWarm = mix(s.sunWarm, 5.5 * sunny, shut);)
       }
     }
   } else if (roof) {
     int kind = code; float wet; cSection(q.x, vExt.zw, kind, paint); id = float(cSeed & 4095u);
-    vec3 c = cRoof(kind, q, id, paint, m == M_DECK ? dirt : 0., max(sfPixel, .2), wet);
+    vec3 c = cRoof(kind, q, id, paint, m == M_DECK ? dirt : 0., max(sfPixel * 1.4, .2), wet);
     // on the horizon heaters, tanks and stair heads are light and dark specks
     if (m == M_FARDECK) { float k = sfHash(floor(q / 2.6) + float(cSeed & 255u)); c = mix(c, k > .87 ? vec3(.62) : vec3(.06, .07, .09), step(.72, k) * .7); }
     s.albedo = c; D(s.albedo = cRoofLight(c); s.roughness = .92;) T(s.sunWarm = 16. - 3.5 * wet;)
@@ -249,7 +275,8 @@ const SURFACE = /* glsl */ `
     } else if (m == M_PLANT) { c *= .9 * (.75 + .5 * n.r); T(s.heat = -1.; s.sunWarm = 1.;) }
     else if (m == M_POOL) { c = vec3(.12, .42, .5); D(s.roughness = .06;) T(s.mirror = .4; s.sunWarm = 1.; s.heat = -2.;) }
     else if (m == M_GLASS) { c = vec3(.09, .095, .095); D(s.roughness = .1;) T(s.mirror = .6; s.sunWarm = 2.;) s.ao = 1.; }
-    s.albedo = c;
+    // ... and so do heaters, tanks and the edge of the roof, which are narrower than a dot in the widest view
+    s.albedo = m == M_PLANT || m == M_POOL ? c : mix(c, vec3(.40, .39, .37), .8 * smoothstep(.25, .85, sfPixel));
   }
 `
 

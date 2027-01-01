@@ -44,9 +44,16 @@ const result = (o: Partial<NonNullable<HudState['result']>>): HudState['result']
 const levels = (won: number): HudState['levels'] => ['First light', 'Rush hour', 'Market day', 'Blackout', 'The white van', 'School is out', 'Long shadows', 'Roof by roof', 'Low sun', 'Two of a kind', 'Dust', 'Umbrella weather', 'The quiet block', 'Night shift', 'Black car at night',
   'Last ferry', 'Under the trees', 'Nobody waits', 'White hot', 'The last chase', 'Endless watch'].map((name, i) => ({
   number: i + 1, name, place: ['Villas', 'Old blocks', 'Old market', 'City park', 'Bus station', 'Towers by the lake', 'Promenade'][i % 7], light: (['morning', 'noon', 'afternoon', 'night', 'dust', 'dusk'] as const)[i % 6], clock: [410, 728, 940, 1397, 626, 1083][i % 6],
-  won: i < won, open: i <= won, stars: i < won ? 1 + (i * 2) % 3 : 0, of: i % 5 === 4 ? 4 : 3,
+  won: i < won, open: true, stars: i < won ? 1 + (i * 2) % 3 : 0, of: i % 5 === 4 ? 4 : 3,
 }))
 const level = (number: number, name: string, brief: string): HudState['mission'] => ({ number, name, brief, timeLeft: 300 })
+
+/** so many metres as a share of the picture at the zoom of the chase */
+const box = (x: number, y: number, metres: number): NonNullable<NonNullable<HudState['chase']>['mark']> => { const h = metres / 58; return { x, y, w: (h * innerHeight) / innerWidth, h } }
+const chase = (o: Partial<NonNullable<HudState['chase']>>): Partial<HudState> => ({
+  mission: level(3, 'Market day', ''), zoom: 26, fov: 1.8, footprint: [10, 130, 70, 110, 84, 160, 16, 178], armed: { left: 2, total: 5 }, missiles: { left: 8, total: 10, inFlight: false, tgo: 0 },
+  chase: { phase: 'alert', x: 0, z: 0, left: 0, of: 0, metres: 0, follow: 0, near: false, ...o },
+})
 
 const STATES: Record<string, () => Partial<HudState>> = {
   guide: () => ({ zoom: 12, fov: 3.4, footprint: [-190, 300, -150, 285, -138, 325, -180, 342] }),
@@ -74,6 +81,17 @@ const STATES: Record<string, () => Partial<HudState>> = {
   late: () => ({ mode: 'whot', mission: { ...base().mission, timeLeft: 41 }, missiles: { left: 1, total: 8, inFlight: false, tgo: 0 }, armed: { left: 1, total: 3 }, unarmedKilled: 3, messages: say('1 ARMED MAN LEFT', 'info') }),
   report: () => ({ missiles: { left: 11, total: 16, inFlight: false, tgo: 0 }, messages: say('REPORT: ARMED MAN CLOSE TO YOUR CROSS', 'info') }),
   empty: () => ({ mode: 'bhot', missiles: { left: 0, total: 8, inFlight: false, tgo: 0 }, armed: { left: 1, total: 3 }, messages: say('MISSED', 'warn') }),
+  /** the chase: the door far away, in the picture, the man, his car near and not near the cross, lost, the order, the shot, the end */
+  chasealert: () => chase({ phase: 'alert', x: 190, z: -140, left: 11.2, of: 15, metres: 286 }),
+  chasehere: () => chase({ phase: 'alert', x: 44, z: 128, left: 4.4, of: 15, metres: 12, mark: box(0.42, 0.42, 3) }),
+  chasedoor: () => chase({ phase: 'door', x: 44, z: 128, mark: box(0.56, 0.55, 2.3) }),
+  chasecar: () => chase({ phase: 'car', car: 'WHITE CAR', follow: 0.4, near: true }),
+  chaseoff: () => chase({ phase: 'car', car: 'SILVER PICKUP', follow: 0.55 }),
+  chaselost: () => chase({ phase: 'lost', x: -210, z: 260, left: 9, of: 15, metres: 310, car: 'SILVER PICKUP', report: 'GOING SOUTHWEST, TOWARDS THE BUS STATION' }),
+  chasecleared: () => chase({ phase: 'approved', left: 68, of: 75, car: 'WHITE CAR', follow: 1 }),
+  chaseflight: () => ({ ...chase({ phase: 'approved', left: 60, of: 75, car: 'WHITE CAR', follow: 1 }), lock: { state: 'locked', ...target() }, laser: { on: true, blocked: false }, missiles: { left: 8, total: 10, inFlight: true, tgo: 4.3 }, danger: ring(0) }),
+  chasestopped: () => chase({ phase: 'stopped', left: 2, of: 3, car: 'WHITE CAR', follow: 1 }),
+  chaseaway: () => chase({ phase: 'away', left: 2, of: 3 }),
   paused: () => ({ phase: 'paused', levels: levels(0) }),
   /** the same after eleven levels, for the list */
   far: () => ({ phase: 'paused', levels: levels(11), mission: level(12, 'Umbrella weather', '') }),

@@ -1,6 +1,6 @@
 /** The two cameras under the drone: what happens between the light (or the heat) that arrives and the picture on the operator's screen. */
 import * as THREE from 'three'
-import { Pass, target, type Target } from './pass.ts'
+import { ONE, Pass, target, type Target } from './pass.ts'
 import { shared } from './surface.ts'
 
 const smallShader = /* glsl */ `
@@ -84,7 +84,7 @@ void main() {
 }`
 
 const dayShader = SHIMMER + GRAIN + /* glsl */ `
-uniform sampler2D tIn, tGlow, tLocal; uniform vec3 uWhite, uVeil; uniform float uBite, uExposure, uSharp, uTime, uNoise, uGlow, uColour, uBlack, uLocal; uniform vec4 uGlare; uniform vec2 uSide;
+uniform sampler2D tIn, tGlow, tLocal; uniform vec3 uWhite, uVeil; uniform float uCrisp, uBite, uExposure, uSharp, uTime, uNoise, uGlow, uColour, uBlack, uLocal; uniform vec4 uGlare; uniform vec2 uSide;
 /* straight for most of the range, like video; only the last part of the highlights bends over, and very bright things lose their colour */
 vec3 curve(vec3 c) {
   float peak = max(c.r, max(c.g, c.b)), knee = .72;
@@ -100,12 +100,18 @@ float around(vec2 uv) {
   vec2 a = f * f, b = a * f, w0 = (-b + 3. * a - 3. * f + 1.) / 6., w1 = (3. * b - 6. * a + 4.) / 6., w2 = (-3. * b + 3. * a + 3. * f + 1.) / 6., w3 = b / 6., g0 = w0 + w1, g1 = w2 + w3, h0 = (w1 / g0 - 1. + p) / s, h1 = (w3 / g1 + 1. + p) / s;
   return (g0.y * (g0.x * texture(tLocal, h0).b + g1.x * texture(tLocal, vec2(h1.x, h0.y)).b) + g1.y * (g0.x * texture(tLocal, vec2(h0.x, h1.y)).b + g1.x * texture(tLocal, h1).b)) * 28. - 20.;
 }
+/* between the dots: a curve through four of them each way, five reads. Only for a picture in which nothing is finer than a dot, every other one would show its stairs */
+vec3 between(vec2 uv, vec2 size) {
+  vec2 p = uv * size, c = floor(p - .5) + .5, f = p - c, f2 = f * f, f3 = f2 * f, w0 = -.5 * f3 + f2 - .5 * f, w1 = 1.5 * f3 - 2.5 * f2 + 1., w3 = .5 * f3 - .5 * f2, w12 = 1. - w0 - w3;
+  vec2 a = (c - 1.) / size, b = (c + (w12 - w1) / w12) / size, d = (c + 2.) / size; float u = w12.x * w0.y, l = w0.x * w12.y, m = w12.x * w12.y, r = w3.x * w12.y, o = w12.x * w3.y;
+  return max((texture(tIn, vec2(b.x, a.y)).rgb * u + texture(tIn, vec2(a.x, b.y)).rgb * l + texture(tIn, b).rgb * m + texture(tIn, vec2(d.x, b.y)).rgb * r + texture(tIn, vec2(b.x, d.y)).rgb * o) / (u + l + m + r + o), 0.);
+}
 void main() {
   vec2 size = vec2(textureSize(tIn, 0)), px = 1. / size, at = shimmer(uvAt, size), v = uvAt - .5; float corner = dot(v, v) * 2.; corner *= corner; // 1 in the corners: no lens is as sharp there as in the middle
   // Between our dots and those of the screen lies no whole number. Four reads a third of a dot away from the place keep fine things equally sharp everywhere, one read would not
   vec3 a = vec3(0.), b = vec3(0.);
   for (int i = 0; i < 4; i++) { vec2 q = (vec2(i & 1, i >> 1) * 2. - 1.) * px; a += texture(tIn, at + q * (.36 + .7 * corner)).rgb; b += texture(tIn, at + q * (1.5 + .7 * corner)).rgb; }
-  a = max(a * .25 - uVeil, 0.); b = max(b * .25 - uVeil, 0.);
+  a *= .25; if (uCrisp > .5) a = mix(between(at, size), a, min(corner * 1.5, 1.)); a = max(a - uVeil, 0.); b = max(b * .25 - uVeil, 0.);
   // the electronics lift what differs from its surroundings, so that walls in sun and shade stand apart even through two kilometres of air
   float own = log2(max(dot(b, vec3(.2126, .7152, .0722)), 1e-7)), lift = exp2(clamp(own - log2(max(exp2(around(uvAt)) - dot(uVeil, vec3(.2126, .7152, .0722)), 1e-7)), -2.2, 1.6) * uLocal);
   vec3 k = uExposure * uWhite * lift, glow = texture(tGlow, uvAt).rgb * uGlow;
@@ -130,11 +136,15 @@ export class DayCamera {
   private readonly down = new Pass('down', downShader, { tIn: { value: null } })
   private readonly up = new Pass('up', upShader, { tIn: { value: null } }, { blending: THREE.AdditiveBlending, transparent: true })
   private readonly out = new Pass('day', dayShader, {
-    tIn: { value: null }, tGlow: { value: null }, uWhite: { value: new THREE.Vector3(1, 1, 1) }, uBite: { value: 0.36 }, uExposure: { value: 1 }, uSharp: { value: 0.55 }, uVeil: { value: new THREE.Vector3() }, uTime: { value: 0 },
+    tIn: { value: null }, tGlow: { value: null }, uWhite: { value: new THREE.Vector3(1, 1, 1) }, uCrisp: { value: 0 }, uBite: { value: 0.36 }, uExposure: { value: 1 }, uSharp: { value: 0.55 }, uVeil: { value: new THREE.Vector3() }, uTime: { value: 0 },
     uNoise: { value: 0.012 }, uGlow: { value: 0.05 }, uColour: { value: 1.12 }, uBlack: { value: 0.012 }, uShimmer: { value: 0 }, uClock: { value: 0 }, tLocal: { value: null }, uLocal: { value: 0.2 }, /** colour and strength of stray sunlight, and where in the picture the sun is */ uGlare: { value: new THREE.Vector4() }, uSide: { value: new THREE.Vector2() },
   })
   /** no grain and no stray light, for a picture that has to be small as a file */
   clean = false
+  /** nothing in the picture is finer than its dots (calm.ts): then the electronics may sharpen it without making it sparkle */
+  calm = false
+  /** for tests: how much it is sharpened; null: as usual */
+  sharp: number | null = null
   /** stops of light, and the light that lies over everything and is taken off as black */
   stops: number | null = null
   veil = 0
@@ -159,6 +169,7 @@ export class DayCamera {
     const { gain, key } = hour, late = Math.min(hour.night * 2.5, 1)
     // by day the shade is open and the air pale, as on photographs from up there; in the evening and at night it may be deep
     this.out.uniforms.uBite!.value = 0.24 + 0.12 * late
+    this.out.uniforms.uCrisp!.value = this.calm ? 1 : 0; this.out.uniforms.uSharp!.value = this.sharp ?? (this.calm ? 0.65 : 0.55)
     this.out.uniforms.uShimmer!.value = shimmer; this.out.uniforms.uClock!.value = time % 500
     if (measured) this.probe.look(renderer, picture.texture, still); else [this.stops, this.veil] = hour.start
     if (this.probe.fresh) {
@@ -244,6 +255,8 @@ export class ThermalCamera {
   })
   low: number | null = null
   high = 10
+  /** no noise, for tests */
+  clean = false
   get passes(): Pass[] { return [this.read, this.gauss] }
   get last(): Pass { return this.out }
   /** from coldest to warmest: how bright. Temperatures that fill much of the picture get much of the contrast */
@@ -257,7 +270,9 @@ export class ThermalCamera {
     const k = Math.min(1, SHORT / Math.min(width, height)), w = width * k, h = height * k
     this.curve.minFilter = this.curve.magFilter = THREE.LinearFilter
     this.out.uniforms.tCurve!.value = this.curve
-    this.detector = target(w, h); this.half = target(w / 2, h / 2); this.wide = target(w / 2, h / 2); this.halo = target(w / 4, h / 4); this.spare = target(w / 4, h / 4)
+    // a temperature is one number: in the room of four all these steps would take seven megabytes
+    const t = (w: number, h: number) => target(w, h, ONE)
+    this.detector = t(w, h); this.half = t(w / 2, h / 2); this.wide = t(w / 2, h / 2); this.halo = t(w / 4, h / 4); this.spare = t(w / 4, h / 4)
   }
 
   /** `flash` 0..1: the detector is blinded */
@@ -265,7 +280,7 @@ export class ThermalCamera {
     this.out.uniforms.uShimmer!.value = shimmer; this.out.uniforms.uClock!.value = time % 500
     this.read.uniforms.tIn!.value = picture.texture; this.read.uniforms.uFrame!.value = frame % 997
     // the electronics turn the gain up until the picture is full, and the noise with it
-    this.read.uniforms.uGrain!.value = 0.06 + 0.031 * (this.high - (this.low ?? 0))
+    this.read.uniforms.uGrain!.value = this.clean ? 0 : 0.06 + 0.031 * (this.high - (this.low ?? 0))
     this.read.draw(renderer, this.detector)
     this.probe.look(renderer, this.detector.texture, still)
     if (this.probe.fresh) {

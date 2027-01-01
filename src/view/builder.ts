@@ -7,7 +7,7 @@
  */
 import * as THREE from 'three'
 import { listen, wear, type Made } from './surface.ts'
-import { target, type Pass, type Target } from './pass.ts'
+import { ONE, target, type Pass, type Target } from './pass.ts'
 
 /** a test run in which everything is checked */
 export const STRICT = /[?&]debug=1\b/.test(location.search) && !/[?&]quick\b/.test(location.search)
@@ -26,13 +26,15 @@ function air(gentle: boolean, tells: boolean): [first: number, later: number] {
 const FIRST = ['day', 'ground', 'far houses', 'far houses shadow', 'far trees', 'far trees shadow', 'sea']
 /** and what comes right after it: the fine ground, the houses from near by, life in the streets, the measuring of the light, then the rest in the order in which it came */
 const NEXT = ['ground pages', 'houses', 'houses shadow', 'probe', 'cars', 'cars shadow', 'people', 'things', 'people shadow']
+/** the steps of the thermal camera, and the measuring, which a level at night needs for its first picture */
+const HOT = ['detector', 'gauss', 'thermal', 'probe']
 /** these are never drawn */
 const NEVER = /^(sea|ground pages) shadow$/
 
 type Side = 'day' | 'heat'
 interface Job {
   name: string; side: Side; material: THREE.ShaderMaterial; fragment: string; into: Target | null; scene: THREE.Scene; eye: THREE.Camera
-  /** 0 first picture, 1 day and hits, 2 the thermal camera */
+  /** 0 first picture, 1 the rest of its camera and hits, 2 the other camera */
   turn: number
   /** when it was handed to the chip */
   since: number
@@ -60,7 +62,7 @@ export class Builder {
   private readonly done = new Set<string>()
   private readonly known = new Set<string>()
   private readonly all: { made: Made; keys: Record<Side, string> }[] = []
-  private readonly lit: Target; private readonly dark: Target; private readonly plain = target(8, 8)
+  private readonly lit: Target; private readonly dark: Target; private readonly plain = target(8, 8); private readonly one = target(8, 8, ONE)
   private heat = false
   private running = false
   private wishes: { until: (j: Job) => boolean; done: () => void }[] = []
@@ -70,14 +72,14 @@ export class Builder {
 
   readonly air: [first: number, later: number]
 
-  /** `samples` as in the real picture, `short`: depth in 16 bits, as on a phone; `gentle`: after a fall */
-  constructor(private readonly renderer: THREE.WebGLRenderer, samples: number, short: boolean, gentle: boolean) {
+  /** `samples` as in the real picture, `short`: depth in 16 bits, as on a phone; `gentle`: after a fall; `night`: the first picture is one of the thermal camera */
+  constructor(private readonly renderer: THREE.WebGLRenderer, samples: number, short: boolean, gentle: boolean, private readonly night = false) {
     this.air = air(gentle, renderer.extensions.has('KHR_parallel_shader_compile'))
     const depth = () => new THREE.DepthTexture(8, 8, short ? THREE.UnsignedShortType : THREE.UnsignedIntType)
     this.lit = target(8, 8, { samples, depthBuffer: true, depthTexture: depth() })
     this.dark = new THREE.WebGLRenderTarget<THREE.Texture>(8, 8, { format: THREE.RedFormat, depthBuffer: true, depthTexture: depth(), generateMipmaps: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter })
     // the library asks the chip what it can do when it sets up its first target: now, before a shader keeps the chip from answering
-    for (const t of [this.lit, this.dark, this.plain]) renderer.initRenderTarget(t)
+    for (const t of [this.lit, this.dark, this.plain, this.one]) renderer.initRenderTarget(t)
     // the page must not ask what went wrong: the question alone costs as much as the shader
     renderer.debug.checkShaderErrors = STRICT
     listen((m) => this.notice(m))
@@ -102,23 +104,30 @@ export class Builder {
     twin.alphaToCoverage = m.alphaToCoverage
     if (j.side === 'heat') twin.defines.SF_HEAT = 1; else delete twin.defines.SF_HEAT
     const mesh = new THREE.Mesh(nothing, twin); mesh.frustumCulled = false
-    const at = FIRST.indexOf(j.name), turn = j.side === 'heat' ? 2 : at < 0 ? 1 : 0
-    this.queue({ ...j, material: twin, fragment: id, scene: new THREE.Scene().add(mesh), eye, turn, since: 0 }, at)
+    const at = FIRST.indexOf(j.name)
+    this.queue({ ...j, material: twin, fragment: id, scene: new THREE.Scene().add(mesh), eye, turn: this.turn(j.name, j.side), since: 0 }, at)
   }
 
-  /** picture-wide steps; `screen`: it draws to the page itself */
-  pass(p: Pick<Pass, 'material' | 'scene' | 'eye'>, side: Side = 'day', screen = false): void {
+  private turn(name: string, side: Side): number {
+    const first = FIRST.includes(name)
+    if (!this.night) return side === 'heat' ? 2 : first ? 0 : 1
+    // shadows and the measuring are the same for both cameras, and stand with those of the day
+    return side === 'heat' ? (first || HOT.includes(name) ? 0 : 1) : (first && name.endsWith(' shadow')) || name === 'probe' ? 0 : 2
+  }
+
+  /** picture-wide steps; `into`: it draws to the page itself, or keeps one number for each dot */
+  pass(p: Pick<Pass, 'material' | 'scene' | 'eye'>, side: Side = 'day', into: 'screen' | 'one' | null = null): void {
     const id = `pass ${p.material.name}`
     if (this.known.has(id)) return
     this.known.add(id)
     const at = FIRST.indexOf(p.material.name)
-    this.queue({ name: p.material.name, side, material: p.material, fragment: id, into: screen ? null : this.plain, scene: p.scene, eye: p.eye, turn: side === 'heat' ? 2 : at < 0 ? 1 : 0, since: 0 }, at)
+    this.queue({ name: p.material.name, side, material: p.material, fragment: id, into: into === 'screen' ? null : into === 'one' ? this.one : this.plain, scene: p.scene, eye: p.eye, turn: this.turn(p.material.name, side), since: 0 }, at)
   }
 
   private readonly rank = new Map<Job, number>()
   private queue(j: Job, at: number): void {
     const soon = NEXT.indexOf(j.name)
-    this.rank.set(j, j.turn * 1000 + (at >= 0 ? at : soon >= 0 && j.side === 'day' ? soon : 20 + this.known.size))
+    this.rank.set(j, j.turn * 1000 + (at >= 0 ? at : soon >= 0 && (j.side === 'heat') === this.night ? soon : 20 + this.known.size))
     this.waiting.push(j)
     this.waiting.sort((a, b) => this.rank.get(a)! - this.rank.get(b)!)
     if (!this.running) { this.running = true; void this.run() }
@@ -195,11 +204,12 @@ export class Builder {
 
   /** resolves when the shaders of the first picture are ready, as far as their materials exist by now */
   first(): Promise<void> { return this.when((j) => j.turn === 0) }
-  /** can the thermal camera be used without waiting? Asking for it brings its shaders to the front */
+  /** can this camera be used without waiting? Asking for the other one than that of the first picture brings its shaders to the front */
   ready(heat: boolean): boolean {
-    if (!heat) return true
-    if (!this.pending((j) => j.side === 'heat')) return true
-    for (const j of this.waiting) if (j.side === 'heat') this.rank.set(j, (this.rank.get(j)! % 1000) - 5000)
+    if (heat === this.night) return true
+    const side = heat ? 'heat' : 'day'
+    if (!this.pending((j) => j.side === side)) return true
+    for (const j of this.waiting) if (j.side === side) this.rank.set(j, (this.rank.get(j)! % 1000) - 5000)
     this.waiting.sort((a, b) => this.rank.get(a)! - this.rank.get(b)!)
     return false
   }

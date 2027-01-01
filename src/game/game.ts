@@ -83,16 +83,18 @@ export class Game {
   private progress: Progress
   private corner: Vec3 = [0, 0, 0]
 
-  /** It begins at once, with the first level that is not won yet. */
+  /** It begins at once, with the first level that is not won yet: always in the same way, because a still picture of it stands there while the page loads. */
   constructor(town: Town, sizes: Sizes, progress = new Progress()) {
     this.town = town; this.sizes = sizes; this.progress = progress
-    this.start(progress.next(MISSIONS.length))
+    const first = progress.next(MISSIONS.length)
+    this.start(first, first)
   }
 
   /** The city around the centre has come. A level that somebody plays already goes on as it is, otherwise it begins again in all of it. */
   grow(town: Town): void {
     this.town = town
-    if (this.hud.mission.waits) this.start(this.hud.mission.number)
+    const { waits, number } = this.hud.mission
+    if (waits) this.start(number, number)
   }
 
   screen(width: number, height: number): void { this.width = width; this.height = height; this.sim.screen(width, height) }
@@ -106,7 +108,7 @@ export class Game {
     this.sim.screen(this.width, this.height)
     this.rng = new Rng(seed ^ 0xca5e)
     this.light = m.light
-    h.phase = 'playing'; h.mission = { number: n, name: m.name, brief: m.brief, timeLeft: m.minutes * 60, waits: true, tip: m.tip }
+    h.phase = 'playing'; h.mission = { number: n, name: m.name, brief: m.brief, timeLeft: m.minutes * 60, waits: true, tip: m.tip, voice: m.voice }
     h.missiles.left = h.missiles.total = m.missiles
     delete h.result; delete h.lostBecause
     this.wave = 1
@@ -143,7 +145,8 @@ export class Game {
       if (!area) continue
       const way = Array.from({ length: LOOKS }, (_, k) => { const at: [number, number] = [0, 0]; sim.crowd.later(p, k * EVERY, at); return at })
       for (let i = 0; i < SIDES; i++) {
-        let free = -far(p) / 100
+        // in the first level the player sees somebody sprint over the street while he reads what to do
+        let free = -far(p) / 100 + (armed.runs(p) ? 8 : 0)
         way.forEach(([x, z], k) => {
           const a = from + (i / SIDES) * TAU + (k * EVERY * drone.speed) / 1500
           // the first seconds count most
@@ -208,7 +211,7 @@ export class Game {
   }
 
   /** The order to stop the wanted man is there: what is fired now is not taken from the missiles of the level. */
-  private get ordered(): boolean { return this.pursuit?.state.phase === 'approved' }
+  private get ordered(): boolean { return !!this.pursuit?.free }
 
   /** How fast time goes in the picture: slowly for a second after the hit on the wanted man. */
   get pace(): number { return this.struck < SLOW ? 0.3 : 1 }
@@ -266,7 +269,7 @@ export class Game {
       return
     }
     if (this.calm < CALM || sim.steps % 30 || (h.armed.left > h.armed.total / 2 && this.seconds < MIDDLE)) return
-    const chase = Chase.find(sim, this.rng, 130, 330, plan.alert, plan.top, plan.shy) ?? Chase.find(sim, this.rng, 80, 500, plan.alert, plan.top, plan.shy)
+    const house = (least: number, most: number, near: number): Chase | null => Chase.find(sim, this.rng, least, most, plan.alert, plan.top, plan.shy, near), chase = house(130, 330, 0.7) ?? house(130, 330, 0.25) ?? house(80, 500, 0.15)
     // no house far and wide: then there is no chase this time, and nobody loses anything by it
     if (!chase) { this.chased = this.caught = this.calm > CALM + 20; return }
     sim.chase = chase; this.pursuit = new Pursuit(sim, chase, plan, light !== 'night')

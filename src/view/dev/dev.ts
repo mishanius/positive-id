@@ -61,6 +61,7 @@ async function main(): Promise<void> {
     const at: Vec3 = [num(q, 'x', x), num(q, 'y', y), num(q, 'z', z)], crowd = crowdOf(city, at[0], at[2], num(q, 'people', 240), bodies)
     // person=1 looks at the first armed man, person=0, 2, 3 … at others
     if (q.has('person')) { const i = num(q, 'person', 1); at[0] = crowd.x[i]!; at[1] = 0.9; at[2] = crowd.z[i]! }
+    view['day'].sharp = q.has('sharp') ? num(q, 'sharp', 0.55) : null
     view.without = q.get('without') ?? ''; shared.sfSunWide.value = num(q, 'sun', 0.006)
     // shift=7 looks past the same place seven dots to the right: laid over each other, whatever differs would flicker while the camera moves
     const lens = num(q, 'fov', fov), step1 = (num(q, 'shift', 0) * 2 * Math.tan((lens * Math.PI) / 360) * l) / view.stats().height
@@ -72,7 +73,8 @@ async function main(): Promise<void> {
     }
     // tgo=0.1: the missile, a tenth of a second before it arrives
     if (q.has('tgo')) { const s = num(q, 'tgo', 0.1), v: Vec3 = [70, -190, -120]; Object.assign(frame.missile, { active: true, tgo: s, vx: v[0], vy: v[1], vz: v[2], x: at[0] - v[0] * s, y: at[1] - v[1] * s, z: at[2] - v[2] * s }) }
-    view.draw(frame, 0.016)
+    view.draw(frame, q.has('once') ? 0.033 : 0.016)
+    if (q.has('once')) return null
     // a hit: hit=2 shows the street two seconds after the missile, fire=8 a car that has burned for eight, both together both
     const after = Math.max(num(q, 'hit', -1), num(q, 'fire', -1))
     let step = 0
@@ -89,12 +91,22 @@ async function main(): Promise<void> {
       frame.time += after; time = frame.time; step = +((performance.now() - t) / steps).toFixed(2)
     }
     view.draw(frame, 0); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px)
-    const t1 = performance.now(), n = num(q, 'n', 4)
+    const t1 = performance.now(), n = num(q, 'n', 12)
     for (let i = 0; i < n; i++) { by.clear(); view.draw(frame, 0) }
     gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px)
     const { drawCalls, triangles } = view.stats(), { stops, black, heat } = view.light0()
     const most = [...by].sort((a, b) => b[1] - a[1]).slice(0, 9).map(([k, v]) => `${k} ${Math.round(v / 1000)}k`).join(', ')
     return { ...(q.has('light') ? { light: view.light0() } : {}), most, ms: Math.round((performance.now() - t1) / n), drawCalls, triangles, stops: stops && +stops.toFixed(2), black, heat: heat.map((h) => h && +h.toFixed(1)), step, gl: gl.getError(), errors: errors.splice(0) }
+  }
+  /**
+   * A slow pan as in the game, one picture for each place: the camera moves by `step` dots of the picture from one to the next. The last `keep` pictures come back as files.
+   * `shift` in `shoot` counts in dots of the picture too
+   */
+  const pan = (query: string, step: number, keep: number, before = 40): string[] => {
+    const out: string[] = [], w = canvas.width, h = canvas.height
+    const show = document.createElement('canvas'); show.width = Math.min(w, 900); show.height = Math.min(h, 1200)
+    for (let i = 0; i < before + keep; i++) { shoot(`${query}&shift=${(i * step).toFixed(4)}&once=1`); if (i >= before) { show.getContext('2d')!.drawImage(canvas, (show.width - w) / 2, (show.height - h) / 2); out.push(show.toDataURL('image/png')) } }
+    return out
   }
   /** the map of the warm ground for one hour, as a picture: only what never moves throws a shade on it */
   const warm = (time: TimeOfDay) => {
@@ -108,6 +120,6 @@ async function main(): Promise<void> {
   }
   // the city hands itself over in portions, one a picture: the first picture that counts comes after them
   for (let i = 0; i < 16; i++) shoot('view=district&n=0')
-  Object.assign(window, { shoot, warm, memory: () => memory(view), sky: (hour: TimeOfDay) => bakeSky(view.renderer, hour), result: { loaded, first, whole: Math.round(performance.now() - t0), programs, names, errors: errors.splice(0) } })
+  Object.assign(window, { view, shoot, pan, warm, memory: () => memory(view), sky: (hour: TimeOfDay) => bakeSky(view.renderer, hour), result: { loaded, first, whole: Math.round(performance.now() - t0), programs, names, errors: errors.splice(0) } })
 }
 main().catch((e: Error) => Object.assign(window, { result: { failed: e.stack } }))

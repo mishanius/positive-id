@@ -108,7 +108,7 @@ if (glass > .5 && vRoof.w > 0. && sfPixel < .05) {
 }
 // behind the windscreen of many a parked car stands a silver shade against the sun
 if (screen && warm <= 0. && fract(id * 13.7) < .3) s.albedo = mix(vec3(.42, .43, .45) * (.86 + .16 * smoothstep(.1, .9, abs(fract(vOwn.x * (2.6 + 2. * fract(id * 31.))) - .5) * 2.) + .2 * (sfNoise(vOwn * vec3(7., 9., 3.) + id * 70.) - .5)), vec3(.35, .29, .21), film * .5);
-float tyre = smoothstep(1.64, 1.7, vCar.z); bool wheel = vCar.z > 0.;
+float tyre = smoothstep(1.64, 1.7, vCar.z); bool wheel = vCar.z > 0.; s.moves = lights;
 if (wheel && tyre > .5) s.albedo = min(s.albedo, vec3(.03)) + .012 * dust;
 // what stands round about is mirrored too: houses, trees and other cars, an uneven dark line under the sky
 if (glass > .5 || paint > .5 && luminance(vLook.rgb) < .12) { vec3 r = reflect(normalize(vWorld - cameraPosition), vNormal); s.ao *= 1. - (glass > .5 ? .8 : .45) * smoothstep(.05, -.05, r.y - .1 - .42 * sfNoise(vec3(r.xz * 3.1, id * 40.))); }

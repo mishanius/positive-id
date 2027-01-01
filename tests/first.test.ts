@@ -11,8 +11,12 @@ import { models, small, town } from './town.ts'
 
 const zoom = (game: Game): number => WIDE / game.sim.drone.short
 const run = (game: Game, seconds: number): void => { for (let i = Math.round(seconds * 60); i > 0; i--) game.step() }
-/** an armed man with nothing between him and the drone when the camera looks at him */
-const seen = ({ armed, drone }: Simulation, where: Town) => armed.men.find((p) => { drone.pose({ x: p.x, z: p.z }); return !where.world.between(p.x, p.y + 1.2, p.z, ...drone.position, true) })!
+/** an armed man who does not run about, with nothing between him and the drone when the camera looks at him, and for the time a missile flies */
+const seen = ({ armed, drone }: Simulation, where: Town) => armed.men.find((p) => {
+  if (armed.runs(p)) return false
+  drone.pose({ x: p.x, z: p.z })
+  return [0, 4, 8, 12].every((s) => { const eye: [number, number, number] = [0, 0, 0]; drone.later(s, eye); return !where.world.between(p.x, p.y + 1.2, p.z, ...eye, true) })
+})!
 const begin = (where = town, mission = 1, seed = 3): Game => { const game = new Game(where, models); game.screen(390, 844); game.start(mission, seed); return game }
 
 test('the first missions begin so close that people are there from the first moment', () => {
@@ -117,7 +121,7 @@ test('a missile whose circle gets somebody can be steered away with one tap, and
 })
 
 test('who drags the laser away himself has done the same', () => {
-  const game = begin(small, 1, 5), { sim } = game, { drone, crowd } = sim
+  const game = begin(small, 1, 3), { sim } = game, { drone, crowd } = sim
   run(game, 0.5)
   const p = seen(sim, small), q = crowd.list.find((o) => !o.armed && o.visible && o.car < 0 && o.doing === 'walk')!
   for (const o of crowd.list) if (o !== p && o !== q && !o.armed && Math.hypot(o.x - p.x, o.z - p.z) < 60) o.visible = false

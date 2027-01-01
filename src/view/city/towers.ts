@@ -75,8 +75,10 @@ export function ribsOf(walls: { ox: number; oz: number; tx: number; tz: number; 
 export function drawTower(w: MeshWriter, d: Design, from: number, to: number, rough: boolean): void {
   const t = d.tower!, { base, rise } = d, seed = d.seed & 0xffff, y0 = from ? base + from * rise : -0.3, y1 = base + to * rise
   w.calm(); w.dirt = 0
+  // from far away the edges of the floors are a dot high: glass and concrete come closer to each other there, or the whole tower sparkles
+  const pale = t.slabs[0]?.edges[0]?.paint, deep = t.glass?.paint, calm = (c: RGB, to: RGB | undefined, k: number): RGB => (rough && to ? (c.map((v, i) => v + (to[i]! - v) * k) as unknown as RGB) : c)
   if (t.glass) {
-    const { p, paint, every } = t.glass, n = p.length
+    const { p, every } = t.glass, n = p.length, paint = calm(t.glass.paint, pale, 0.3)
     w.paint(MAT.curtain, paint, 0, seed); w.ao = t.slabs.length ? 0.7 : 1; w.e2 = rise / 8; w.e3 = every / 64
     // where nothing hides it the glass goes on round the roof
     const top = to === d.b.floors && !t.slabs.length ? d.b.h : y1
@@ -94,7 +96,7 @@ export function drawTower(w: MeshWriter, d: Design, from: number, to: number, ro
     // the highest slab is the roof: roof.ts draws its floor, its rim and the inside of its rail
     const { p, y } = s, n = p.length, roof = s === t.slabs[t.slabs.length - 1]
     for (const e of s.edges) {
-      w.paint(MAT.plaster, e.paint, 1, seed); w.dirt = 0.12
+      w.paint(MAT.plaster, calm(e.paint, deep, 0.25), 1, seed); w.dirt = 0.12
       for (let i = 0; i < n; i += 2) {
         const j = (i + 2) % n, l = Math.hypot(p[j]! - p[i]!, p[j + 1]! - p[i + 1]!), f = new Frame(w, p[i]!, p[i + 1]!, (p[j]! - p[i]!) / l, (p[j + 1]! - p[i + 1]!) / l, y)
         f.front(0, e.from, l, roof ? Math.min(e.to, d.b.h - d.deck - 0.1) : e.to, 0); if (!rough && !roof) { f.back(0, 0, l, e.to, -0.14); f.top(0, l, -0.14, 0, e.to) }
@@ -102,7 +104,7 @@ export function drawTower(w: MeshWriter, d: Design, from: number, to: number, ro
     }
     if (roof) continue
     // the floor of the balconies; these outlines are all convex or nearly so, a fan from the middle will do
-    w.paint(MAT.floor, [0.74, 0.72, 0.68], 0, seed); w.dirt = 0.2; w.ao = 0.8
+    w.paint(MAT.floor, calm([0.74, 0.72, 0.68], deep, 0.3), 0, seed); w.dirt = 0.2; w.ao = 0.8
     let cx = 0, cz = 0; for (let i = 0; i < n; i += 2) { cx += (2 * p[i]!) / n; cz += (2 * p[i + 1]!) / n }
     const c = w.add(cx, y, cz, 0, 1, 0, 0, 0); for (let i = 0; i < n; i += 2) w.add(p[i]!, y, p[i + 1]!, 0, 1, 0, p[i]! - cx, p[i + 1]! - cz)
     for (let i = 0; i < n / 2; i++) w.tri(c, c + 1 + i, c + 1 + ((i + 1) % (n / 2)))

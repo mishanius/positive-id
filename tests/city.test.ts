@@ -107,6 +107,12 @@ test('every house near by can be built, in all forms, with sound triangles', () 
     w.reset()
     if (!b.near) { distant(w, b); far += w.indices / 3; return }
     const d: Design = makeDesign(b, i, site)
+    // rooms of different width still fill their wall, and both columns of a flat have the same dice but for the lowest bit
+    for (const q of d.walls) q.up.forEach((c, k) => {
+      const before = q.up[k - 1]
+      assert.ok(Math.abs(c.u0 - (before?.u1 ?? 0)) < 1e-6 && c.u1 > c.u0 && (k < q.up.length - 1 || Math.abs(c.u1 - q.length) < 1e-6), `columns of ${i}`)
+      assert.ok(!(c.seed & 1) || (before && before.seed === c.seed - 1), `flats of ${i}`)
+    })
     const form = (name: keyof typeof forms, make: () => void, turned = true): void => { w.reset(); make(); forms[name] += w.indices / 3; sound(w, b.p, b.h, i, turned) }
     form('wide', () => { wide(w, d); things(w, d, 2) }); form('simple', () => simple(w, d)); form('things', () => things(w, d, 0)); form('shadowFar', () => caster(w, d, false), false); form('shadowNear', () => caster(w, d, true), false)
     const t = performance.now(); w.reset(); detail(w, d); ms += performance.now() - t

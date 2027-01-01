@@ -75,6 +75,7 @@ export class Water {
         vec2 wave(vec2 p, vec2 d, float l, float h, float bend) { float k = 6.2831853 / l, a = dot(p, d) * k - sqrt(9.81 * k) * sfTime + bend; return d * k * h * cos(a) * exp(sin(a) - 1.); }
         #endif`,
       surface: /* glsl */ `
+        s.moves = 0.;
         #ifdef SF_HEAT
         // Water has nearly the same temperature day and night: cooler than streets in the sun, warmer than all the land on a winter night. Seen from above it hardly
         // mirrors the cold sky. Swell and wind draw faint streaks on it, waves that break are cooler, and so are the shallows
