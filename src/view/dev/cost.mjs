@@ -1,5 +1,5 @@
 // What a larger picture costs the chip: a mission from far and from near, at several sizes, with and without contact shade: cost.mjs [low]
-// Milliseconds of the chip for one picture, as Pace measures them; the same can be read in any browser: __pid.view.fix(1.5), some seconds later __pid.view.cost.
+// Milliseconds of the chip for one picture: twelve in a row, and after them a dot is read back, which has to wait for all of them. The calm step adds up pictures, `calm` leaves it out.
 import { chromium } from 'playwright-core'
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml' }
@@ -12,10 +12,14 @@ await p.goto(`http://127.0.0.1:${srv.address().port}/?debug=1&quick&quality=${pr
 await p.evaluate(() => { window.__pid.start(1, 1); window.__pid.freeze() })
 for (const [name, look] of [['wide', { x: 0, z: 0, fov: 17, range: 2000, depression: 0.75, azimuth: 3.6 }], ['street', { x: 4, z: 14, fov: 2, range: 1800, depression: 0.75, azimuth: 3.6 }]]) {
   await p.evaluate((o) => window.__pid.look(o), look)
-  for (const without of ['', 'shade']) for (const dots of [1.14, 1.5, 1.79, 2]) {
-    await p.evaluate(([w, d]) => { const v = window.__pid.view; v.without = w; v.fix(d); v.pace.cost = null }, [without, dots])
-    await p.waitForTimeout(3500)
-    console.log(name, without ? 'without contact shade' : 'with contact shade', dots, 'dots a point', JSON.stringify(await p.evaluate(() => ({ ...window.__pid.stats(), ms: +(window.__pid.view.cost ?? 0).toFixed(1) }))))
+  for (const without of ['', 'shade', 'calm']) for (const dots of [1.3, 1.65, 2]) {
+    const ms = await p.evaluate(async ([w, d]) => {
+      const v = window.__pid.view, gl = v.renderer.getContext(), px = new Uint8Array(4), draw = v.draw, wait = () => { v.renderer.setRenderTarget(null); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px) }; let state
+      v.without = w; v.fix(d); v.draw = function (s, dt) { state = s; draw.call(this, s, dt) }
+      for (let i = 0; i < 8; i++) await window.__pid.picture()
+      delete v.draw; wait(); const from = performance.now(); for (let i = 0; i < 12; i++) { draw.call(v, state, 0); wait() } return (performance.now() - from) / 12
+    }, [without, dots])
+    console.log(name.padEnd(7), (without ? `without ${without}` : 'everything').padEnd(14), dots, 'dots a point', ms.toFixed(1), 'ms', JSON.stringify(await p.evaluate(() => window.__pid.stats())))
   }
 }
 await b.close(); srv.close()

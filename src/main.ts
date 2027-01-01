@@ -218,6 +218,7 @@ function tick(now: number): void {
   rate += (1 / Math.max(dt, 0.001) - rate) * 0.05
   // nothing moves behind the still picture: the living one begins exactly where that ends
   if (!frozen && !covered()) advance(Math.min(dt, 0.25))
+  view.rate = pace()
   picture(dt)
   uncover()
   count(Math.min(dt, 1))

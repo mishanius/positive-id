@@ -76,9 +76,13 @@ export class GameView implements View {
   /** the canvas on the page, and how many dots of the screen one point has */
   private page = { width: 1280, height: 720, dpr: 1 }
   private readonly pace = new Pace()
-  /** 0 .. 2: what a slow machine is spared, whatever quality was chosen */
+  /** the city is there, and the picture has all its dots */
+  private awake = false
+  /** 0 .. 3: what a machine is spared that is too slow even for the smallest bearable picture, whatever quality was chosen */
   private ease = 0
   private frame = 0
+  /** seconds of pictures that were left out because the chip was behind */
+  private owed = 0
   /** what was drawn last: after a change of camera or hour the new picture settles at once */
   private last = ''
   /** where the drone was in the last picture, and its lens: nobody flies that far in between, so a mission has begun somewhere else, and that picture too settles at once */
@@ -112,7 +116,7 @@ export class GameView implements View {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance', preserveDrawingBuffer: this.still })
     this.renderer.autoClear = false
     canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.gone = true })
-    canvas.addEventListener('webglcontextrestored', () => { this.gone = false; this.sky.forget(); this.warmth?.forget(); this.last = '' })
+    canvas.addEventListener('webglcontextrestored', () => { this.gone = false; this.sky.forget(); this.warmth?.forget(); this.pace.forget(); this.last = '' })
     this.renderer.info.autoReset = false
     void this.sky.load(MENU)
     this.renderer.setSize(this.screen.width, this.screen.height, false)
@@ -155,7 +159,10 @@ export class GameView implements View {
     const q = LEVELS[this.quality] ?? LEVELS.low, e = this.ease
     // more than this a phone cannot show, and it has no memory for it
     const l = this.phone ? { ...q, shadow: Math.min(q.shadow, 2048), slices: Math.min(q.slices, 1), wide: Math.min(q.wide, 1760) } : q
-    return e === 0 || !l.shadow ? l : { ...l, shadow: Math.max(1024, l.shadow * (e === 1 ? 0.75 : 0.5)), slices: this.phone ? 0 : Math.min(l.slices, Math.max(1, l.slices - e)), steps: Math.max(3, l.steps - e) }
+    if (e === 0 || !l.shadow) return l
+    // a phone loses first what is seen least: the shade in corners, then the fine edge of shadows, then the second sample of a dot
+    if (this.phone) return { ...l, slices: 0, shadow: e > 1 ? 1024 : l.shadow, samples: e > 2 ? 0 : l.samples }
+    return { ...l, shadow: Math.max(1024, l.shadow * (e === 1 ? 0.75 : 0.5)), slices: Math.min(l.slices, Math.max(1, l.slices - e)), steps: Math.max(3, l.steps - e) }
   }
 
   private make(): void {
@@ -186,10 +193,10 @@ export class GameView implements View {
 
   private fitPicture(): void {
     const { width, height, dpr } = this.page
-    this.pace.limit(Math.min(Math.max(dpr, 1), this.phone ? Math.min(2.25, Math.sqrt(DOTS / (width * height))) : 1.5, this.level.wide / Math.max(width, height)), this.phone ? 0.825 : 0.62)
+    this.pace.limit(Math.min(Math.max(dpr, 1), this.phone ? Math.min(2.25, Math.sqrt(DOTS / (width * height))) : 1.5, this.level.wide / Math.max(width, height)), this.phone ? 1.3 : 0.75)
     const k = this.fixed ? Math.min(dpr, this.fixed) : this.still ? Math.min(dpr, 2560 / width) : this.pace.size, w = Math.round(width * k), h = Math.round(height * k)
     // a slow or a broken chip is spared that
-    const full = this.ease || !this.level.samples || guard.safe ? k : Math.max(k, Math.min(dpr, 3)), sw = Math.round(width * full), sh = Math.round(height * full)
+    const full = this.ease > 1 || !this.level.samples || guard.safe ? k : Math.max(k, Math.min(dpr, 3)), sw = Math.round(width * full), sh = Math.round(height * full)
     if (sw !== this.screen.width || sh !== this.screen.height) { this.screen = { width: sw, height: sh }; this.renderer?.setSize(sw, sh, false) }
     if (w === this.width && h === this.height && this.light) return
     this.width = w; this.height = h
@@ -258,9 +265,15 @@ export class GameView implements View {
 
   draw(state: FrameState, dt: number): void {
     if (this.gone) return
+    dt += this.owed; this.owed = 0
+    // what has happened (a hit) is told only once: then the picture is drawn in any case
+    if (!this.still && !state.events.length && this.pace.full(this.renderer.getContext() as WebGL2RenderingContext)) { this.owed = dt; return }
     if (!this.effects.volumes.ready && !this.builder.hurry) this.effects.volumes.prepare()
-    if (!this.still && !this.fixed && this.pace.step()) this.fitPicture()
-    if (this.pace.tired) { this.pace.tired = false; if (this.ease < 2) { this.ease++; this.shadow.setSize(this.level.shadow); this.fitPicture(); this.make() } }
+    if (!this.still && !this.fixed) {
+      // while the city loads the phone needs its memory for that: all the dots come when it is there, while the still picture stands in front
+      if (!this.awake && this.complete) { this.awake = true; this.pace.wake(); this.fitPicture() } else if (this.pace.step()) this.fitPicture()
+    }
+    if (this.pace.tired) { this.pace.tired = false; if (this.ease < (this.phone ? 3 : 2)) { this.ease++; this.shadow.setSize(this.level.shadow); this.fitPicture(); this.make(); this.pace.rest() } }
     // the other camera comes as soon as its shaders are there: usually they have been ready for long
     const r = this.renderer, thermal = state.camera.mode !== 'day' && this.builder.ready(true)
     this.builder.change(thermal)
@@ -272,6 +285,7 @@ export class GameView implements View {
     const measured = this.builder.has('probe'), now = `${thermal} ${this.sky.now} ${measured}`, { position: [x, y, z], fov } = state.camera, { was } = this
     const fresh = now !== this.last || Math.hypot(x - was.x, y - was.y, z - was.z) > 60 || Math.abs(Math.log(fov / was.w)) > 0.5
     this.last = now; was.set(x, y, z, fov)
+    if (fresh) this.pace.rest()
     r.info.reset(); this.drawn?.clear()
     this.aim(state)
     shared.sfClouds.value.y = -state.time * 6.5; shared.sfClouds.value.z = -state.time * 2.6
@@ -313,7 +327,7 @@ export class GameView implements View {
     this.day.towards(this.camera)
     if (thermal) this.thermal.draw(r, picture, null, state.camera.mode === 'bhot', dt, this.frame, settle, this.effects.blind, state.time, shimmer, hold)
     else this.day.draw(r, picture, null, this.sky.white, this.sky.hour, dt, state.time + this.frame * 0.013, settle, shimmer, hold, measured)
-    if (!this.still) this.pace.measure(r.getContext() as WebGL2RenderingContext)
+    if (!this.still) this.pace.handed(r.getContext() as WebGL2RenderingContext)
     if (this.drawn) this.suspicious = this.ask('some step of a picture')
     if (this.drawn && this.phone && r.info.render.triangles > 900_000) console.warn(`a picture of ${r.info.render.triangles} triangles in ${r.info.render.calls} calls: ${[...this.drawn].sort((a, b) => b[1] - a[1]).slice(0, 7).map(([k, n]) => `${k} ${Math.round(n / 1000)}k`).join(', ')}`)
   }
@@ -336,10 +350,10 @@ export class GameView implements View {
   /** for tests: what the builder is doing */
   get building(): { waking: number; built: number; left: string[]; took: number; air: number[]; log: string[] } { const { built, left, took, air, log } = this.builder; return { waking: this.waking, built, left, took: Math.round(took), air, log } }
 
-  /** milliseconds of the chip for one picture */
-  get cost(): number | null { return this.pace.cost }
+  /** pictures a second that the page wants now: the size of the picture follows from whether they come in time */
+  set rate(wanted: number) { this.pace.rate = wanted }
 
-  /** how many steps simpler the picture has become because this machine is too slow, 0 to 2 */
+  /** how many steps simpler the picture has become because this machine is too slow, 0 to 3 */
   get eased(): number { return this.ease }
 
   stats(): { drawCalls: number; triangles: number; width: number; height: number; quality: Quality } {
