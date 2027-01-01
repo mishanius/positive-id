@@ -6,7 +6,7 @@
  * light, and everything varies by a fifth over 2, 8 and 32 metres. Less than that looks like a carpet.
  */
 import * as THREE from 'three'
-import { BELT, DECAL, DRY, DUNES, LAWN, LAYER, SQUARE } from './layers.ts'
+import { BELT, DECAL, DRY, DUNES, GREY, LAWN, LAYER, SQUARE } from './layers.ts'
 import { HASH } from './rand.ts'
 import { TEXTURES } from './textures.ts'
 
@@ -49,10 +49,12 @@ Near cNearest(int set, vec2 p) {
   }
   return best;
 }
-/* soft ground near by, grass near by, crown of a tree above, house near by (each 0..1) */
+/* soft ground near by, grass near by, crown of a tree above, house near by (each 0..1); and how much of the soft ground is sand of the dunes */
+float cDunes;
 vec4 cAround(vec2 p) {
-  vec2 t = (p - cMap.xy) * cMap.z; if (min(t.x, t.y) > 0. && max(t.x, t.y) < 1.) return texture(cZone, t);
-  t = p / ${2 * BELT}. + .5; return min(t.x, t.y) < 0. || max(t.x, t.y) > 1. ? vec4(0.) : texture(cBelt, t);
+  vec2 t = (p - cMap.xy) * cMap.z, u = p / ${2 * BELT}. + .5; vec4 v = vec4(0.);
+  if (min(t.x, t.y) > 0. && max(t.x, t.y) < 1.) v = texture(cZone, t); else if (min(u.x, u.y) > 0. && max(u.x, u.y) < 1.) v = texture(cBelt, u);
+  cDunes = smoothstep(.72, .94, v.r); v.r = min(v.r * 1.5, 1.); return v;
 }
 
 /* small things that lie about, at most one in a cell and only in this share of the cells (0..1); r: numbers of the one that was hit */
@@ -146,11 +148,11 @@ void cPavers(inout Surface s, vec2 p, int layer, int kind) {
   vec2 q; float border = 9.;
   if (k.d < 7.5) { q = vec2(k.along, k.across); border = k.d; }
   else { Near w = cNearest(2, p); if (w.d < 4.8) q = vec2(w.along, w.across); else { float t = rnd.w * 3.1416; q = mat2(cos(t), -sin(t), sin(t), cos(t)) * p; } }
-  int style = yard ? (rnd.x < .34 ? 8 : rnd.x < .52 ? 9 : rnd.x < .68 ? 6 : rnd.x < .80 ? 3 : rnd.x < .92 ? 4 : 5) : layer == G_PLAZA ? 5 + int(rnd.x * 1.99) : layer == G_PATH ? (rnd.x < .6 ? 7 : 1) : rnd.x < .38 ? 0 : rnd.x < .58 ? 1 : rnd.x < .72 ? 2 : rnd.x < .88 ? 3 : 4;
+  int style = yard ? (rnd.x < .34 ? 8 : rnd.x < .52 ? 9 : rnd.x < .68 ? 6 : rnd.x < .80 ? 3 : rnd.x < .92 ? 4 : 5) : layer == G_PLAZA ? 5 + int(rnd.x * 1.99) : layer == G_PATH ? (rnd.x < .6 ? 7 : 1) : kind == ${GREY} ? (rnd.x < .6 ? 0 : 3) : rnd.x < .76 ? 2 : rnd.x < .86 ? 0 : rnd.x < .93 ? 1 : 4;
   vec2 size = vec2(.2, .1); int bond = 0; vec3 col = vec3(.27, .25, .21); float mixed = .16;
   if (style == 0) { bond = rnd.y < .4 ? 1 : 0; if (border < .52) { col = vec3(.28, .13, .09); bond = 0; } }
   else if (style == 1) { col = vec3(.42, .35, .25); mixed = .2; bond = rnd.y < .5 ? 1 : 0; if (border < .52) col = vec3(.22, .205, .175); }
-  else if (style == 2) { col = vec3(.28, .135, .092); bond = rnd.y < .6 ? 1 : 0; if (border < .52) { col = vec3(.29, .27, .23); bond = 0; } }
+  else if (style == 2) { col = vec3(.285, .196, .148); mixed = .22; bond = rnd.y < .6 ? 1 : 0; if (border < .52) { col = vec3(.29, .27, .23); bond = 0; } }
   else if (style == 3) { size = vec2(.4); bond = 2; col = vec3(.32, .295, .245); mixed = .11; }
   else if (style == 4) { size = vec2(.2); bond = 2; col = vec3(.29, .27, .23); }
   else if (style == 5) { size = vec2(.6, .3); bond = 0; col = vec3(.445, .405, .325); mixed = .1; }
@@ -165,6 +167,8 @@ void cPavers(inout Surface s, vec2 p, int layer, int kind) {
     vec3 st = cStone(q, bond, size); float r = sfHash(st.xy + rnd.x * 50.), r2 = sfHash(st.yx + 19.7);
     col *= 1. + (r - .5) * 2. * mixed * whole;
     if (style == 1) col = mix(col, vec3(.33, .3, .26), step(.72, r2) * .8 * whole);
+    // red-brown stones come in lots: some redder, some nearly grey
+    if (style == 2 && border >= .52) col = mix(col, r2 < .5 ? vec3(.30, .165, .112) : vec3(.27, .225, .185), (.25 + .5 * abs(r2 - .5) * 2.) * whole);
     if (style == 4) col = mix(col, vec3(.2, .195, .19), step(.5, fract((floor(st.x) + floor(st.y / 3.)) * .5)) * .75 * whole);
     // here and there one stone has been replaced
     col *= 1. + (.34 * step(.985, r2) - .30 * step(r2, .012)) * whole;
@@ -190,11 +194,11 @@ void cPavers(inout Surface s, vec2 p, int layer, int kind) {
 
 /*
  * Open land is never just brown: people cross it, cars park on it, some of it is ploughed against fire, some overgrown. Plots of 30 to 70 m that melt
- * into each other, a path between some of them, bushes with their shade. Where the survey has not looked, double tracks of tyres wind over everything;
- * elsewhere the real ones lie on it as marks. open: 0 in a yard .. 1 far from houses. bush: how much of the pixel is a bush, for temperature.
+ * into each other, a path between some of them. Where the survey has not looked, double tracks of tyres wind over everything; elsewhere the real ones
+ * lie on it as marks. open: 0 in a yard .. 1 far from houses.
  */
-void cLand(inout vec3 col, inout float weed, vec2 p, float open, out float bush) {
-  bush = 0.; if (open <= 0.) return;
+void cLand(inout vec3 col, inout float weed, vec2 p, float open) {
+  if (open <= 0.) return;
   vec4 b = cN(p, 37.), c = cN(p, 13.); float edge; vec4 r = cPlot(p, 52., .55 * (b.rg - .5), edge);
   // each plot has its own tone and its own use; a field has no edge as sharp as a line on the map
   float inner = open * smoothstep(0., 17., edge + 9. * (c.r - .5));
@@ -208,19 +212,14 @@ void cLand(inout vec3 col, inout float weed, vec2 p, float open, out float bush)
     float ruts = max(1. - smoothstep(.16, .34 + sfPixel, abs(d - .78)), .35 * (1. - smoothstep(.6, 1.6, d))) * smoothstep(.30, .5, b.b); path = max(path, ruts * open * .8);
   }
   col = mix(col, vec3(.385, .315, .215) * (.86 + .28 * c.r), path * .75); weed *= 1. - path;
-  // bushes and their shade, thick where nobody goes
-  float many = inner * smoothstep(.38, .78, b.r * .5 + c.g * .3 + r.y * .2) * .26 * (1. - path); vec4 q;
-  float shade = cSpeck(p + vec2(-.35, .45), 3.1, many, .62, q); bush = cSpeck(p, 3.1, many, .60, q); { vec4 o; float small = cSpeck(p, 1.5, many * .8, .30, o); if (small > bush) { bush = small; q = o; } }
-  col = mix(col, col * .45, shade * (1. - bush)); col = mix(col, mix(vec3(.066, .078, .034), vec3(.140, .130, .068), q.y) * (.7 + .6 * cN(p, 3.).r), bush);
-}
-/* a weed that has dried where it stood: thin stalks to all sides, a car long at most */
-float cStar(vec2 p, float cell, float many) {
-  vec2 k = floor(p / cell); vec4 r = cParts(cHash(uint(int(k.x) + 60000), uint(int(k.y) + 60000))); if (r.x > many) return 0.;
-  vec2 f = p - (k + .3 + .4 * r.yz) * cell; float R = cell * (.12 + .20 * r.w), d = length(f) / R; if (d > 1.) return 0.;
-  float t = atan(f.y, f.x), stalks = .5 + .5 * sin(t * floor(7. + 8. * r.y) + 5. * r.z + 2.5 * d);
-  return (1. - smoothstep(.15, 1., d * (1.25 - .35 * stalks))) * (.45 + .55 * stalks);
 }
 
+/* low scrub: a ragged patch one to four metres wide, thin at its edge */
+float cScrub(vec2 p, float many) {
+  vec2 k = floor(p / 9.); vec4 r = cParts(cHash(uint(int(k.x) + 50000), uint(int(k.y) + 50000))); if (r.x > many) return 0.;
+  vec2 f = p - (k + .36 + .28 * r.yz) * 9.; float m = cN(p, 1.9).r;
+  return (1. - smoothstep(.40, 1.10, length(f) / (.6 + 1.5 * r.w * r.w) + 1.2 * (cN(p, 5.3).g - .5) + .6 * (m - .5))) * (.45 + .80 * m);
+}
 void cGrass(inout Surface s, vec2 p, int kind) {
   vec4 rnd = cParts(cHash(cSeed, 5u)), wide = cN(p, 171.), a = cN(p, 83.), b = cN(p, 37.), c = cN(p, 13.), e = cN(p, 5.), z = cAround(p);
   float fine = 1. - smoothstep(.06, .25, sfPixel);
@@ -246,28 +245,22 @@ void cGrass(inout Surface s, vec2 p, int kind) {
     bare = mix(bare, smoothstep(.08, .92, bare * 1.05 + .55 * (g.h - x.h) + .25 * (e.g - .5)), fine);
     cGrain(s, x, .9 * fine * (1. - bare)); cGrain(s, g, .8 * fine * bare); s.ao = mix(1., x.ao, .6 * fine);
   }
-  float bush = 0.;
-  if (!lawn) { float none = 0.; cLand(col, none, p, 1. - smoothstep(.02, .25, z.a), bush); bare *= 1. - bush; }
-  col = mix(col, earth, bare);
+  float scrub = 0.;
+  if (!lawn) { float none = 0., open = 1. - smoothstep(.02, .25, z.a); cLand(col, none, p, open); scrub = min(cScrub(p, .60 * open * smoothstep(.25, .6, a.g * .5 + b.r * .5)), 1.); }
+  col = mix(mix(col, earth, bare * (1. - scrub)), vec3(.082, .092, .044) * (.6 + .8 * e.r), scrub * .7);
   // fallen leaves
   col = mix(col, vec3(.15, .11, .06), smoothstep(.72, .80, e.a * .6 + z.b * .35) * .5 * fine);
   Near w = cNearest(2, p); col *= 1. - .3 * exp(-w.d * 1.6);
   s.albedo = col; s.roughness = 1.; s.sunWarm = mix(3.4, 9., max(bare, dry * .45)); s.heat = mix(-1.2, 0., bare);
 }
 
-/* low scrub: a ragged patch one to four metres wide, thin at its edge */
-float cScrub(vec2 p, float many) {
-  vec2 k = floor(p / 9.); vec4 r = cParts(cHash(uint(int(k.x) + 50000), uint(int(k.y) + 50000))); if (r.x > many) return 0.;
-  vec2 f = p - (k + .36 + .28 * r.yz) * 9.; float m = cN(p, 1.9).r;
-  return (1. - smoothstep(.40, 1.10, length(f) / (.6 + 1.5 * r.w * r.w) + 1.2 * (cN(p, 5.3).g - .5) + .6 * (m - .5))) * (.45 + .80 * m);
-}
 /* prints of feet: small dents that come in crowds */
 float cPrints(vec2 p, float many, out vec2 tilt) {
   float hole = 0.; tilt = vec2(0.);
   for (int o = 0; o < 2; o++) {
     vec2 g = p / .42 + float(o) * vec2(.37, .71), k = floor(g); vec4 r = vec4(sfHash(k), sfHash(k + 31.7), sfHash(k + 7.3), sfHash(k + 99.1));
     if (r.x > many) continue;
-    float t = r.y * 6.2832; vec2 f = (g - k - .5 - (r.zw - .5) * .35) * .42; f = mat2(cos(t), -sin(t), sin(t), cos(t)) * f;
+    float t = r.y * 6.2832; vec2 f = (g - k - .5 - (r.zw - .5) * .66) * .42; f = mat2(cos(t), -sin(t), sin(t), cos(t)) * f;
     float d = length(f / vec2(.055, .13)), h = 1. - smoothstep(.55, 1.05, d); hole = max(hole, h);
     tilt += normalize(f + 1e-4) * smoothstep(.5, .85, d) * (1. - smoothstep(.95, 1.25, d));
   }
@@ -278,39 +271,40 @@ float cPrints(vec2 p, float many, out vec2 tilt) {
  * Bare earth, and the dunes behind the beach: paler, calmer, with dark scrub. How many spots of which size lie on a hectare is counted in the real place.
  * Nothing here depends on the number of the piece: tracks lie on it, and what they leave free has to come out in the same colour.
  */
-void cSoil(inout Surface s, vec2 p, bool dunes) {
+void cSoil(inout Surface s, vec2 p) {
   vec4 wide = cN(p, 193.), a = cN(p, 71.), b = cN(p, 23.), c = cN(p, 9.7), e = cN(p, 3.1), z = cAround(p), r;
-  float fine = 1. - smoothstep(.06, .25, sfPixel), open = dunes ? 1. : 1. - smoothstep(.02, .25, z.a);
+  float fine = 1. - smoothstep(.06, .25, sfPixel), dunes = smoothstep(.2, .8, cDunes + .7 * (c.g - .5) + .5 * (b.r - .5)), open = max(dunes, 1. - smoothstep(.02, .25, z.a));
   // sand under a thin crust; where feet and wheels go it is lighter, where water stood it is darker
   float t = smoothstep(.22, .78, wide.r * .40 + a.r * .36 + b.g * .24), spots = (.50 + .56 * b.r + .44 * c.g) * (.92 + .16 * e.r);
-  vec3 col = dunes ? mix(vec3(.365, .315, .240), vec3(.510, .456, .366), t) * mix(1., spots, .62) : mix(vec3(.285, .205, .134), vec3(.625, .468, .328), t) * spots;
+  vec3 col = mix(mix(vec3(.285, .205, .134), vec3(.625, .468, .328), t), mix(vec3(.365, .315, .240), vec3(.510, .456, .366), t), dunes) * mix(1., spots, 1. - .38 * dunes);
   float trodden = smoothstep(.52, .72, cNoise(vec2(p.x * .6 + p.y * .8, p.y * .6 - p.x * .8) / vec2(9., 60.)).r) * smoothstep(.4, .7, a.g);
-  col = mix(col, (dunes ? vec3(.525, .470, .375) : vec3(.53, .435, .312)) * (.84 + .32 * c.r), trodden * .55);
-  // dry weeds: never a clear border, only more or fewer tufts, and single ones that have spread like a star
+  col = mix(col, mix(vec3(.53, .435, .312), vec3(.525, .470, .375), dunes) * (.84 + .32 * c.r), trodden * .55);
+  // dry weeds: never a clear border, only more or fewer tufts
   float weed = smoothstep(.2, .95, wide.g * .35 + a.g * .3 + b.g * .27 + c.r * .08) * .62;
-  weed = max(weed, .8 * smoothstep(.35, .85, z.g + .6 * (c.g - .5) + .3 * (b.r - .5))); if (dunes) weed *= .72;
+  weed = max(weed, .8 * smoothstep(.35, .85, z.g + .6 * (c.g - .5) + .3 * (b.r - .5))) * (1. - .28 * dunes);
   vec3 herb = mix(vec3(.205, .185, .115), vec3(.120, .128, .066), smoothstep(.3, .8, b.b));
-  float tufts = smoothstep(.42, .66, c.r * .72 + e.r * .28 + .9 * (weed - .42)), star = cStar(p + 1.7 * (c.rg - .5), 7.7, .55 * open * smoothstep(.25, .6, b.g * .5 + a.r * .5));
-  weed = mix(weed, tufts * .72, .75);
+  weed = mix(weed, smoothstep(.42, .66, c.r * .72 + e.r * .28 + .9 * (weed - .42)) * .72, .75);
   if (fine > 0.) {
     Tex x = cTex(L_SOIL, p), g = cTex(L_GRASS_DRY, p); col *= mix(vec3(1.), x.c, fine); herb *= mix(vec3(1.), g.c, fine);
     weed = mix(weed, smoothstep(.12, .92, weed * 1.05 + .55 * (g.h - x.h)) * .85, fine);
     cGrain(s, x, fine * (1. - weed)); cGrain(s, g, fine * weed);
-    if (dunes && sfPixel < .1) { vec2 tilt; float near = 1. - smoothstep(.04, .1, sfPixel), hole = cPrints(p, .5, tilt) * (1. - weed); s.normal += vec3(tilt.x, 0., tilt.y) * .5 * near; col *= 1. - .16 * hole * near; }
+    if (dunes > .3 && sfPixel < .1) { vec2 tilt; float near = 1. - smoothstep(.04, .1, sfPixel), hole = cPrints(p, .06 + .30 * smoothstep(.45, .7, b.b), tilt) * (1. - weed) * dunes; s.normal += vec3(tilt.x, 0., tilt.y) * .5 * near; col *= 1. - .11 * hole * near; }
   }
   // stones and rubble
-  { float k = cSpeck(p, 1.3, (dunes ? .03 : .05) + .16 * smoothstep(.5, .8, b.g), .075, r); col = mix(col, r.y < .6 ? vec3(.55, .52, .45) : r.y < .85 ? vec3(.30, .27, .22) : vec3(.36, .19, .13), k * .75 * (1. - smoothstep(.10, .3, sfPixel))); }
+  { float k = cSpeck(p, 1.3, .05 - .02 * dunes + .16 * smoothstep(.5, .8, b.g), .075, r); col = mix(col, r.y < .6 ? vec3(.55, .52, .45) : r.y < .85 ? vec3(.30, .27, .22) : vec3(.36, .19, .13), k * .75 * (1. - smoothstep(.10, .3, sfPixel))); }
   // pale sand that the wind has laid down in patches
-  float blown = smoothstep(.54, .66, cN(p + 17., 41.).r * .6 + b.g * .4) * open; col *= 1. + (dunes ? .24 : .14) * blown;
+  col *= 1. + (.14 + .10 * dunes) * smoothstep(.54, .66, cN(p + 17., 41.).r * .6 + b.g * .4) * open;
   // hardly higher than a step, but the land rolls: whatever looks to the south, where the light always comes from, is brighter
-  col *= 1. + (dunes ? 2.3 : 1.3) * open * (cN(p, 113.).g - cN(p - vec2(.5, 1.9), 113.).g);
-  float bush; cLand(col, weed, p, open, bush);
-  float scrub = max(star * .8, cScrub(p + .8 * (c.rg - .5), (dunes ? .52 : .34) * open * smoothstep(.2, .55, a.g * .5 + b.r * .5)));
-  col = mix(col, herb, weed * (1. - bush)); col = mix(col, vec3(.125, .112, .066), min(scrub, 1.) * .80 * (1. - bush)); weed = max(weed, scrub);
+  col *= 1. + (1.3 + dunes) * open * (cN(p, 113.).g - cN(p - vec2(.5, 1.9), 113.).g);
+  cLand(col, weed, p, open);
+  // from near by: the lumps that feet and wheels have left
+  if (sfPixel < .12) col *= 1. + 1.5 * (1. - smoothstep(.05, .12, sfPixel)) * (cN(p, 7.3).g - cN(p - vec2(.06, .2), 7.3).g);
+  float scrub = cScrub(p + .8 * (c.rg - .5), (.50 + .16 * dunes) * open * smoothstep(.2, .55, a.g * .5 + b.r * .5));
+  col = mix(mix(col, herb, weed), vec3(.125, .112, .066) * mix(1., .4 + 1.2 * e.r, fine), min(scrub, 1.) * .80); weed = clamp(max(weed, scrub), 0., 1.);
   // dead leaves under trees
   col = mix(col, vec3(.13, .098, .06) * (.7 + .6 * c.a), smoothstep(.3, .9, z.b + .5 * (c.g - .5)) * .7);
   Near w = cNearest(2, p); col *= 1. - .3 * exp(-w.d * 1.4);
-  s.albedo = col; s.roughness = .97; s.sunWarm = mix(mix(dunes ? 12. : 10., 5., weed), 2.6, bush); s.heat = -1. * bush;
+  s.albedo = col; s.roughness = .97; s.sunWarm = mix(10. + 2. * dunes, 4.5, weed);
 }
 
 /* the beach is pale and as even as a floor; only the last steps before the water are wet */
@@ -371,9 +365,9 @@ void cKerb(inout Surface s, vec2 uv, int kind) {
   if (kind > 0) {
     float odd = mod(stone, 2.), f = fract(uv.x), e = px * .7 + .004, side = odd > .5 ? smoothstep(0., e, min(f, 1. - f)) : 1. - smoothstep(0., e, min(f, 1. - f));
     // painted by hand, over and over; it wears off on the edge first
-    vec3 first = kind == 1 ? vec3(.34, .062, .045) : vec3(.050, .125, .30), paint = mix(vec3(.60, .59, .54), first, clamp(odd > .5 ? .5 + .5 * side : .5 * (1. - side), 0., 1.));
+    vec3 first = kind == 1 ? vec3(.30, .078, .058) : kind == 2 ? vec3(.062, .125, .26) : vec3(.045), paint = mix(vec3(.60, .59, .54), first, clamp(odd > .5 ? .5 + .5 * side : .5 * (1. - side), 0., 1.));
     float edge = 1. - smoothstep(.0, .03, abs(abs(uv.y) - .07)), worn = smoothstep(.62, .92, n.g * .5 + m.a * .35 + edge * .26 + .2 * (r - .5));
-    col = mix(paint * (.84 + .28 * n.r), grey, .16 + worn * .66);
+    col = mix(paint * (.84 + .28 * n.r), grey, min(.18 + worn * .62 + .5 * smoothstep(.42, .70, cN(vWorld.xz, 151.).g), .96));
   }
   float joint = 1. - smoothstep(.004, .008 + px, min(fract(uv.x), 1. - fract(uv.x))); col *= 1. - .45 * joint * (1. - smoothstep(.02, .06, px));
   if (abs(uv.y) > .08) col *= mix(1., .62, smoothstep(.3, .75, n.g) * .8) * mix(.72, 1., smoothstep(.23, .12, abs(uv.y)));
@@ -398,6 +392,11 @@ float cMask(int kind, vec2 q, vec2 size, vec2 p) {
   }
   vec4 r = cMarkDice(size), n = cN(p + r.xy * 3.7, 3.7), m = cN(p, .83);
   if (kind == D_OIL) return 1. - smoothstep(.35, .95, length(q / size) + .55 * (n.g - .5) + .25 * (m.r - .5));
+  // a crack, poured full of tar on a street
+  if (kind == D_CRACK) {
+    float mid = (cNoise(vec2(p.x + p.y, p.x - p.y) / 7. + r.zw).r - .5) * .42 * (1. - pow(abs(q.x) / size.x, 6.)), w = .022 + .02 * n.g;
+    return (1. - smoothstep(w - px * .5, w + px * .5 + .004, abs(q.y - mid))) * smoothstep(size.x, size.x - .3, abs(q.x));
+  }
   // a short cut that many feet have made
   if (kind == D_TRAIL) return (1. - smoothstep(.35, 1.05, abs(q.y - (cNoise(vec2(q.x / 47. + r.x, r.y)).r - .5) * 1.1) / (size.y * .62) + .7 * (n.g - .5) + .35 * (m.a - .5))) * smoothstep(size.x, size.x - 1.2, abs(q.x)) * (.7 + .3 * r.z);
   return cInside(q, size, px);
@@ -420,7 +419,8 @@ void cDecal(inout Surface s, int kind, int layer, vec2 q, vec2 size, vec2 p, flo
   } else if (kind == D_MANHOLE) {
     float d = length(q), lid = 1. - smoothstep(.31 - px * .5, .31 + px * .5, d), ring = (1. - smoothstep(.355 - px * .5, .355 + px * .5, d)) - lid;
     float square = cInside(q, vec2(.52, .5), px + .02);
-    s.albedo = mix(s.albedo, vec3(.085, .083, .078) * (.9 + .2 * n.r), square * .75);
+    // set in new asphalt on a street, in a slab of concrete elsewhere
+    s.albedo = mix(s.albedo, (layer == G_ASPHALT || layer == G_PARKING ? vec3(.085, .083, .078) : vec3(.36, .345, .30)) * (.9 + .2 * n.r), square * .75);
     float knobs = step(.5, fract((q.x + q.y) / .056)) * step(.5, fract((q.x - q.y) / .056));
     vec3 iron = vec3(.105, .088, .07) * (.8 + .5 * mix(knobs, .25, smoothstep(.01, .03, px))) * (.8 + .4 * n.g);
     s.albedo = mix(s.albedo, iron, lid); s.albedo = mix(s.albedo, vec3(.05), ring); s.roughness = mix(s.roughness, .5, lid); s.metal = .3 * lid; s.heat += 2.6 * lid; s.sunWarm = mix(s.sunWarm, 17., lid);
@@ -439,13 +439,10 @@ void cDecal(inout Surface s, int kind, int layer, vec2 q, vec2 size, vec2 p, flo
     float in_ = cInside(q, size, px), bars = step(.42, fract(q.x / .055)), k = 1. - smoothstep(.015, .035, px);
     s.albedo = mix(s.albedo, mix(vec3(.07), mix(vec3(.012), vec3(.12, .11, .1), bars), k), in_ * .9); s.roughness = mix(s.roughness, .5, in_); s.heat += 1.5 * in_;
   } else if (kind == D_CRACK) {
-    // a crack poured full of tar
-    float mid = (cNoise(vec2(p.x + p.y, p.x - p.y) / 7. + r.zw).r - .5) * .42 * (1. - pow(abs(q.x) / size.x, 6.)), w = .022 + .02 * n.g;
-    float in_ = (1. - smoothstep(w - px * .5, w + px * .5 + .004, abs(q.y - mid))) * smoothstep(size.x, size.x - .3, abs(q.x));
-    s.albedo = mix(s.albedo, vec3(.032, .031, .03), in_ * .9); s.roughness = mix(s.roughness, .42, in_); s.sunWarm += 2. * in_;
+    bool tar = layer == G_ASPHALT || layer == G_PARKING; s.albedo = mix(s.albedo, tar ? vec3(.032, .031, .03) : s.albedo * .34, mask * .9); if (tar) { s.roughness = mix(s.roughness, .42, mask); s.sunWarm += 2. * mask; }
   } else if (kind == D_KERB) {
-    // as in the centre: red and white at junctions, blue and white where one pays for parking, bare stone elsewhere; by chance for a stretch of street
-    float where_ = cNoise(p / 700.).g; Surface k = s; cKerb(k, vec2(q.x + size.x + r.x * 9., q.y), where_ < .44 ? 0 : where_ < .55 ? 1 : 2); float in_ = cInside(q, size, px);
+    // as in the centre: red and white along the larger streets, bare stone elsewhere; by chance for a stretch of street
+    float where_ = cNoise(p / 700.).g; Surface k = s; cKerb(k, vec2(q.x + size.x + r.x * 9., q.y), where_ < .5 ? 0 : 1); float in_ = cInside(q, size, px);
     s.albedo = mix(s.albedo, k.albedo, in_); s.sunWarm = mix(s.sunWarm, 10., in_);
   } else if (kind == D_TRAIL) {
     vec3 earth = vec3(.33, .262, .168) * (.86 + .26 * n.r); if (px < .06) { Tex x = cTex(L_SOIL, p); earth *= mix(vec3(1.), x.c, .7); cGrain(s, x, .5 * mask); }
@@ -476,7 +473,7 @@ const SURFACE = /* glsl */ `
     if (layer == G_PARKING && cParts(cHash(cSeed, 2u)).x < .3) cPavers(s, p, layer, 0); else cAsphalt(s, p, layer == G_PARKING);
   } else if (layer == G_PAVEMENT || layer == G_PLAZA || layer == G_PATH) cPavers(s, p, layer, kind);
   else if (layer == G_GRASS) cGrass(s, p, kind > 0 && kind < 16 ? ${DRY} : kind);
-  else if (layer == G_SOIL || layer == G_SAND && (kind == ${DUNES} || kind == D_TRACK)) cSoil(s, p, layer == G_SAND);
+  else if (layer == G_SOIL || layer == G_SAND && (kind == ${DUNES} || kind == D_TRACK)) cSoil(s, p);
   else if (layer == G_SAND) cSand(s, p);
   else if (layer == G_COURT || layer == G_PLAYGROUND) cPlay(s, p, layer == G_COURT);
   else { s.albedo = vec3(.06, .05, .038); s.sunWarm = 4.; }

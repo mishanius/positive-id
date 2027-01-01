@@ -12,6 +12,7 @@ from shapely.geometry import LineString, Point
 
 import survey
 from geo import SQUARE, areas, heading, lines, points, polygons, seed_of, tangent, union
+from places import READY
 
 SPECIES = ['date_palm', 'washington_palm', 'ficus', 'broadleaf', 'cypress', 'olive', 'bush', 'hedge', 'eucalyptus', 'sycamore', 'pine', 'bougainvillea']
 SPACE = {'date_palm': 6.0, 'washington_palm': 4.5, 'ficus': 6.0, 'broadleaf': 5.5, 'cypress': 2.6, 'olive': 4.6, 'bush': 1.5, 'hedge': 1.6,
@@ -68,7 +69,7 @@ class Things:
         self.doors = shapely.multipoints([(d[0], d[1]) for d in walks.doors])
         self.hard = union([layout.market, layout.court, layout.skate, layout.playground, layout.track, layout.seats, layout.refuges.buffer(0.4), layout.water.buffer(6), layout.lake.buffer(0.8)])
         self.lawn = union([layout.park, layout.garden, layout.islands]).difference(union([self.low, layout.walls, self.hard]))
-        for s in (self.low, self.street, self.paths, self.doors, self.hard, layout.walls, layout.pavement, layout.islands, layout.plaza,
+        for s in (self.low, self.street, layout.beds, self.paths, self.doors, self.hard, layout.walls, layout.pavement, layout.islands, layout.plaza,
                   layout.path, self.lawn, layout.beach, layout.promenade, layout.park):
             shapely.prepare(s)
         self.tally, self.phase = collections.Counter(), ''
@@ -98,26 +99,20 @@ class Things:
         self.phase = 'islands'
         for isle in polygons(l.islands):
             grows = survey.strip(isle)
-            if l.is_green(isle):
-                if grows not in ('trees', 'few'):
+            if l.is_green(isle) or survey.roundabout(isle):
+                if grows not in ('trees', 'few', 'lawn'):
                     self.plant_island(isle, 0.5 if grows == 'mixed' else 1.0)
             elif isle.area > 40:
                 c = isle.representative_point()
                 self.tree(c.x, c.y, 'washington_palm', 1.05, 0.7, 1.2)
         self.phase = 'promenade'
-        # ---- the walk by the sea: groups of fan palms in its beds
-        for bed in polygons(l.beds):
-            c, line = bed.centroid, max(lines(bed.minimum_rotated_rectangle.exterior), key=lambda q: q.length)
-            ring = list(line.coords)
-            i = max(range(4), key=lambda k: math.dist(ring[k], ring[k + 1]))
-            d = np.array(ring[i + 1]) - np.array(ring[i])
-            d /= np.hypot(*d)
-            n = 3 + int(3 * seed_of(c.x, c.y, 65))
-            for k in range(n):
-                t, high = (k - (n - 1) / 2) * 9.0 / n, seed_of(c.x + k, c.y, 66)
-                self.tree(c.x + d[0] * t + 0.9 * (high - 0.5), c.y + d[1] * t + 0.9 * (seed_of(c.x, c.y + k, 66) - 0.5), 'washington_palm', 0.42 + 0.3 * high, 0.5, 0.4, 1.5)
-            for t in (-2.2, 2.2):
-                self.tree(c.x + d[0] * t, c.y + d[1] * t, 'bush', 1.0, 0.5, 0.4, 1.2)
+        # ---- by the sea: low fan palms in the lawn and in the beds, and a hedge behind the second path
+        for x, y in survey.sea_palms(l.beds):
+            self.tree(x, y, 'washington_palm', 0.4 + 0.22 * seed_of(x, y, 66), 0.5, 0.4, 1.8)
+        for s in np.arange(1.0, l.coast.hedge.length, 1.72):
+            q, d = l.coast.hedge.interpolate(s), tangent(l.coast.hedge, s)
+            if l.beds.contains(q) and self.tree(q.x, q.y, 'hedge', 0.9 + 0.2 * seed_of(q.x, q.y, 3), 0.75, 0.35, 1.5):
+                self.trees[-1] = (*self.trees[-1][:4], round(heading(*d), 2), 0)
         # ---- rows of palms beside the streets, one every nine to ten metres
         for line, side, full in survey.palm_rows():
             for s in np.arange(3.0, line.length, 9.5):
@@ -172,6 +167,14 @@ class Things:
     def plant_island(self, isle, full=1.0) -> None:
         """The green strips of the boulevards and the middle of the roundabouts. `full`: the share of places where a palm stands."""
         wide, c = 2 * isle.area / isle.length, isle.centroid
+        known = survey.roundabout(isle)
+        if known:
+            r = math.sqrt(isle.area / math.pi)
+            for kind, n, share, size in known[1]:
+                for k in range(n):
+                    a = 2 * math.pi * (k + 0.35 * seed_of(c.x + k, c.y, 74)) / n
+                    self.tree(c.x + r * share * math.cos(a), c.y + r * share * math.sin(a), kind, size * (0.88 + 0.24 * seed_of(k, c.x, 75)), 0.5, 0.4, 1.4 if size < 0.7 else None)
+            return
         if wide < 1.1:
             return
         if isle.area / (isle.convex_hull.area + 1e-6) > 0.9 and isle.length ** 2 / isle.area < 15.5:
@@ -276,16 +279,66 @@ class Things:
             if math.hypot(x - p.x, y - p.y) > 6:
                 x, y, d = p.x, p.y, (0, -1)
             self.prop('street_lamp', x, y, d, 1.2, 0.25, 0.3)
+        # boulevards have their lamps in the green strip, one every 25 m with an arm to each side; none on the pavements beside them
+        self.lamps = Places(44.0)
+        for name, u, v, _ in self.props:
+            if name == 'street_lamp':
+                self.lamps.put(u, v, 31.0)
+        for isle in polygons(l.islands):
+            if not l.is_green(isle) or isle.length ** 2 / isle.area < 45 or isle.length < 60:
+                continue
+            c = np.array(isle.minimum_rotated_rectangle.exterior.coords)
+            u, v = c[1] - c[0], c[2] - c[1]
+            if np.hypot(*u) < np.hypot(*v):
+                u, v = v, u
+            long, u = np.hypot(*u), u / np.hypot(*u)
+            for s in np.arange(10.0, long - 6, 25.0):
+                cut = lines(LineString([c[:4].mean(0) + u * (s - long / 2) + np.array([-u[1], u[0]]) * k for k in (-60, 60)]).intersection(isle))
+                if cut and max(q.length for q in cut) > 1.6:
+                    q = max(cut, key=lambda q: q.length).interpolate(0.5, normalized=True)
+                    if FRAME.contains(q) and self.prop('street_lamp', q.x, q.y, (-u[1], u[0]), 1.2, 0.5, 0.3):
+                        self.props.append(('street_lamp', *self.props[-1][1:3], round(heading(u[1], -u[0]), 3)))
+                        self.lamps.put(q.x, q.y, 48.0)
+        roads = [r for r in l.net.roads if r.rank >= 2]
+        nearest = shapely.STRtree([r.line for r in roads])
+
+        def lit(p: Point) -> bool:
+            """Lamps stand on one side of a street, beside one half of a wide street on the outer one."""
+            r = roads[nearest.nearest(p)]
+            s = r.line.project(p)
+            q, d = r.line.interpolate(s), tangent(r.line, s)
+            left = d[0] * (p.y - q.y) - d[1] * (p.x - q.x) > 0
+            return left == (not r.oneway and seed_of(sum(map(ord, r.name)) or r.id % 9973, 3, 69) < 0.5)
         for i, (x, y, d, s) in enumerate(kerb_points(self.street, 2.0, 0.6)):
             p = Point(x, y)
-            if l.pavement.contains(p) and not l.islands.contains(p):
+            if l.pavement.contains(p) and not l.islands.contains(p) and lit(p):
                 self.lamp(x, y, d, 31.0)
+        self.railings()
+        # by the sea: poles with two flood heads in the lawn, slim ones on the walk
+        for s in np.arange(3.0, l.coast.south.length, 24.0):
+            q, d = l.coast.south.offset_curve(11.0).interpolate(s), tangent(l.coast.south, s)
+            if self.prop('street_lamp', q.x, q.y, (-d[1], d[0]), 1.2, 0.25, 0.3):
+                self.props.append(('street_lamp', *self.props[-1][1:3], round(heading(d[1], -d[0]), 3)))
+                self.lamps.put(q.x, q.y, 24.0)
+        for s in np.arange(8.0, l.coast.far.length, 3.0):
+            q, d = l.coast.far.interpolate(s), tangent(l.coast.far, s)
+            self.lamp(q.x + d[1] * 3.2, q.y - d[0] * 3.2, (d[1], -d[0]), 30.0)
         for f in l.foot:
             if f.shape.intersects(FRAME) and (l.park.intersects(f.shape) or f['highway'] == 'pedestrian'):
                 for s in np.arange(6, f.shape.length, 3.0):
                     q, d = f.shape.interpolate(s), tangent(f.shape, s)
                     off = 3.6 if f['highway'] == 'pedestrian' else 1.7
                     self.lamp(q.x + d[1] * off, q.y - d[0] * off, (-d[1], d[0]), 30.0)
+
+    def railings(self, piece=2.0) -> None:
+        """Railings at the kerb where the survey saw them, in pieces of two metres: a few tubes bent in loops, all others of straight bars."""
+        for line, name in survey.railings():
+            n = max(1, round(line.length / piece))
+            for k in range(n if name in READY else 0):
+                q = line.interpolate((k + 0.5) / n, normalized=True)
+                x, y, d = self.beside_road(q, 0.35)
+                if math.hypot(x - q.x, y - q.y) < 3.5:
+                    self.prop(name, x, y, d, 0.5, 0.2, 0.2)
 
     def furnish(self) -> None:
         l = self.l
@@ -317,25 +370,26 @@ class Things:
                 x, y, d = p.x, p.y, (0, -1)
             for k in range(2):
                 self.prop('recycling_bin', x - d[1] * 1.7 * k, y + d[0] * 1.7 * k, d, 1.5, 0.3, 0.6)
-        for x, y, d, s in kerb_points(self.street, 9.0, 0.95):
+        # big bins on wheels at the kerb in streets of blocks: two to four together, one group every sixty to eighty metres
+        blocks = union([h.p.buffer(24) for h in l.houses if h.near and h.kind in ('slab', 'tower')])
+        shapely.prepare(blocks)
+        groups = Places(80.0)
+        for x, y, d, s in kerb_points(self.street, 3.0, 0.95):
             p = Point(x, y)
-            if l.pavement.contains(p) and not l.islands.contains(p) and seed_of(x, y, 43) < 0.17 and l.garden.distance(p) < 7 and not self.close_crossings(p):
-                for k in range(1 + int(seed_of(x, y, 44) * 2.6)):
-                    self.prop('recycling_bin' if k < 2 else 'litter_bin', x - d[1] * 1.7 * k, y + d[0] * 1.7 * k, d, 1.5, 0.3, 0.4)
+            apart = 58 + 22 * seed_of(x // 50, y // 50, 43)
+            if l.pavement.contains(p) and not l.islands.contains(p) and blocks.contains(p) and groups.free(x, y, apart) and not self.close_crossings(p):
+                n = sum(self.prop('recycling_bin', x - d[1] * 1.7 * k, y + d[0] * 1.7 * k, d, 1.5, 0.3, 0.4) for k in range(2 + int(seed_of(x, y, 44) * 2.99)))
+                if n:
+                    groups.put(x, y, apart)
         # ---- play and shade
         for p in polygons(l.playground.intersection(FRAME)):
             c = p.representative_point()
             rect = p.minimum_rotated_rectangle.exterior.coords
             d = (rect[1][0] - rect[0][0], rect[1][1] - rect[0][1])
             self.props.append(('playground_set', round(c.x, 2), round(c.y, 2), round(heading(*d), 3)))
-            self.props.append(('shade_sail', round(c.x, 2), round(c.y, 2), round(heading(*d), 3)))
             self.places.put(c.x, c.y, 8)
-        for p in polygons(l.school.intersection(FRAME)):
-            for k in range(14):
-                x0, y0, x1, y1 = p.bounds
-                q = Point(x0 + (x1 - x0) * seed_of(x0, k, 51), y0 + (y1 - y0) * seed_of(y0, k, 52))
-                if p.buffer(-5).contains(q) and l.walls.distance(q) > 6 and k % 3 == 0:
-                    self.prop('shade_sail', q.x, q.y, (seed_of(k, x0) - .5, seed_of(k, y0) - .5), 11, 5, 0.0, 5)
+        for x, y, turn in survey.sails():
+            self.props.append(('shade_sail', round(x, 2), round(y, 2), turn))
         # ---- shops: awnings, planters
         for h in l.houses:
             if not h.near or h.kind not in ('commercial', 'kiosk') or not SQUARE.contains(h.centre):
@@ -363,19 +417,11 @@ class Things:
                     x, y = x0 + (x1 - x0) * seed_of(x0 + k, 1, 63), y0 + (y1 - y0) * seed_of(y0, k, 64)
                     if w.shape.contains(Point(x, y)):
                         self.prop('planter', x, y, (seed_of(k, 1) - .5, seed_of(k, 2) - .5), 5.0, 1.0, 0.8, 1.5)
-        # ---- the beach
-        beach = l.beach.intersection(SQUARE)
-        shapely.prepare(beach)
-        dry = beach.difference(l.water.buffer(9)).buffer(-3)
-        x0, y0, x1, y1 = dry.bounds
-        shapely.prepare(dry)
-        for i in range(int((x1 - x0) / 5.2)):
-            for j in range(int((y1 - y0) / 5.2)):
-                x, y = x0 + (i + 0.7 * seed_of(i, j, 71)) * 5.2, y0 + (j + 0.7 * seed_of(i, j, 72)) * 5.2
-                near_water = l.water.distance(Point(x, y))
-                crowd = math.sin(y / 31.0) + 0.6 * math.sin(y / 11.0 + 2)
-                if near_water < 45 and crowd > 0.35 and seed_of(i, j, 73) < 0.55 and dry.contains(Point(x, y)):
-                    self.prop('beach_umbrella', x, y, (1, 0), 3.4, 3.0, 0.9)
+        # ---- what stands on the beach: nobody puts up umbrellas there, but roofs of white cloth
+        for name, x, y, turn in survey.beach():
+            if name in READY:
+                self.props.append((name, x, y, turn))
+                self.places.put(x, y, 5.0)
         # ---- signs and bollards at the crossings
         for c in l.crossings:
             if not FRAME.contains(c.middle):
@@ -410,10 +456,5 @@ class Things:
         apart *= 0.86 + 0.36 * seed_of(x // 70, y // 70, 67)
         if seed_of(x // 34, y // 34, 68) < 0.07:
             return
-        if not hasattr(self, 'lamps'):
-            self.lamps = Places(32.0)
-            for name, u, v, _ in self.props:
-                if name == 'street_lamp':
-                    self.lamps.put(u, v, apart)
         if self.lamps.free(x, y, apart) and self.prop('street_lamp', x, y, d, 1.2, 0.25, 0.3):
             self.lamps.put(x, y, apart)

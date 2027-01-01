@@ -5,21 +5,23 @@ import numpy as np
 import shapely
 from shapely.geometry import LineString, Point, Polygon
 
+import survey
 from geo import CLOSE, points, polygons, seed_of, tangent, union
 
 ALONG, DEEP = 5.6, 2.2       # parallel
 WIDE, LONG = 2.5, 5.0        # in rows
+SLANT = math.sin(math.radians(60)), math.cos(math.radians(60))      # slanted places stand like this to the street
 
 
 class Bay:
-    __slots__ = ('x', 'y', 'dx', 'dy', 'rect', 'street', 'line')
+    __slots__ = ('x', 'y', 'dx', 'dy', 'rect', 'street', 'long', 'share', 'ground')
 
-    def __init__(self, x, y, dx, dy, length, width, street, line=None):
-        """(dx, dy): where the front of the car points."""
-        self.x, self.y, self.dx, self.dy, self.street, self.line = x, y, dx, dy, street, line
+    def __init__(self, x, y, dx, dy, length, width, street, share=None):
+        """(dx, dy): where the front of the car points. `share`: how much of this stretch of street is taken in reality, where somebody has looked."""
+        self.x, self.y, self.dx, self.dy, self.street, self.long, self.share = x, y, dx, dy, street, length, share
         a, s = np.array([dx, dy]) * length / 2, np.array([-dy, dx]) * width / 2
         c = np.array([x, y])
-        self.rect = Polygon([c - a - s, c + a - s, c + a + s, c - a + s])
+        self.rect = self.ground = Polygon([c - a - s, c + a - s, c + a + s, c - a + s])        # where the car stands, and what is cut out of the pavement
 
 
 def by_importance(bays: list[Bay], most: int, near=None) -> list[tuple[int, Bay]]:
@@ -41,8 +43,8 @@ def by_importance(bays: list[Bay], most: int, near=None) -> list[tuple[int, Bay]
         if not b.street:
             return seed_of(b.x, b.y, 13) < 0.12
         f = 1 if (b.dx, b.dy) > (0, 0) else -1
-        k = math.floor((b.x * b.dx + b.y * b.dy) * f / (2 * ALONG))
-        return seed_of(b.x // 40 * 3 + k * 7, b.y // 40 * 5 - k * 3, 13) < 0.16
+        k = math.floor((b.x * b.dx + b.y * b.dy) * f / (2 * ALONG)) if b.long == ALONG else 0
+        return seed_of(b.x // 40 * 3 + k * 7, b.y // 40 * 5 - k * 3, 13) > (0.84 if b.share is None else min(0.9, b.share * 1.1)) if b.long == ALONG else seed_of(b.x, b.y, 13) > min(0.9, b.share * 1.1)
     first = [b for b in best if not free(b)]
     return [(9 * i // len(first), b) for i, b in enumerate(first)] + [(9, b) for b in best if free(b)]
 
@@ -69,35 +71,47 @@ def on_streets(net, street, drives_line, walls, crossings, islands) -> list[Bay]
     taken = []
     for a in net.arms:
         r = a.road
-        if not a.forward or r.ring or r.rank not in (2, 3, 5) or (r.rank == 5 and r.oneway) or a.line.length < 24:
+        if not a.forward or r.ring or r.rank not in (2, 3, 5, 7) or a.line.length < 24:
             continue
-        for side in (1, -1):  # 1: on the right
-            if r.rank == 5 and seed_of(*a.pts[0], side + 5) < 0.35:
-                continue
+        half = r.rank >= 5 and r.oneway     # one half of a wide street: cars stand on its right side, on the left is the green strip
+        for side in (1, -1):                # 1: on the right
+            guess = 'along' if r.rank < 5 or r.rank == 5 and (side == 1 if half else seed_of(*a.pts[0], side + 5) > 0.35) else 'none'      # where nobody has looked
             row = 0
             limit = 3 + int(seed_of(*a.pts[-1], side + 9) * 2)
             s = 6.0
             while s < a.line.length - 6.0:
-                if row >= limit:
+                kind, share = survey.parked(a.line.interpolate(s + ALONG / 2), tangent(a.line, s + ALONG / 2), side) or (guess, None)
+                if row >= limit * (1 if kind == 'along' else 2) or kind == 'none':
                     row, s = 0, s + 2.0      # room for a tree
                     continue
-                q, d = a.line.interpolate(s + ALONG / 2), tangent(a.line, s + ALONG / 2)
-                n = (d[1] * side, -d[0] * side)
-                off = r.width / 2 + DEEP / 2
-                x, y = q.x + n[0] * off, q.y + n[1] * off
-                f = 1 if side == 1 or r.oneway else -1
-                bay = Bay(x, y, d[0] * f, d[1] * f, ALONG, DEEP, True)
-                inner = bay.rect.buffer(-0.15)
-                bent = abs(np.cross((*d, 0), (*tangent(a.line, s), 0))[2]) > 0.1
-                if (bent or inner.intersects(street) or bay.rect.intersects(forbidden) or bay.rect.distance(drives_line) < 3.4
-                        or bay.rect.distance(walls) < 1.9):
+                for how in (kind,) if kind == 'along' else (kind, 'along'):
+                    step = ALONG if how == 'along' else WIDE if how == 'across' else WIDE / SLANT[0]
+                    q, d = a.line.interpolate(s + step / 2), tangent(a.line, s + step / 2)
+                    n = (d[1] * side, -d[0] * side)
+                    f = 1 if side == 1 or r.oneway else -1          # the way the cars on this side drive
+                    deep = DEEP if how == 'along' else LONG if how == 'across' else LONG * SLANT[0] + WIDE * SLANT[1]
+                    off = r.width / 2 + deep / 2
+                    x, y = q.x + n[0] * off, q.y + n[1] * off
+                    if how == 'along':
+                        bay = Bay(x, y, d[0] * f, d[1] * f, ALONG, DEEP, True, share)
+                    elif how == 'across':
+                        out_ = 1 if seed_of(x, y, 3) < 0.8 else -1      # most drive in forwards
+                        bay = Bay(x, y, n[0] * out_, n[1] * out_, LONG, WIDE, True, share)
+                    else:
+                        bay = Bay(x, y, n[0] * SLANT[0] + d[0] * f * SLANT[1], n[1] * SLANT[0] + d[1] * f * SLANT[1], LONG, WIDE, True, share)
+                        bay.ground = Bay(x, y, d[0], d[1], step, deep, True).rect
+                    inner = bay.ground.buffer(-0.15)
+                    bent = abs(np.cross((*d, 0), (*tangent(a.line, s), 0))[2]) > 0.1
+                    if not (bent or inner.intersects(street) or bay.ground.intersects(forbidden) or bay.ground.distance(drives_line) < 3.4
+                            or bay.ground.distance(walls) < 1.9):
+                        out.append(bay)
+                        taken.append(bay.ground)
+                        row += 1
+                        s += step
+                        break
+                else:
                     s += 1.4
                     row = 0
-                    continue
-                out.append(bay)
-                taken.append(bay.rect)
-                row += 1
-                s += ALONG
     # no bay twice where two streets run close together
     tree, keep = shapely.STRtree(taken), []
     dead = set()

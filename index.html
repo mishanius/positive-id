@@ -45,7 +45,7 @@
     var KEY = 'pid.run', old = null, page = null, told = false
     try { old = JSON.parse(localStorage.getItem(KEY)) } catch (e) { /* no storage: then there is no record */ }
     var killed = !!old && !old.clean && Date.now() - old.time < 600000
-    var run = { build: '', quality: '', step: 'html', time: Date.now(), clean: false, falls: ((old && old.falls) || 0) + (killed ? 1 : 0), errors: [] }
+    var run = { build: '', quality: '', step: 'html', time: Date.now(), clean: false, falls: ((old && old.falls) || 0) + (killed ? 1 : 0), errors: [], played: (old && old.played) || [] }
     function save() {
       run.time = Date.now()
       try { localStorage.setItem(KEY, JSON.stringify(run)) } catch (e) { /* the same */ }

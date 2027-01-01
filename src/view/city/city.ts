@@ -115,7 +115,8 @@ export class City {
     const dark = file.pieces('shadows', made.far, true), ranges = file.ranges('houses')
     // drawn from the sun only (shadow.ts looks at layer 1)
     dark.layers.set(1)
-    ranges.forEach((q, i) => this.house(i, i, this.shown, dark, q, data.buildings[i]!.floors, data.buildings[i]!.h))
+    // an empty piece: somebody else draws this house
+    ranges.forEach((q, i) => { if (q.count) this.house(i, i, this.shown, dark, q, data.buildings[i]!.floors, data.buildings[i]!.h) })
     const where = file.get<Float32Array>('items.where'), name = file.get<Uint8Array>('items.name'), turn = file.get<Uint16Array>('items.turn'), scale = file.get<Uint8Array>('items.scale'), names = file.head.words.items!
     for (let i = 0; i < name.length; i++) this.things.push({ name: names[name[i]!]!, x: where[i * 3]!, y: where[i * 3 + 1]!, z: where[i * 3 + 2]!, heading: (turn[i]! / 32768) * Math.PI, scale: scale[i]! / 100 })
     this.ground = new Ground(made, file)

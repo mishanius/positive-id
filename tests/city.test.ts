@@ -83,8 +83,8 @@ test('the page counts the same lines as the maps that point to them', () => {
 test('every house of the map has its far form in the files', () => {
   const near = data.buildings.filter((b) => b.near).length, houses = open('houses').ranges('houses'), ring = open('ring'), numbers = ring.get<Float32Array>('numbers')
   assert.equal(houses.length, near)
-  houses.forEach((q, i) => { const p = data.buildings[i]!.p; assert.ok(q.count > 0 && Math.hypot(p[0]! - q.x, p[1]! - q.z) < q.r + 2, `house ${i}`) })
-  const inner = data.buildings.filter((b) => !b.near && Math.hypot(b.p[0]!, b.p[1]!) < (data.reach ?? 1600) + 120).length
+  houses.forEach((q, i) => { const p = data.buildings[i]!.p; assert.ok(q.count > 0 || 'own' in data.buildings[i]!, `house ${i} is empty`); assert.ok(!q.count || Math.hypot(p[0]! - q.x, p[1]! - q.z) < q.r + 2, `house ${i}`) })
+  const inner = data.buildings.filter((b) => !b.near && !('own' in b) && Math.hypot(b.p[0]!, b.p[1]!) < (data.reach ?? 1600) + 120).length
   assert.ok(numbers.length / 4 > inner - 5 && numbers.length / 4 <= inner)
   for (let i = 0; i < numbers.length; i += 4) assert.equal(data.buildings[numbers[i + 1]!]!.floors, numbers[i + 2])
 })

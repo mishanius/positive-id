@@ -3,8 +3,11 @@ import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import type { MissileState } from '../../contracts.ts'
 import { shared, surfaceMaterial } from '../surface.ts'
+import { SLOW } from './trails.ts'
 
 const MOST = 420, EACH = 78, HOLES = 8
+/** so many of the pieces are large and leave a trail */
+const LARGE = 13
 const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), P = new THREE.Vector3(), S = new THREE.Vector3(), E = new THREE.Euler(), Z = new THREE.Vector3(0, 0, 1)
 
 function withShadow(mesh: THREE.Mesh, made: ReturnType<typeof surfaceMaterial>): void { mesh.material = made.material; mesh.customDepthMaterial = made.depth; mesh.castShadow = true; mesh.frustumCulled = false }
@@ -80,12 +83,15 @@ export class Debris {
     this.missile.visible = false
   }
 
-  burst(at: THREE.Vector3, n: THREE.Vector3, ground: boolean, rnd: () => number): void {
+  /** `trail` is told of every large piece: where it starts, how fast, how large, where it lands */
+  burst(at: THREE.Vector3, n: THREE.Vector3, ground: boolean, rnd: () => number, trail: (from: THREE.Vector3, vx: number, vy: number, vz: number, size: number, floor: number, seed: number) => void): void {
     const flat = n.y > 0.7
     for (let i = 0; i < EACH; i++) {
-      const o = this.next * 14, a = rnd() * 6.2832, up = flat ? 0.25 + 0.75 * rnd() : (rnd() - 0.35) * 0.9, v = 7 + 25 * rnd() * rnd() + (i % 9 === 0 ? 12 : 0), side = Math.sqrt(Math.max(0.05, 1 - up * up)), size = 0.05 + 0.19 * rnd() ** 3.2 + 0.03 * rnd()
+      const large = i < LARGE, o = this.next * 14, a = large ? ((i + rnd() * 0.8) / LARGE) * 6.2832 : rnd() * 6.2832, up = flat ? (large ? 0.5 + 0.42 * rnd() : 0.25 + 0.75 * rnd()) : (rnd() - 0.35) * 0.9
+      const v = large ? 13 + 13 * rnd() : 7 + 25 * rnd() * rnd() + (i % 9 === 0 ? 12 : 0), side = Math.sqrt(Math.max(0.05, 1 - up * up)), size = large ? 0.24 + 0.32 * rnd() * rnd() : 0.05 + 0.19 * rnd() ** 3.2 + 0.03 * rnd()
       const x = Math.cos(a) * side + n.x * (flat ? 0 : 0.8), z = Math.sin(a) * side + n.z * (flat ? 0 : 0.8)
       this.m.set([at.x + n.x * 0.2, at.y + n.y * 0.2 + 0.1, at.z + n.z * 0.2, x * v, up * v, z * v, rnd() * 6, rnd() * 6, (rnd() - 0.5) * 26, (rnd() - 0.5) * 26, size, flat ? at.y : 0.05, 0, rnd()], o)
+      if (large) trail(P.set(at.x + n.x * 0.2, at.y + n.y * 0.2 + 0.1, at.z + n.z * 0.2), x * v, up * v, z * v, size, flat ? at.y : 0.05, rnd())
       this.about.setXYZW(this.next, shared.sfTime.value, i % 3 === 0 ? 240 + 700 * rnd() : 20 + 90 * rnd(), 2.5 + 5 * rnd() + size * 22, 0.45 + 0.9 * rnd())
       this.lumps.count = Math.max(this.lumps.count, this.next + 1)
       this.next = (this.next + 1) % MOST
@@ -113,7 +119,7 @@ export class Debris {
     for (let i = 0; i < MOST; i++) {
       const o = i * 14, size = m[o + 10]!
       if (size === 0 || m[o + 12] === 1) continue
-      const k = Math.exp(-dt * 0.28)
+      const k = Math.exp(-dt * SLOW)
       m[o + 3] = m[o + 3]! * k; m[o + 4] = (m[o + 4]! - 9.81 * dt) * k; m[o + 5] = m[o + 5]! * k
       m[o] = m[o]! + m[o + 3]! * dt; m[o + 1] = m[o + 1]! + m[o + 4]! * dt; m[o + 2] = m[o + 2]! + m[o + 5]! * dt; m[o + 6] = m[o + 6]! + m[o + 8]! * dt; m[o + 7] = m[o + 7]! + m[o + 9]! * dt
       const floor = m[o + 11]! + size * 0.22

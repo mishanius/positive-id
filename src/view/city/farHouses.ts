@@ -36,6 +36,11 @@ float cBox(vec2 q, vec4 r) {
   return max(a.x, 0.) * max(a.y, 0.);
 }
 vec4 cAnd(vec4 a, vec4 b) { vec4 r = vec4(max(a.xy, b.xy), min(a.zw, b.zw)); return vec4(r.xy, max(r.xy, r.zw)); }
+/* the same for an opening with a round top */
+float cArch(vec2 q, vec4 r) {
+  float w = (r.z - r.x) * .5, px = max(cPx.x, cPx.y); vec2 m = vec2(r.x + w, r.w - w);
+  return q.y < m.y ? 1. : 1. - smoothstep(w - px * .5, w + px * .5, length(q - m));
+}
 /* a line of width w that comes back every step, blurred by the pixel */
 float cLines(float x, float step, float w, float px) {
   float f = abs(fract(x / step - .5) - .5) * step;
@@ -139,10 +144,10 @@ const SURFACE = /* glsl */ `
         float b = min(cBox(c, vec4(-9., 2.81, 99., 3.55)) + cBox(c, vec4(-9., -.5, 99., .05)), 1.);
         s.albedo = mix(s.albedo, band == 1 ? paint * 1.12 : band == 2 ? vec3(.33, .34, .345) : paint * .74, b); T(s.heat += .35 * b;)
       }
-      float mouth = cBox(c, kind == 12 ? vec4(.1, 1.02, wide - .1, 2.84) : hole);
+      float mouth = cBox(c, kind == 12 ? vec4(.1, 1.02, wide - .1, 2.84) : hole); if (kind == 13) { mouth *= cArch(c, hole); kind = 9; }
       if (kind == 12) {
         // a balcony: a light parapet and its cap, the shade behind it or panes and plastic, the edge of the slab above
-        vec3 shade = r.z < (habits >= 64 && (habits & 64) > 0 ? .78 : (habits & 32) > 0 ? .34 : .05) ? mix(mix(vec3(.085, .095, .10), vec3(.49, .475, .42), step(.5, r.w)), vec3(.62), .1) : paint * mix(vec3(.20, .19, .185), vec3(.34, .32, .30), r.y);
+        vec3 shade = r.z < (habits >= 64 && (habits & 64) > 0 ? .78 : (habits & 32) > 0 ? .34 : .05) ? mix(mix(vec3(.085, .095, .10), vec3(.49, .475, .42), step(.5, r.w)), vec3(.62), .1) : paint * mix(vec3(.23, .22, .215), vec3(.38, .36, .34), r.y);
         s.albedo = mix(mix(s.albedo, paint * 1.06, min(cBox(c, vec4(0., -.2, wide, .02)) + cBox(c, vec4(0., 2.85, wide, 3.2)), 1.) * .8), shade, mouth); s.ao *= 1. - .3 * mouth;
         s.albedo *= 1. + .16 * cBox(c, vec4(0., .95, wide, 1.02)) - .3 * cBox(c, vec4(0., 2.76, wide, 2.85)) * (1. - mouth);
         T(s.sunWarm *= 1. - .5 * mouth;) D(s.emission = vec3(1., .7, .4) * step(r.w, .32) * mouth * sfNight * .006;)

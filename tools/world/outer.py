@@ -43,9 +43,9 @@ class Belt(Layout):
         self.crossings += crossings.find(net, self.street, self.islands, self.walls, BELT.difference(NEXT_TO.buffer(6)), 5)
         self.bays = [b for b in parking.on_streets(net, self.street, union([r.line for r in net.roads if r.rank == 1]), self.walls, self.crossings, self.islands)
                      if BELT.contains(Point(b.x, b.y))]
-        self.strips = union([b.rect.buffer(0.02, join_style='mitre') for b in self.bays]).difference(self.street)
+        self.strips = union([b.ground.buffer(0.02, join_style='mitre') for b in self.bays]).difference(self.street)
         self.low = union([self.street, self.strips])
-        behind = union([roads.strip(r, width_of_pavement(r), FINE) for r in streets] + [b.rect.buffer(2.4, quad_segs=2) for b in self.bays])
+        behind = union([roads.strip(r, width_of_pavement(r), FINE) for r in streets] + [b.ground.buffer(2.4, quad_segs=2) for b in self.bays])
         self.pavement = behind.buffer(3, quad_segs=2).buffer(-3, quad_segs=2).difference(union([self.low, self.islands]))
         self.drives = union([p for p in polygons(roads.asphalt(net, edge, False, 2).difference(union([off_walls, self.low, self.pavement]))) if p.area > 12])
         self.asphalt = union([self.street, self.drives])
@@ -84,6 +84,7 @@ class Belt(Layout):
             ('asphalt', easy(self.asphalt, 0.25)),
             ('lake', easy(self.lake, 1.0)),
             ('parking', easy(union([self.strips, self.lots]), 0.25)),
+            ('path', self.ring_path().intersection(green)),
             ('grass', easy(green)),
             ('pavement', easy(self.islands)),
             ('court', easy(self.court)),
@@ -151,7 +152,7 @@ class Planter:
         b = self.l
         for isle in polygons(b.islands):
             grows = survey.strip(isle)
-            if b.is_green(isle) and grows not in ('trees', 'few'):
+            if b.is_green(isle) and grows not in ('trees', 'few', 'lawn'):
                 Things.plant_island(self, isle, 0.5 if grows == 'mixed' else 1.0)
         self.count['islands'] = len(self.trees)
         for t in survey.crowns(ring=True) + survey.bushes():

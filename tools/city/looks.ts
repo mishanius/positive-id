@@ -3,10 +3,11 @@ import type { Building, CityData } from '../../src/contracts.ts'
 import { SHUTTERS } from '../../src/view/city/design.ts'
 import type { Look } from '../../src/view/city/looks.ts'
 import type { RGB } from '../../src/view/city/mesh.ts'
+import { inside } from '../../src/view/city/poly.ts'
 import { hash, Rand } from '../../src/view/city/rand.ts'
 
 interface Seen {
-  at: [number, number]; wall?: string; wall_lit?: boolean; second?: string; sure_looks?: number; stone?: number; balconies?: string; rail?: string; closed?: string; shutters?: string; frames?: string; ground?: string
+  at: [number, number]; wall?: string; wall_lit?: boolean; second?: string; sure_looks?: number; stone?: number; balconies?: string; rail?: string; closed?: string; shutters?: string; frames?: string; ground?: string; special?: string
   roof?: { kind: string; colour: string; sure: number }
 }
 export interface Facts { buildings: Record<string, Seen>; ground?: { raster?: Raster; areas?: { kind: string; x: number; z: number; area: number; colour: string }[] }; ring?: { roofs?: Record<string, [string, string]>; raster?: Raster } }
@@ -41,6 +42,8 @@ export function looksOf(data: CityData, facts: Facts, reach: number): (Look | nu
       balconies: word(f.balconies, 'none', 'full', 'middle', 'sides'), rail: word(f.rail, 'glass', 'solid', 'bars'), closed: word(f.closed, 'none', 'some', 'most'), frames: word(f.frames, 'white', 'brown', 'dark', 'silver'), ground: word(f.ground, 'wall', 'lobby', 'shops', 'flats', 'columns'),
     }
     if (f.second) l.second = paint(f.second, 0.84)
+    // the survey's notes name them; gates and single windows do not count
+    if (/arcade|arched (storefronts|ground|windows)/i.test(f.special ?? '') && b.kind !== 'villa') l.arches = /windows/i.test(f.special!) ? 'all' : 'street'
     if (f.stone !== undefined) l.stone = f.stone
     if (f.shutters) l.shutters = nearest(f.shutters)
     seen.set(i, l)
@@ -65,12 +68,12 @@ export function looksOf(data: CityData, facts: Facts, reach: number): (Look | nu
   })
 }
 
-/** What a sports court (or the floor of a playground) is painted with, as 5, 6 and 5 bits of red, green and blue: as it was seen, or by chance one of the usual ones. */
-export function floors(facts: Facts): (court: boolean, x: number, z: number) => number {
+/** What a sports court (or the floor of a playground) is painted with, as 5, 6 and 5 bits of red, green and blue: as it was seen (in the map, or in the survey's list), or by chance one of the usual ones. */
+export function floors(data: CityData, facts: Facts): (court: boolean, x: number, z: number) => number {
   const usual = { court: ['#8a8883', '#9d9a92', '#5f7a66', '#5b7488', '#93705f'], play: ['#b3b1a8', '#bab6ae', '#a98d78'] }
   return (court, x, z) => {
-    const kind = court ? 'court' : 'playground', seen = (facts.ground?.areas ?? []).filter((a) => a.kind === kind).map((a) => ({ a, d: Math.hypot(a.x - x, a.z - z) })).sort((p, q) => p.d - q.d)[0]
-    const hex = seen && seen.d < 30 ? seen.a.colour : new Rand(hash(Math.round(x), Math.round(z))).pick(usual[court ? 'court' : 'play']), [r, g, b] = above(hex).map(dark) as [number, number, number]
+    const kind = court ? 'court' : 'playground', own = (data.areas as { kind: string; p: number[]; colour?: number }[]).find((a) => a.kind === kind && a.colour !== undefined && inside(a.p, x, z)), seen = (facts.ground?.areas ?? []).filter((a) => a.kind === kind).map((a) => ({ a, d: Math.hypot(a.x - x, a.z - z) })).sort((p, q) => p.d - q.d)[0]
+    const hex = own ? `#${own.colour!.toString(16).padStart(6, '0')}` : seen && seen.d < 30 ? seen.a.colour : new Rand(hash(Math.round(x), Math.round(z))).pick(usual[court ? 'court' : 'play']), [r, g, b] = above(hex).map(dark) as [number, number, number]
     return (Math.round(r * 31) << 11) | (Math.round(g * 63) << 5) | Math.round(b * 31)
   }
 }

@@ -32,8 +32,10 @@ const SQUARE = 800
 const from = process.argv[2] ?? MAP, data = JSON.parse(fs.readFileSync(`${from}/city.json`, 'utf8')) as CityData & { stamp?: string }, file = fs.readFileSync(`${from}/ground.bin`), bin = file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength) as ArrayBuffer
 const surfaces = JSON.parse(fs.readFileSync(SURFACES, 'utf8')) as Record<string, { size: number }>
 const stamp = data.stamp ?? '', houses = new SectionWriter(stamp), floor = new SectionWriter(stamp), ring = new SectionWriter(stamp)
-const facts = JSON.parse(fs.readFileSync(`${from}/facts.json`, 'utf8')) as Facts & { tracks?: Track[] }, worn = bare(data, bin, facts.tracks ?? []), ground = makeGround(worn.data, worn.bin, greens(facts), floors(facts), worn.runs)
+const facts = JSON.parse(fs.readFileSync(`${from}/facts.json`, 'utf8')) as Facts & { tracks?: Track[] }, worn = bare(data, bin, facts.tracks ?? []), ground = makeGround(worn.data, worn.bin, greens(facts), floors(data, facts), worn.runs)
 
+/** a house with a model of its own is drawn by somebody else: here it is an empty piece */
+const mine = (b: CityData['buildings'][number]): boolean => (b as { own?: boolean }).own === true
 const mesh = (to: SectionWriter, name: string, w: MeshWriter, ranges: Range[], bare = false): void => { const { lists, index, box } = w.lists(false, bare); to.mesh(name, lists, index, ranges, box) }
 
 // ------------------------------------------------------------------------------------------ houses of the centre
@@ -50,6 +52,7 @@ const site: Site = { built: (x, z) => { const i = prints.at(x, z); return i < 0 
     if (!b.near) return
     // the page counts the pieces like the houses
     if (pieces.length !== i) throw new Error('the houses of the centre have to come first in the map')
+    if (mine(b)) { pieces.push(seen.piece()); shadows.push(dark.piece()); return }
     const d = makeDesign(b, i, site), g = d.garden
     seen.calm(); wide(seen, d); things(seen, d, 2); pieces.push(seen.piece()); dark.calm(); caster(dark, d, false); shadows.push(dark.piece())
     if (g) gardens.push(i, g.x, g.z, g.axis, g.u0, g.u1, g.v0, g.v1, g.walls.reduce((n, w, k) => n + (w ? 1 << k : 0), 0), g.street, g.high, g.a, g.b)
@@ -96,7 +99,7 @@ land(ring, 'land', ground.land.ring); marks(ring, 'marks', ground.marks.ring); r
   const nearest = [...squares].sort(([a], [b]) => away(a) - away(b)), numbers: number[] = []
   nearest.forEach(([, list], k) => {
     const seen = new MeshWriter(), dark = new MeshWriter(), pieces: Range[] = [], shadows: Range[] = []
-    for (const i of list) { outer(seen, dark, data.buildings[i]!, i, plans[i]!, looks[i]!.look); const q = seen.piece(), t = dark.piece(); if (q.count) { pieces.push(q); shadows.push(t); numbers.push(k, i, data.buildings[i]!.floors, data.buildings[i]!.h) } }
+    for (const i of list) { if (mine(data.buildings[i]!)) continue; outer(seen, dark, data.buildings[i]!, i, plans[i]!, looks[i]!.look); const q = seen.piece(), t = dark.piece(); if (q.count) { pieces.push(q); shadows.push(t); numbers.push(k, i, data.buildings[i]!.floors, data.buildings[i]!.h) } }
     mesh(ring, `houses ${k}`, seen, pieces); mesh(ring, `shadows ${k}`, dark, shadows, true)
   })
   // square, number of the house, floors, height

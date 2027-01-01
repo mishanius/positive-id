@@ -9,7 +9,7 @@ import { hash, Rand } from './rand.ts'
 import type { RGB } from './mesh.ts'
 
 export const K = {
-  blank: 0, window: 1, small: 2, laundry: 3, balcony: 4, stair: 5, glass: 6, shop: 7, lobby: 8, open: 9, gate: 10, garden: 11,
+  blank: 0, window: 1, small: 2, laundry: 3, balcony: 4, stair: 5, glass: 6, shop: 7, lobby: 8, open: 9, gate: 10, garden: 11, arch: 13,
 } as const
 export type Kind = (typeof K)[keyof typeof K]
 
@@ -202,6 +202,7 @@ export function makeDesign(b: Building, index: number, site: Site): Design {
     else if (b.kind === 'commercial') kinds = Array.from({ length: count }, (_, k) => (length < 6 ? K.blank : hash(plan, i * 31 + k) % 5 === 0 ? K.blank : K.glass))
     else if (b.kind === 'industrial') kinds = Array.from({ length: count }, (_, k) => (k % 3 === 1 ? K.small : K.blank))
     else kinds = Array(count).fill(K.blank)
+    if (look.arches === 'all') kinds = kinds.map((k) => (k === K.glass || k === K.window ? K.arch : k))
 
     // a balcony needs air in front of it
     kinds = kinds.map((k, c) => {
@@ -217,7 +218,7 @@ export function makeDesign(b: Building, index: number, site: Site): Design {
       return { kind, u0: c * w, u1: (c + 1) * w, seed, hole: holeOf(kind, w, rise, window, low, b), accent: kind === accentOn }
     }
     const up = kinds.map((k, c) => make(k, c, false))
-    const low = kinds.map((k, c) => make(groundKind(k, c, b, style, hidden || length < 1.7, doorAt, length, longest, r), c, true))
+    const low = kinds.map((k, c) => make(groundKind(k, c, b, style, hidden || length < 1.7, doorAt, length, longest, r, look.arches !== undefined), c, true))
     walls.push({ ox, oz, tx, tz, length, up, low, outer, wrap: [false, false], hidden })
     kinds.forEach((k, c) => { if (k === K.stair || (b.floors > 9 && doorAt.includes(c))) stairs.push({ x: ox + tx * (c + 0.5) * w, z: oz + tz * (c + 0.5) * w, tx, tz }) })
   }
@@ -234,9 +235,14 @@ export function makeDesign(b: Building, index: number, site: Site): Design {
     b, p, walls, style, seed: own, base, rise, deck, area, stairs, tiled,
     // a large hall with a roof of tiles has no garden wall
     garden: site.garden ? site.garden(index) : (b.kind === 'villa' || tiled) && area < 600 ? makeGarden(p, axis, site, mine) : null,
-    sections: flats && b.floors < 10 && long > 26 ? Math.min(7, Math.max(2, stairs.length || Math.round(long / 17))) : 1,
+    sections: sectionsOf(b, long, flats ? stairs.length : 0),
   }
 }
+
+/** a long roof has been done piece by piece: over every staircase, or over every few shops of a hall */
+export const sectionsOf = (b: Building, long: number, stairs = 0): number => (b.kind === 'slab' || b.kind === 'tower' ? (b.floors < 10 && long > 26 ? Math.min(7, Math.max(2, stairs || Math.round(long / 17))) : 1) : hall(b) && long > 24 ? Math.min(8, Math.round(long / 13)) : 1)
+/** shops, offices, schools, works: wide low roofs full of machines */
+export const hall = (b: Building): boolean => b.kind === 'public' || b.kind === 'commercial' || b.kind === 'industrial'
 
 function makeGarden(p: number[], axis: number, site: Site, r: Rand): Garden | null {
   const o = boxAround(p, axis), c = Math.cos(axis), s = Math.sin(axis)
@@ -296,12 +302,13 @@ function flatColumns(
   })
 }
 
-function groundKind(k: Kind, c: number, b: Building, s: Style, bare: boolean, doors: number[], length: number, longest: number, r: Rand): Kind {
+function groundKind(k: Kind, c: number, b: Building, s: Style, bare: boolean, doors: number[], length: number, longest: number, r: Rand, arches: boolean): Kind {
   if (bare) return K.blank
   const front = doors.length > 0 || length > 0.7 * longest
   if (b.kind === 'kiosk') return front && length > 1.8 ? K.shop : K.blank
   if (b.kind === 'industrial') return doors.includes(c) || (front && c % 2 === 0) ? K.gate : K.blank
   if (doors.includes(c)) return K.lobby
+  if (arches && length > 9) return K.arch
   if (s.ground === 'shops') return front || r.chance(0.35) ? K.shop : K.blank
   if (s.ground === 'open') return doors.some((d) => Math.abs(d - c) === 1) ? K.blank : K.open
   if (s.ground === 'solid') return k === K.balcony ? (r.chance(0.5) ? K.glass : K.window) : k === K.stair ? K.blank : k
@@ -321,6 +328,7 @@ function holeOf(k: Kind, w: number, rise: number, win: { w: number; sill: number
     case K.balcony: case K.garden: return mid(Math.min(2.7, w - 0.6), 0.06, 2.26)
     case K.stair: return mid(1.15, 1.2, 2.5)
     case K.glass: return b.kind === 'public' && !low ? [0.18, 0.95, w - 0.18, rise - 0.55] : [0.1, low ? 0.3 : 0.75, w - 0.1, rise - 0.5]
+    case K.arch: return [0.42, low ? 0.02 : 0.7, w - 0.42, Math.min(low ? 3.6 : 9, rise - 0.4)]
     case K.shop: return [0.14, 0.08, w - 0.14, Math.min(2.65, rise - 0.6)]
     case K.lobby: return mid(Math.min(2.6, w - 0.5), 0.02, 2.45)
     case K.gate: return [0.45, 0.02, w - 0.45, Math.min(3.4, rise * b.floors - 0.8)]

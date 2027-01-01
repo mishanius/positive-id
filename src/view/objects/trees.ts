@@ -15,6 +15,8 @@ interface Species {
   tint: [number, number, number]
   /** how much light shines through a leaf */
   through: number
+  /** lighter or darker than its colour says: what the survey measured has more or less of the gaps in it */
+  lift?: number
   /** from this chance on a tree is brown */
   dead?: number
   /** a ball around it at scale 1: height of the middle, radius; and the crown: height of its top, half its width */
@@ -23,22 +25,22 @@ interface Species {
 const SPECIES: Record<string, Species> = {
   date_palm: { tint: [1.06, 1, 1.05], through: 0.25, dead: 0.97, middle: 5.5, radius: 6.8, top: 10.5, wide: 4 },
   washington_palm: { tint: [1, 1.02, 0.85], through: 0.25, dead: 0.97, middle: 7, radius: 7.8, top: 13.6, wide: 2 },
-  ficus: { tint: [0.72, 0.8, 0.72], through: 0.25, middle: 4.2, radius: 6.2, top: 8.4, wide: 3.7 },
-  broadleaf: { tint: [1.02, 1.04, 0.85], through: 0.4, middle: 4.2, radius: 5.9, top: 8, wide: 3.3 },
+  ficus: { tint: [0.72, 0.8, 0.72], through: 0.25, lift: 1.08, middle: 4.2, radius: 6.2, top: 8.4, wide: 3.7 },
+  broadleaf: { tint: [1.02, 1.04, 0.85], through: 0.4, lift: 0.95, middle: 4.2, radius: 5.9, top: 8, wide: 3.3 },
   cypress: { tint: [0.6, 0.66, 0.6], through: 0.15, middle: 5.4, radius: 5.8, top: 10.6, wide: 1.2 },
   olive: { tint: [1.35, 1.3, 1.5], through: 0.3, middle: 2.7, radius: 3.9, top: 5.2, wide: 2.5 },
-  bush: { tint: [1.02, 1.02, 0.9], through: 0.3, middle: 0.7, radius: 1.5, top: 1.4, wide: 1 },
+  bush: { tint: [1.02, 1.02, 0.9], through: 0.3, lift: 1.1, middle: 0.7, radius: 1.5, top: 1.4, wide: 1 },
   hedge: { tint: [0.92, 1, 0.8], through: 0.25, middle: 0.65, radius: 1.3, top: 1.3, wide: 0.9 },
-  eucalyptus: { tint: [1.12, 1.08, 1.2], through: 0.35, middle: 6.2, radius: 7.6, top: 12.2, wide: 3.6 },
+  eucalyptus: { tint: [1.12, 1.08, 1.2], through: 0.35, lift: 0.8, middle: 6.2, radius: 7.6, top: 12.2, wide: 3.6 },
   sycamore: { tint: [0.95, 1.02, 0.85], through: 0.35, middle: 4.2, radius: 7, top: 8.3, wide: 4.8 },
-  pine: { tint: [0.8, 0.86, 0.72], through: 0.2, middle: 5, radius: 6.2, top: 9.6, wide: 3.2 },
+  pine: { tint: [0.8, 0.86, 0.72], through: 0.2, lift: 0.82, middle: 5, radius: 6.2, top: 9.6, wide: 3.2 },
   bougainvillea: { tint: [1, 1.05, 0.85], through: 0.45, middle: 1.05, radius: 2, top: 2.1, wide: 1.5 },
 }
 /**
  * Linear colour of the lightest leaves in the middle crown, set so that crowns seen from above come out as the survey measured them, and that measured colour
  * (sRGB, through the haze of its picture): others are a share of it
  */
-const GREEN = [0.6, 0.7, 0.47], MIDDLE = [98, 106, 81], HAZE = 0.02
+const GREEN = [0.58, 0.63, 0.46], MIDDLE = [98, 106, 81], HAZE = 0.02
 /** the camera makes dark things darker and light ones lighter: taken back a little within the crowns (LIGHT in trees_far.py), and between them */
 const LIGHT = 1.15, APART = 0.7
 const BUDGET = { phone: 150_000, computer: 320_000 }
@@ -112,7 +114,7 @@ vec3 d = texture(tLeaf, vec3(vUv, 0.), -.35).rgb;
 vec3 d = texture(tLeaf, vUv).rgb;
 #endif
 s.alpha = vColor.a > .6 ? d.g : 1.;
-float bright = 1.5 * pow(sqrt(.3 + .733 * clamp(d.r + (vColor.b - .5) * .6, 0., 1.1)) * vColor.r, ${LIGHT}), matter = vColor.a < .4 ? .06 : vColor.a > .6 && vColor.a < .9 ? .3 : .5 + .5 * clamp(d.b * .6 + vColor.b * .3, 0., 1.);
+float bright = 1.5 * pow(sqrt(.3 + .733 * clamp(d.r + (vColor.b - .5) * .6, 0., 1.1)) * vColor.r * 1.6, ${LIGHT}), matter = vColor.a < .4 ? .06 : vColor.a > .6 && vColor.a < .9 ? .3 : .5 + .5 * clamp(d.b * .6 + vColor.b * .3, 0., 1.);
 // each leaf looks its own way: seen from far this is only a little roughness
 s.normal = normalize(vNormal + .5 * (vec3(sfHash(floor(vCrown * 9.)), sfHash(floor(vCrown.zxy * 9.) + 5.), sfHash(floor(vCrown.yzx * 9.) + 9.)) - .5));
 `
@@ -193,11 +195,11 @@ export class Trees {
     for (const [name, strips] of Object.entries(shapes)) {
       const i = made.shapes.length, kind = name.slice(0, name.lastIndexOf('_')), k = names.indexOf(kind), first = made.first[k] ??= [i, 0]
       if (k < 0 || i >= SHAPES) throw new Error(`${name}: no such tree`)
-      first[1]++; made.shapes.push({ name, species: all[k]! }); made.numbers.uSpecies.value[i]!.set(k, 0.2 / light[name]!)
+      first[1]++; made.shapes.push({ name, species: all[k]! }); made.numbers.uSpecies.value[i]!.set(k, (0.2 / light[name]!) * (all[k]!.lift ?? 1))
       strips.forEach(([half, low, high, left, top, width, height], j) => { uSize.value[i * 3 + j]!.set(half, low, high); uCell.value[i * 3 + j]!.set(left / w, top / h, width / w, height / h) })
     }
     const card = new THREE.PlaneGeometry(2, 1).translate(0, 0.5, 0), flat: Level = { geometry: card, ...made.wide }; card.setAttribute('color', new THREE.BufferAttribute(new Float32Array(16).fill(1), 4))
-    made.field = new Field(made.shapes.map(({ species: s }) => ({ levels: [null, null, flat], from: [Infinity, Infinity, made.from(s)[2]!], middle: s.middle, radius: s.radius })), phone ? BUDGET.phone : BUDGET.computer, 'trees', true)
+    made.field = new Field(made.shapes.map(({ species: s }) => ({ levels: [null, null, flat], from: [Infinity, Infinity, made.from(s)[2]!], middle: s.middle, radius: s.radius, group: s.top < 3 ? 1 : 0 })), phone ? BUDGET.phone : BUDGET.computer, 'trees', true)
     made.object.add(made.field.object); made.grow(city)
     if (!blocks) await made.finish()
     return made
@@ -231,8 +233,8 @@ export class Trees {
   }
 
   /** the wind comes from `sfTime`, which all materials share */
-  update(camera: THREE.PerspectiveCamera, pixelsPerMetre: (distance: number) => number, _time?: number): void {
+  update(camera: THREE.PerspectiveCamera, pixelsPerMetre: (distance: number) => number, time?: number): void {
     void this.finish()
-    this.field.update(camera, pixelsPerMetre)
+    this.field.update(camera, pixelsPerMetre, time)
   }
 }

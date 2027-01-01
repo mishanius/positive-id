@@ -56,6 +56,17 @@ def draw(job):
     return out
 
 
+def light_of(mesh, leaves, R, dots=10):
+    """how light a mesh of cards looks from a direction: the same number as for the picture from far, over the dots that it covers"""
+    p, n, uv, c, t = mesh; q = p @ R.T; xy = (q[:, :2] - q[:, :2].min(0)) * dots + 1; w, h = (xy.max(0) + 2).astype(int); deep, out = np.full((h, w), -1e9), np.zeros((h, w)); m = n @ R.T
+    for a, b, d in t:
+        x0, y0 = np.floor(np.minimum(np.minimum(xy[a], xy[b]), xy[d])).astype(int); x1, y1 = np.ceil(np.maximum(np.maximum(xy[a], xy[b]), xy[d])).astype(int) + 1; X, Y = np.meshgrid(np.arange(x0, x1) + .5, np.arange(y0, y1) + .5); u, v = xy[b] - xy[a], xy[d] - xy[a]; area = u[0] * v[1] - u[1] * v[0]
+        if abs(area) < 1e-6: continue
+        r, s = ((X - xy[a, 0]) * v[1] - (Y - xy[a, 1]) * v[0]) / area, ((Y - xy[a, 1]) * u[0] - (X - xy[a, 0]) * u[1]) / area; k = np.stack([1 - r - s, r, s], 2); at = k @ uv[[a, b, d]]; i = (np.clip(at, 0, .999) * leaves.shape[0]).astype(int); leaf = leaves[i[..., 1], i[..., 0]] / 255; z = k @ q[[a, b, d], 2]; piece = (slice(y0, y1), slice(x0, x1)); hit = (k >= 0).all(2) & (z > deep[piece]) & ((c[a, 3] < .6) | (leaf[..., 1] > .42)); deep[piece] = np.where(hit, z, deep[piece])
+        out[piece] = np.where(hit, 1.5 * (np.sqrt(.3 + .733 * np.clip(leaf[..., 0] + (c[a, 2] - .5) * .6, 0, 1.1)) * (k @ c[[a, b, d], 0])) ** LIGHT * np.clip(k @ m[[a, b, d], 2], .2, 1), out[piece])
+    return out[deep > -1e8].mean()
+
+
 def shelves(sizes, wide):
     """strips (width, height) on a page of that width, the high ones first: height of the page, and the corner of each strip"""
     left, at, y = sorted(range(len(sizes)), key=lambda i: (-sizes[i][1], -sizes[i][0])), {}, 0
@@ -87,7 +98,12 @@ def files():
     print('light', info['light'])
     # in the smaller levels every dot counts as much as it covers; after that the cover goes to its channel, in the lower half
     lower = lambda v: np.arange(len(v))[:, None] >= len(v) / 2; size = write_blocks(f'{OUT}/far.bin', [np.dstack([full, np.vstack([cover, cover])])], (8, 8), False, True, last=lambda v, _: np.dstack([v[..., 0], np.where(lower(v), v[..., 3], v[..., 1]), v[..., 2], np.full_like(v[..., 3], 255)])); print('far.bin', size // 1000, 'kB'); strict(f'{OUT}/far.json', info)
-    raw = np.load(f'{CACHE}/trees.npz'); write_meshes(f'{OUT}/trees.bin', {f'{k}_{s}_{level}': (*(raw[f'{k}_{s}_{level}/{i}'] for i in range(5)), None) for k, s in SHAPES for level in (1, 0)}, 16, grain=32, turns=15, shades=31)
+    # cards are not leaves: each mesh is made as light as the picture from far, or the tree would flash up or go dark when one turns into the other
+    raw = np.load(f'{CACHE}/trees.npz'); leaves = np.asarray(Image.open(f'{OUT}/leaves.webp').convert('RGB')).astype(float); above = list(views())[-1]; ready, gains = {}, []
+    for k, s in SHAPES:
+        for level in (1, 0):
+            mesh = [raw[f'{k}_{s}_{level}/{i}'] for i in range(5)]; gain = (info['light'][f'{k}_{s}'] / light_of(mesh, leaves, above)) ** (1 / LIGHT); gains.append(gain); mesh[3] = np.column_stack([np.clip(mesh[3][:, 0] * gain / 1.6, 0, 1), mesh[3][:, 1:]]); ready[f'{k}_{s}_{level}'] = (*mesh, None)
+    print('meshes made lighter by', np.round(np.percentile(gains, [0, 25, 50, 75, 100]), 2)); write_meshes(f'{OUT}/trees.bin', ready, 16, grain=32, turns=15, shades=31)
 
 
 if __name__ == '__main__':

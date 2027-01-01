@@ -1,10 +1,11 @@
 import { answer, type Pack, soon } from '../load/pack.ts'
+import type { Played } from './diary.ts'
 
 /**
  * The record of this start, kept by the small script in index.html: it runs before the game, so it also knows about a game
  * that never started. A start that ends without a word was closed by the phone, and the next one is light.
  */
-export interface Run { build: string; quality: string; step: string; time: number; clean: boolean; falls: number; errors: string[]; load?: Load }
+export interface Run { build: string; quality: string; step: string; time: number; clean: boolean; falls: number; errors: string[]; load?: Load; played: Played[] }
 export interface Guard {
   run: Run
   last: Run | null
@@ -26,7 +27,7 @@ export interface Guard {
 
 const none = (): void => {}
 export const guard: Guard = (globalThis as { guard?: Guard }).guard
-  ?? { run: { build: '', quality: '', step: '', time: 0, clean: true, falls: 0, errors: [] }, last: null, killed: false, safe: false, step: none, note: none, about: none, loaded: none, well: none, fell: none }
+  ?? { run: { build: '', quality: '', step: '', time: 0, clean: true, falls: 0, errors: [], played: [] }, last: null, killed: false, safe: false, step: none, note: none, about: none, loaded: none, well: none, fell: none }
 
 /** One empty frame: the browser can draw the page, and put away what the last piece of work left. */
 export const breathe = (): Promise<void> => new Promise((done) => { requestAnimationFrame(() => setTimeout(done)) })

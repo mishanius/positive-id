@@ -19,7 +19,8 @@ WORLD = HERE.parent.parent / 'public' / 'world'
 KINDS = {'tower', 'slab', 'villa', 'public', 'commercial', 'industrial', 'kiosk'}
 LAYERS = {'asphalt', 'parking', 'pavement', 'plaza', 'path', 'grass', 'soil', 'sand', 'court', 'playground', 'water'}
 PROPS = {'street_lamp', 'traffic_light', 'bench', 'bus_stop', 'recycling_bin', 'litter_bin', 'kiosk_awning', 'shade_sail', 'playground_set',
-         'beach_umbrella', 'sign_post', 'bollard', 'planter', 'scaffold'}
+         'beach_umbrella', 'sign_post', 'bollard', 'planter', 'scaffold', 'railing', 'railing_bars', 'shade_roof', 'volleyball_net', 'painted_block', 'hexagon_shade'}
+LANDMARKS = {'culture_hall', 'amphitheatre', 'lake_bridge', 'tower_crown', 'tower_dome', 'lifeguard', 'steel_sails', 'boat_sail', 'boat_motor'}
 AREAS = {'park', 'plaza', 'beach', 'playground', 'court', 'schoolyard', 'parking', 'market'}
 bad: list[str] = []
 
@@ -139,7 +140,8 @@ def main(folder: pathlib.Path = WORLD) -> int:
             wrong += road.contains(left) or not road.contains(right)
     print('kerbs, metres:', {k: round(v) for k, v in metres.items()})
     want(wrong / (sum(metres.values()) / 3) < 0.01, f'kerbs: road on the right, raised ground on the left (wrong at {wrong:.0f} of {sum(metres.values()) / 3:.0f} places)')
-    want(metres['redwhite'] > 2000 and metres['bluewhite'] > 1000 and metres['grey'] > 1000, 'all three kerb colours are used')
+    want(metres['redwhite'] > 10000 and metres['grey'] > 10000 and 500 < metres['blackwhite'] < 5000 and not metres['bluewhite'],
+         'kerbs are red and white along the main streets, black and white on some strips, grey elsewhere, never blue')
     M = np.array(city['marks'], float)
     print('marks:', {k: int(v) for k, v in sorted(collections.Counter(M[:, 0]).items())})
     on = shapely.contains(road.buffer(0.15), shapely.points(M[:, 1:3] * (1, -1)))
@@ -280,6 +282,22 @@ def main(folder: pathlib.Path = WORLD) -> int:
          f"every roof is tiled or flat as it really is ({len(clear)} near houses, {len(facts['ring']['roofs'])} around)")
     sure, fair = ([b['floors'] == f['floors'] for b, f in pairs if f['sure'] >= s] for s in (0.8, 0.6))
     want(all(sure) and np.mean(fair) > 0.95, f'{sum(fair)} of {len(fair)} houses that the survey knows have their real floors')
+    # the walk by the sea: what lies so many metres on the land side of the edge that the survey has measured
+    sort = collections.defaultdict(list)
+    wet = part['water']
+    for piece in facts['promenade']:
+        line = LineString(xy([v for q in piece['p'] for v in q]))
+        ends, m = [line.interpolate(line.length / 2 + k) for k in (-1, 1)], line.interpolate(0.5, normalized=True)
+        d = np.array([ends[1].x - ends[0].x, ends[1].y - ends[0].y]) / 2
+        land = max((1, -1), key=lambda k: Point(m.x - d[1] * 30 * k, m.y + d[0] * 30 * k).distance(wet))
+        for s in np.arange(4.0, line.length - 4, 4.0):
+            q, a, b = line.interpolate(s), line.interpolate(s - 1), line.interpolate(s + 1)
+            o = np.array([a.y - b.y, b.x - a.x]) / math.dist(a.coords[0], b.coords[0]) * land
+            for off, want_ in ((-4.0, 'sand'), (4.0, 'plaza'), *(((11.8, 'grass'), (18.2, 'plaza'), (21.6, 'grass')) if piece['part'] == 'south' else ((14.0, 'plaza'),))):
+                hit = look.query(Point(q.x + o[0] * off, q.y + o[1] * off), predicate='within')
+                sort[piece['part'], off].append(len(hit) and (L[hit[0]] == want_ or want_ != 'sand' and L[hit[0]] == 'path'))
+    print('  by the sea, share of places with the right ground:', {f'{k[0]} {k[1]:+.0f} m': round(float(np.mean(v)), 2) for k, v in sort.items()})
+    want(min(np.mean(v) for v in sort.values()) > 0.75, 'the walk by the sea lies behind the sand and is cut as the survey measured it')
     G, many = city['trees'], city['centre']['trees']
     for name, trees, crowns in (('the square', G[:many], [t for t in facts['trees'] if t[3] != 'bush']), ('the ring', G[many:], facts['ring']['trees'])):
         leafy = np.array([t[:2] for t in trees if city['species'][t[2]] in ('ficus', 'broadleaf', 'olive', 'eucalyptus', 'sycamore', 'pine', 'cypress')])
@@ -322,8 +340,10 @@ def main(folder: pathlib.Path = WORLD) -> int:
     print(f"  {sum(t[5] > 0 for t in G)} of {len(G)} trees have their real colour")
     R = city['props']
     print('props:', dict(collections.Counter(r[0] for r in R).most_common()))
-    want({r[0] for r in R} <= PROPS, 'all props have a known name')
-    stand = [r for r in R if r[0] not in ('shade_sail', 'kiosk_awning', 'scaffold')]
+    want({r[0] for r in R} <= PROPS | LANDMARKS, 'all props have a known name')
+    own = [i for i, b in enumerate(B) if b.get('own')]
+    want(all(any(r[0] in LANDMARKS and math.hypot(r[1] - c[i][0], -r[2] - c[i][1]) < 45 for r in R) for i in own), f'a model stands where a house is not drawn ({len(own)})')
+    stand = [r for r in R if r[0] not in ('shade_sail', 'kiosk_awning', 'scaffold') and r[0] not in LANDMARKS]
     q = shapely.points([(r[1], -r[2]) for r in stand])
     want(not shapely.contains(street, q).any() and not shapely.contains(walls, q).any(), 'props stand beside the road and outside the houses')
     want(len(walk.query(q, predicate='dwithin', distance=0.18)[0]) == 0, 'nobody walks into a lamp post')

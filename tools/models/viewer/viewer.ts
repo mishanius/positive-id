@@ -20,7 +20,7 @@ const page = new URLSearchParams(location.search), base = './'
 const PAINT = [0xf2f2f0, 0xb9bcbf, 0x73777b, 0x17181a, 0xefefec, 0x7d1a17, 0x24406b, 0xb8a888]
 const SPECIES = ['date_palm', 'washington_palm', 'ficus', 'broadleaf', 'cypress', 'olive', 'bush', 'hedge', 'eucalyptus', 'sycamore', 'pine', 'bougainvillea'], GREENS = [0, 0x596352, 0x6f7762, 0x4d634e]
 /** where each row runs along x, one thing every `step` metres */
-const ROWS: Record<string, { z: number; step: number; n: number; y: number }> = { cars: { z: 0, step: 7, n: 26, y: 0.7 }, trees: { z: 60, step: 11, n: 36, y: 4 }, things: { z: 120, step: 7, n: 0, y: 1.5 }, roof: { z: 160, step: 5, n: 0, y: 0.8 } }
+const ROWS: Record<string, { z: number; step: number; n: number; y: number }> = { cars: { z: 0, step: 7, n: 26, y: 0.7 }, trees: { z: 60, step: 11, n: 36, y: 4 }, things: { z: 120, step: 7, n: 0, y: 1.5 }, roof: { z: 160, step: 5, n: 0, y: 0.8 }, marks: { z: 420, step: 150, n: 0, y: 5 } }
 
 function traffic(): TrafficState {
   const n = ROWS.cars!.n, f = () => new Float32Array(n), b = () => new Uint8Array(n)
@@ -49,13 +49,13 @@ function uploads(gl: WebGL2RenderingContext, into: { all: number; longest: numbe
 async function main(): Promise<void> {
   const work: Record<string, [number, number]> = {}, given = { all: 0, longest: 0, calls: 0 }
   const errors: string[] = [], view = new GameView(async () => {
-    const gl = view.renderer.getContext() as WebGL2RenderingContext, phone = page.has('phone'), options = { phone, blocks: phone && !page.has('plain') && blocksWork(gl) }, names = (await loadMeshes<Record<string, { roof: boolean }>>(`${base}props/things.bin`, 16)).about
+    const gl = view.renderer.getContext() as WebGL2RenderingContext, phone = page.has('phone'), options = { phone, blocks: phone && !page.has('plain') && blocksWork(gl) }, names = (await loadMeshes<Record<string, { roof: boolean }>>(`${base}props/things.bin`, 16)).about, marks = Object.keys((await loadMeshes<Record<string, object>>(`${base}props/landmarks.bin`, 64)).about)
     uploads(gl, given)
     if (page.has('early')) for (const p of [Trees, Vehicles, Props]) p.early(options)
     const street = Object.keys(names).filter((k) => !names[k]!.roof), roof = Object.keys(names).filter((k) => names[k]!.roof)
-    ROWS.things!.n = street.length; ROWS.roof!.n = roof.length
+    ROWS.things!.n = street.length; ROWS.roof!.n = roof.length; ROWS.marks!.n = marks.length
     const trees: CityData['trees'] = Array.from({ length: ROWS.trees!.n }, (_, i) => [i * ROWS.trees!.step, ROWS.trees!.z, i % 12, 1, i, GREENS[Math.floor(i / 12)]!]) as unknown as CityData['trees']
-    const city = { trees, species: SPECIES, props: street.map((k, i) => [k, i * ROWS.things!.step, ROWS.things!.z, 0.5]) } as unknown as CityData
+    const city = { trees, species: SPECIES, props: [...street.map((k, i) => [k, i * ROWS.things!.step, ROWS.things!.z, 0.5]), ...marks.map((k, i) => [k, i * ROWS.marks!.step, ROWS.marks!.z, 0.35])] } as unknown as CityData
     const cars = await still('cars', work, () => Vehicles.load(base, city, options)), wood = await still('trees', work, () => Trees.load(base, city, options)), things = await still('things', work, () => Props.load(base, city, options))
     if (options.blocks) for (const [name, part] of [['cars', cars], ['trees', wood], ['things', things]] as const) await still(`${name} from near by`, work, () => part.finish())
     things.placeOnRoofs(roof.map((name, i) => ({ name, x: i * ROWS.roof!.step, y: 0, z: ROWS.roof!.z, heading: 0.5 })))

@@ -66,11 +66,13 @@ for s, strips in far['shapes'].items():
     for i, (half, low, high, x, y, w, h) in enumerate(strips): assert half > .5 and high > 1 and low < 0 and 0 <= x and x + (views if i < 2 else 1) * w <= page[0] and 0 <= y and y + h <= page[1] / 2, s
 
 # ---- things
-info, g = meshes('props/things.bin'); assert set(info) == set(STREET + ROOF) and all(info[n]['roof'] == (n in ROOF) for n in info) and webp('props/atlas.webp') and blocks('props/atlas.bin')[2] == 16 and len(info) == int(const('src/view/objects/props.ts', r'THINGS = (\d+)'))
+info, g = meshes('props/things.bin'); assert set(info) == set(STREET + ROOF) and all(info[n]['roof'] == (n in ROOF) for n in info) and webp('props/atlas.webp') and blocks('props/atlas.bin')[2] == 16
 for n in info: assert g[f'{n}/0'] <= 900 and g[f'{n}/1'] <= 110, (n, g[f'{n}/0'], g[f'{n}/1'])
 
+marks, far = meshes('props/landmarks.bin'); assert len(info) + len(marks) <= int(const('src/view/objects/props.ts', r'THINGS = (\d+)')) and all(far[f'{n}/0'] <= 7000 and far[f'{n}/1'] <= 700 for n in marks), marks.keys()
+
 # ---- what a phone has to fetch
-start = ['vehicles/vehicles.json', 'vehicles/cars_far.bin', 'trees/far.json', 'trees/far.bin']; later = ['vehicles/cars.bin', 'vehicles/pictures.bin', 'trees/trees.bin', 'trees/leaves.bin', 'props/things.bin', 'props/atlas.bin']; packed = lambda names: sum(len(gzip.compress(data(n), 6)) for n in names) / 1e6
+start = ['vehicles/vehicles.json', 'vehicles/cars_far.bin', 'trees/far.json', 'trees/far.bin']; later = ['vehicles/cars.bin', 'vehicles/pictures.bin', 'trees/trees.bin', 'trees/leaves.bin', 'props/things.bin', 'props/landmarks.bin', 'props/atlas.bin']; packed = lambda names: sum(len(gzip.compress(data(n), 6)) for n in names) / 1e6
 assert packed(start) < 1.3 and packed(later) < 3.4, 'too much for a phone'; assert size('textures') < 9 and size('vehicles') + size('trees') + size('props') < 12, 'too much to download'
 left = [f for d, _, fs in os.walk(PUB) for f in fs if (f.endswith('.tmp') or f.endswith('.glb')) and any(k in d for k in ('textures', 'vehicles', 'trees', 'props'))]; assert not left or '--old' in sys.argv, left
 print('all good:', ', '.join(f'{k} {size(k):.2f} MB' for k in ('textures', 'vehicles', 'trees', 'props')), f'; a phone fetches {packed(start):.2f} MB of cars, trees and things before the start and {packed(later):.2f} MB later')

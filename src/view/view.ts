@@ -114,7 +114,7 @@ export class GameView implements View {
     b.pass(this.day.last, 'day', true)
     for (const p of this.day.passes) b.pass(p)
     this.shades()
-    for (const p of [this.join.passes[1]!, this.effects.volumes.march]) b.pass(p)
+    for (const p of [this.join.passes[1]!, this.effects.volumes.march, this.effects.volumes.trails]) b.pass(p)
     for (const p of [...this.thermal.passes, this.join.passes[2]!]) b.pass(p, 'heat')
     b.pass(this.thermal.last, 'heat', true)
     this.loader.early(this.phone, this.blocks)
@@ -130,7 +130,7 @@ export class GameView implements View {
     // the chip works on the shaders while the city is on its way
     const city = await coming
     this.builder.held = true
-    this.shadow.know(city.buildings ?? [])
+    this.shadow.know(city.buildings ?? []); this.effects.know(city.buildings ?? [])
     this.warmth = new Warmth(import.meta.env.BASE_URL, (city.half ?? 600) + 60, this.phone ? 1024 : 2048)
     // files count up to six sevenths, the rest is for the shaders
     this.parts = await this.loader.load(city, onProgress, this.phone, this.blocks)
@@ -327,6 +327,9 @@ export class GameView implements View {
 
   /** milliseconds of the chip for one picture */
   get cost(): number | null { return this.pace.cost }
+
+  /** how many steps simpler the picture has become because this machine is too slow, 0 to 2 */
+  get eased(): number { return this.ease }
 
   stats(): { drawCalls: number; triangles: number; width: number; height: number; quality: Quality } {
     const i = this.renderer.info.render

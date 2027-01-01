@@ -40,11 +40,11 @@ void main() {
 #endif
   for (int i = 0; i < uMarks; i++) {
     vec3 v = P - uMark[i].xyz, up = uMarkUp[i].xyz; float R = uMark[i].w, h = dot(v, up), r = length(v) / R;
-    // the shock runs over the ground and lifts the dust that lies there
+    // the shock runs over the ground and lifts the dust that lies there: a ragged ring with a sharp front and a long tail
     float young = uMarkUp[i].w;
-    if (young < .55) { float far_ = length(v - h * up) - 24. * (1. - exp(-young * 4.2)), front = exp(-far_ * far_ * (far_ > 0. ? 2.5 : .16)) * smoothstep(.55, .05, young) * smoothstep(2.5, .3, abs(h));
+    if (young < 1.6) { float far_ = length(v - h * up) - 32. * (1. - exp(-young * 3.)) + 3. * (noise(vec2(atan(v.z, v.x) * 6. + 20., float(i))) - .5), front = exp(-far_ * far_ * (far_ > 0. ? 1.8 : .06)) * smoothstep(1.6, .2, young) * smoothstep(3., .4, abs(h));
 #ifdef DAY
-      c.rgb = mix(c.rgb, (c.rgb * .5 + uLight * vec3(.3, .27, .225)), front * .62);
+      c.rgb = mix(c.rgb, c.rgb * .4 + uLight * vec3(.36, .31, .245), front * .8);
 #else
       c.r += front * 3.;
 #endif
@@ -65,8 +65,8 @@ void main() {
   vec3 l = sfShadowAxes * P;
   for (int i = 0; i < ${SMOKES}; i++) { vec4 b = uSmokeBox[i]; vec2 q = (l.xy - b.xy) / b.zw; if (max(abs(q.x), abs(q.y)) < 1.) { float t = texture(tSmoke, vec2(q.x * .5 + .5, (clamp(q.y * .5 + .5, .02, .98) + float(i)) / ${SMOKES}.)).r; c.rgb *= 1. - sunny * (1. - t); } }
   // a fire lights what is around it: brighter than daylight close by, and all there is at night
-  for (int i = 0; i < ${SMOKES}; i++) if (uFire[i].w > 0.) { vec3 v = P - uFire[i].xyz; float r2 = dot(v, v), flicker = .8 + .2 * sin(uTime * 11. + float(i)) * sin(uTime * 17.3); c.rgb += c.rgb / uLight * vec3(1., .42, .11) * uFire[i].w * flicker * .7 / (1. + r2 * .13); }
-  if (uFlash > 0.) { float r = distance(P, uBurst); c.rgb += (c.rgb * 3. + .02) * vec3(1., .78, .5) * uFlash / (1. + r * r * .02); }
+  for (int i = 0; i < ${SMOKES}; i++) if (uFire[i].w > 0.) { vec3 v = P - uFire[i].xyz; float r2 = dot(v, v), flicker = .8 + .2 * sin(uTime * 11. + float(i)) * sin(uTime * 17.3); c.rgb += c.rgb / uLight * vec3(1., .42, .11) * uFire[i].w * flicker * .7 / (1. + r2 * (uFire[i].w > 1. ? .06 : .13)); }
+  if (uFlash > 0.) { float r = distance(P, uBurst); c.rgb += (c.rgb * 3. + .02) * vec3(1., .78, .5) * uFlash / (1. + r * r * .035); }
   c.rgb += uVeil;
 #else
   if (uFlash > 0.) { float r = distance(P, uBurst); c.r += min(uFlash * uFlash * 3., 200.) / (1. + r * r * .015); }
@@ -77,6 +77,15 @@ void main() {
     vec2 s = vec2(textureSize(tCloud, 0)), q = uvAt * s - .5, f = fract(q), b = floor(q); vec4 v = vec4(0.); float w = 0.;
     for (int i = 0; i < 4; i++) { vec2 e = vec2(i & 1, i >> 1), n = (b + e + .5) / s; float k = (e.x > .5 ? f.x : 1. - f.x) * (e.y > .5 ? f.y : 1. - f.y) / (1. + 4. * abs(far(textureLod(tDepth, n, 0.).r) - z)) + 1e-5; v += textureLod(tCloud, n, 0.) * k; w += k; }
     v /= w; c.rgb = v.rgb + c.rgb * v.a;
+  }
+  // the flash itself: a ball of light in the air, in front of everything that lies behind it
+  if (uFlash > .05) {
+    vec3 way = P - uEye; float l = length(way); way /= l; float d2 = dot(uBurst - uEye, uBurst - uEye), t = min(dot(uBurst - uEye, way), l); d2 = max(d2 - 2. * t * dot(uBurst - uEye, way) + t * t, 0.);
+#ifdef DAY
+    c.rgb += uFlash * uLight * (vec3(1.3, 1.15, .95) / (1. + d2 * .9) + vec3(.12, .075, .035) / (1. + d2 * .03));
+#else
+    c.r += uFlash * 14. / (1. + d2 * .3);
+#endif
   }
 #endif
   o = vec4(c.rgb, 1.);

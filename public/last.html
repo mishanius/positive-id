@@ -13,11 +13,22 @@ button { font: inherit; padding: 14px 18px; background: #57e0c0; color: #06110e;
 <pre id="t">nothing noted yet</pre>
 <p><button id="c">Copy the text</button></p>
 <script>
-// reads what the game noted before the phone closed it; loads nothing of the game
+// reads what the game noted before the phone closed it; loads nothing of the game, and sends nothing
+function loading(l) {
+  if (!l) return 'start: not finished'
+  return 'start: after ' + l.total.toFixed(1) + ' s' + (l.kept ? ', from the phone itself' : '') + ' (page ' + l.page.toFixed(1) + ', line ' + l.net.toFixed(1) + ', unpacking ' + l.unpack.toFixed(1) + ', shaders ' + l.shaders.toFixed(1) + ', rest ' + l.rest.toFixed(1) + ')'
+}
+function missions(list) {
+  return list.slice(-3).reverse().map(function (m) {
+    var s = Math.round(m.seconds)
+    return 'mission ' + m.mission + ' (' + (m.end === 'playing' ? 'closed in the middle' : m.end) + ', ' + Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0') + '): ' + Math.round(m.rate) + ' pictures a second, the slowest tenth ' + Math.round(m.slow) + '; ' + m.width + ' x ' + m.height
+      + (m.width < m.widest ? ', at first ' + m.widest + ' wide' : '') + ', ' + m.quality + (m.eased ? ', shadows ' + m.eased + ' steps simpler' : '')
+  }).join('\n') || 'no mission played yet'
+}
 var t = document.getElementById('t'), out = []
 try {
   var r = JSON.parse(localStorage.getItem('pid.run') || 'null')
-  if (r) out.push('LAST STOP: ' + r.step, 'ended well: ' + (r.clean ? 'yes' : 'no') + ', falls: ' + r.falls, 'build ' + r.build + ', quality ' + r.quality, 'at ' + new Date(r.time).toLocaleTimeString(), 'loading: ' + (r.load ? Object.keys(r.load).map(function (k) { var v = r.load[k]; return k + ' ' + (typeof v === 'number' ? v.toFixed(2) + ' s' : v ? 'yes' : 'no') }).join(', ') : 'not finished'), 'errors: ' + (r.errors && r.errors.length ? r.errors.join(' | ').slice(0, 900) : 'none'))
+  if (r) out.push('LAST STOP: ' + r.step, 'ended well: ' + (r.clean ? 'yes' : 'no') + ', falls: ' + r.falls, 'build ' + r.build + ', quality ' + r.quality, 'at ' + new Date(r.time).toLocaleTimeString(), loading(r.load), missions(r.played || []), 'errors: ' + (r.errors && r.errors.length ? r.errors.join(' | ').slice(0, 900) : 'none'))
   else out.push('no note found on this phone')
 } catch (e) { out.push('cannot read: ' + e) }
 out.push('screen ' + screen.width + 'x' + screen.height + ' at ' + devicePixelRatio + ', cores ' + navigator.hardwareConcurrency, (navigator.userAgent.match(/OS [\d_]+|Version\/[\d.]+/g) || []).join(', '))

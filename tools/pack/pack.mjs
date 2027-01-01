@@ -31,7 +31,7 @@ export const MORE = [
   'sky/morning.bin', 'sky/noon.bin', 'sky/afternoon.bin', 'sky/dust.bin', 'sky/night.bin', 'world/warm/*.webp',
   // the city from near by comes before everything else, or the ground stays coarse
   'city/ground.bin', 'city/skins.bin',
-  'vehicles/cars.bin', 'vehicles/pictures.bin', 'trees/trees.bin', 'trees/leaves.bin', 'props/things.bin', 'props/atlas.bin',
+  'vehicles/cars.bin', 'vehicles/pictures.bin', 'trees/trees.bin', 'trees/leaves.bin', 'props/things.bin', 'props/landmarks.bin', 'props/atlas.bin',
   'city/ring.bin',
 ]
 

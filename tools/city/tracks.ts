@@ -1,6 +1,7 @@
 /**
- * Tracks over open land. In the map they are narrow paths with hard edges; in truth they are the land itself, driven bare. `bare` gives those triangles
- * back to the sand or soil around them, and `runs` says where the wheels go: smooth lines in short straight pieces, for marks with soft edges.
+ * Open land. Tracks are narrow paths with hard edges in the map; in truth they are the land itself, driven bare. And where the survey took a pale spot
+ * for paving, a small corner of paving lies alone in the sand. `bare` gives all those triangles back to the sand or soil around them, and `runs` says
+ * where the wheels go: smooth lines in short straight pieces, for marks with soft edges.
  */
 import type { CityData, GroundLayer } from '../../src/contracts.ts'
 import { BELT } from '../../src/view/city/layers.ts'
@@ -33,15 +34,32 @@ export function bare(data: CityData, bin: ArrayBuffer, tracks: Track[]): { data:
     }
     return null
   }
+  /** small pieces that lie in open land: what their triangles become */
+  const lonely = ({ v, ix }: { v: Float32Array; ix: Uint32Array }): ('soil' | 'sand' | null)[] => {
+    const up = new Int32Array(v.length / 3).map((_, i) => i), root = (a: number): number => { while (up[a] !== a) { up[a] = up[up[a]!]!; a = up[a]! } return a }, once = new Map<number, number>()
+    for (let t = 0; t < ix.length; t++) { const a = ix[t]!, b = ix[t - (t % 3) + ((t + 1) % 3)]!, key = Math.min(a, b) * 4e6 + Math.max(a, b); up[root(a)] = root(b); once.set(key, once.has(key) ? -1 : t) }
+    // of each piece: its area, the length of its border, and how much of that lies against sand and against soil
+    const pieces = new Map<number, [area: number, border: number, sand: number, soil: number]>(), of = (i: number): [number, number, number, number] => { const r = root(i); let q = pieces.get(r); if (!q) pieces.set(r, (q = [0, 0, 0, 0])); return q }
+    for (let t = 0; t < ix.length; t += 3) { const [a, b, c] = [ix[t]! * 3, ix[t + 1]! * 3, ix[t + 2]! * 3]; of(ix[t]!)[0] += Math.abs((v[b]! - v[a]!) * (v[c + 2]! - v[a + 2]!) - (v[c]! - v[a]!) * (v[b + 2]! - v[a + 2]!)) / 2 }
+    for (const t of once.values()) {
+      if (t < 0) continue
+      const a = ix[t]! * 3, b = ix[t - (t % 3) + ((t + 1) % 3)]! * 3, dx = v[b]! - v[a]!, dz = v[b + 2]! - v[a + 2]!, l = Math.hypot(dx, dz)
+      if (l < 0.05) continue
+      // the triangles look up, so the outside lies to the right
+      const q = of(ix[t]!), out = at((v[a]! + v[b]!) / 2 + (dz / l) * 1.2, (v[a + 2]! + v[b + 2]!) / 2 - (dx / l) * 1.2)
+      q[1] += l; if (out === 'sand') q[2] += l; else if (out === 'soil' || out === 'grass') q[3] += l
+    }
+    return Array.from({ length: ix.length / 3 }, (_, t) => { const [area, border, sand, soil] = of(ix[t * 3]!); return area < 260 && sand + soil > 0.66 * border ? (sand > soil ? 'sand' : 'soil') : null })
+  }
   const ground: CityData['ground'] = [], more: Uint32Array[] = []
   let end = bin.byteLength
   const list = (ix: number[]): { indexByte: number; indices: number } => { const a = Uint32Array.from(ix), where = end; more.push(a); end += a.byteLength; return { indexByte: where, indices: a.length } }
   const added: CityData['ground'] = []
   data.ground.forEach((g, i) => {
-    if (g.layer !== 'path') { ground.push(g); return }
-    const { v, ix } = lists[i]!, to: Record<'path' | 'soil' | 'sand', number[]> = { path: [], soil: [], sand: [] }
-    for (let t = 0; t < ix.length; t += 3) { const [a, b, c] = [ix[t]!, ix[t + 1]!, ix[t + 2]!]; to[around((v[a * 3]! + v[b * 3]! + v[c * 3]!) / 3, (v[a * 3 + 2]! + v[b * 3 + 2]! + v[c * 3 + 2]!) / 3) ?? 'path'].push(a, b, c) }
-    ground.push({ ...g, ...list(to.path) })
+    if (g.layer !== 'path' && g.layer !== 'plaza') { ground.push(g); return }
+    const { v, ix } = lists[i]!, to: Record<'rest' | 'soil' | 'sand', number[]> = { rest: [], soil: [], sand: [] }, alone = g.layer === 'plaza' ? lonely(lists[i]!) : []
+    for (let t = 0; t < ix.length; t += 3) { const [a, b, c] = [ix[t]!, ix[t + 1]!, ix[t + 2]!]; to[alone[t / 3] ?? (g.layer === 'path' ? around((v[a * 3]! + v[b * 3]! + v[c * 3]!) / 3, (v[a * 3 + 2]! + v[b * 3 + 2]! + v[c * 3 + 2]!) / 3) : null) ?? 'rest'].push(a, b, c) }
+    ground.push({ ...g, ...list(to.rest) })
     for (const layer of ['soil', 'sand'] as const) if (to[layer].length) added.push({ ...g, layer, ...list(to[layer]) })
   })
   const all = new Uint8Array(end)

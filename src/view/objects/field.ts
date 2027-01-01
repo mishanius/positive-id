@@ -20,23 +20,29 @@ export interface Model {
   from: number[]
   /** a ball around it at scale 1: height of the middle, radius */
   middle: number; radius: number
+  /** in a field that melts (three levels): 0 or 1, models with the same limits */
+  group?: number
 }
 /**
  * What stands somewhere, eight numbers each: x, y, z, turn, scale, one number 0..1 for all that is accidental about it, index of the model, one more for
- * its own use. In a field that `melts` the shader finds a share of 0.49 added to the index (this level is coming) or taken from it (it is going).
+ * its own use. In a field that `melts` the shader finds up to 0.49 added to the index: this level is coming, and draws so large a share of its dots; or
+ * taken from it: it is going, and draws the others.
  */
 export type Things = Float32Array
 
 const BLOCK = 100
 /** from this scale on every single thing is tested, below it whole blocks are taken */
 const SINGLE = 3
-/** where levels melt into each other: so far below and above a limit both are drawn, in this many steps */
-const MELT = 0.13, STEPS = 32
+/** in a field that melts one level takes the place of the other in so many seconds, and never turns back for less than this share of a limit */
+const MELT = 0.35, FIRM = 0.03
 interface List { meshes: THREE.Mesh<THREE.InstancedBufferGeometry>[]; data: THREE.InstancedInterleavedBuffer; count: number; mark: number; sent: number; triangles: number }
-interface Block { x: number; y: number; z: number; r: number; first: number; count: number; /** model, how many of it, next model ... */ share: number[] }
+interface Block { x: number; y: number; z: number; r: number; first: number; count: number; /** model, how many of it, next model ... */ share: number[]; /** how far the first and the second level have come, for both groups; the picture in which that was last true */ mix: [number, number, number, number]; last: number }
 
 export class Field {
   readonly object = new THREE.Group()
+  private readonly models: Model[]
+  private readonly name: string
+  private readonly melts: boolean
   private readonly lists: (List | null)[][]
   private readonly flat: List[] = []
   private readonly blocks: Block[] = []
@@ -47,13 +53,17 @@ export class Field {
   private readonly weight: number[][]
   /** under this many pixels a metre nothing is drawn at all */
   private readonly least: number
+  /** by group: the limits of its models */
+  private readonly limits: number[][] = []
   /** what `needed` said about each thing in this picture */
   private sight = new Uint8Array(0)
 
   /** `budget`: triangles in one picture; over it the simpler levels come sooner */
-  constructor(private readonly models: Model[], limit: number, private readonly name: string, private readonly melts = false) {
+  constructor(models: Model[], limit: number, name: string, melts = false) {
+    this.models = models; this.name = name; this.melts = melts
     this.budget = new Budget(limit)
     this.least = Math.min(...models.map((m) => (m.levels.length > m.from.length && m.levels.at(-1) ? 0 : m.from.at(-1)!)))
+    for (const m of models) this.limits[m.group ?? 0] ??= m.from
     const made = new Map<object, List>()
     this.lists = models.map((m) => m.levels.map((level) => {
       if (!level) return null
@@ -88,7 +98,7 @@ export class Field {
       }
       const share: number[] = []
       tally.forEach((c, m) => { if (c) share.push(m, c) })
-      blocks.push({ x: (x0 + x1) / 2, y: (y0 + y1) / 2, z: (z0 + z1) / 2, r: Math.hypot(x1 - x0, y1 - y0, z1 - z0) / 2, first: first[k]!, count, share })
+      blocks.push({ x: (x0 + x1) / 2, y: (y0 + y1) / 2, z: (z0 + z1) / 2, r: Math.hypot(x1 - x0, y1 - y0, z1 - z0) / 2, first: first[k]!, count, share, mix: [0, 0, 0, 0], last: -2 })
     }
     this.all = all; this.sight = new Uint8Array(all.length / 8)
   }
@@ -125,7 +135,10 @@ export class Field {
   /** blocks in the picture, with how large they appear; filled anew for every picture */
   private readonly near: { block: Block; seen: number; scale: number }[] = []
 
-  update(camera: THREE.PerspectiveCamera, pixelsPerMetre: (distance: number) => number): void {
+  private picture = 0
+  private time = 0
+
+  update(camera: THREE.PerspectiveCamera, pixelsPerMetre: (distance: number) => number, time = 0): void {
     const eye = camera.position, { all, near, budget, models, weight } = this
     for (const l of this.flat) { l.count = 0; l.mark = 17 }
     near.length = 0; budget.clear()
@@ -141,8 +154,10 @@ export class Field {
         if (see) { const model = all[i * 8 + 6]!; budget.count(scale, models[model]!.from, weight[model]!, see === 1 ? 1 : 0) }
       }
     }
-    const stretch = budget.stretch()
+    // a clock that stands still or jumps belongs to a single picture: everything is in its place at once
+    const stretch = budget.stretch(), passed = time - this.time, step = passed > 0 && passed < 1 ? passed / MELT : 1; this.time = time; this.picture++
     for (const { block: b, seen, scale } of near) {
+      if (this.melts) this.settle(b, scale / stretch, step)
       for (let i = b.first; i < b.first + b.count; i++) {
         const see = scale > SINGLE ? this.sight[i]! : seen
         if (!see) continue
@@ -151,14 +166,11 @@ export class Field {
         // what only throws its shadow into the picture may be simple
         let level = see === 1 ? 1 : 0
         while (level < from.length && s < from[level]!) level++
-        if (this.melts && see === 2) {
-          const fine = level > 0 && s > from[level - 1]! * (1 - MELT) ? level - 1 : level < from.length && s < from[level]! * (1 + MELT) ? level : -1
-          if (fine >= 0 && lists[fine] && lists[fine + 1]) {
-            const share = Math.round(((s / from[fine]! - 1) / MELT * 0.5 + 0.5) * STEPS) / STEPS
-            if (share > 0) this.put(lists[fine]!, i, share)
-            if (share < 1) this.put(lists[fine + 1]!, i, -share)
-            continue
-          }
+        if (this.melts) {
+          const g = (models[model]!.group ?? 0) * 2, first = see === 2 ? b.mix[g]! : 0, second = b.mix[g + 1]!, fine = lists[first > 0.5 ? 0 : 1]
+          if (level > 2) continue
+          if (second < 1) { if (second > 0 && fine) this.put(fine, i, second); this.put(lists[2]!, i, -second) } else if (first < 1) { if (first > 0) this.put(lists[0]!, i, first); this.put(lists[1]!, i, -first) } else this.put(lists[0]!, i, 0)
+          continue
         }
         if (lists[level]) this.put(lists[level]!, i, 0)
       }
@@ -171,13 +183,22 @@ export class Field {
     }
   }
 
+  /** which levels a block shows, and how far one has taken the place of the other */
+  private settle(b: Block, s: number, step: number): void {
+    const fresh = step >= 1 || b.last !== this.picture - 1; b.last = this.picture
+    for (let k = 0; k < 4; k++) {
+      const limit = this.limits[k >> 1]?.[k & 1] ?? Infinity, now = b.mix[k]!, want = s > limit * (1 + FIRM) ? 1 : s < limit * (1 - FIRM) ? 0 : Math.round(now)
+      b.mix[k] = fresh ? want : now + Math.max(-step, Math.min(step, want - now))
+    }
+  }
+
   /** one more copy of thing i in a list; `share` of its dots, or below 0 all but that share */
   private put(l: List, i: number, share: number): void {
     if ((l.count + 1) * 8 > l.data.array.length) this.room(l, l.count * 2)
     const to = l.data.array, k = l.count++ * 8, o = i * 8
     for (let j = 0; j < 8; j++) to[k + j] = this.all[o + j]!
-    if (Math.abs(share) < 1) to[k + 6]! += 0.49 * share
-    l.mark = (Math.imul(l.mark, 31) + i + share * STEPS * 65536) | 0
+    to[k + 6]! += 0.49 * share
+    l.mark = (Math.imul(l.mark, 31) + i + share * 2 ** 21) | 0
   }
 
   private seen(i: number): 0 | 1 | 2 {

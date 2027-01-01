@@ -55,25 +55,31 @@ Colour families of `Building.colour`, linear: 0 white 0.66 0.64 0.58 · 1 cream 
 ## 4. Streets
 
 - **Boulevards:** two lanes each way, a green strip of 3 to 8 m between them with **palms every 8 to 10 m** and low bushes or flowers, light grey double-headed lamps every 25 to 30 m, pavements of brick-red pavers.
-- **Kerbs** are painted blocks: **red and white** round every junction, roundabout and bus stop, **blue and white** along paid parking, bare concrete elsewhere. The paint is fresh and saturated: it is the first thing one recognises.
-- **Side streets:** two or three cars wide between two rows of parked cars; the rows stop at crossings and for trees. Dark round ficus crowns nearly touch across the road.
+- **Kerbs** are painted blocks: **red and white** along both sides of nearly all main streets, round every junction, roundabout and bus stop, black and white on a few strips and roundabouts, bare concrete in side streets. Blue and white
+  (paid parking) does not occur in this part of the city. The paint is fresh and saturated: it is the first thing one recognises.
+- **Side streets:** two or three cars wide. Parked cars stand along two kerbs in five, on a third to a half of their length, across to the kerb in a few short streets, and not at all on the others; the rows stop at crossings and for
+  trees. Dark round ficus crowns nearly touch across the road.
 - **Cars:** white, silver and grey most of all, then black, a few red and blue ones. Yellow number plates (no readable numbers in the game).
-- Steel bollards at corners, blue and white railings along some pavements, big green bins, thin cables between old houses, yard walls, hedges cut flat.
-- **Crossings** have wide white bars and a strip of studded pavers on both sides.
+- Steel bollards at corners, a few stretches of steel railing at the kerb (four of tubes in blue or red, the others plain bars), groups of two to four big green bins every 60 to 80 m, lamps on one side only, thin cables between old houses, yard walls, hedges cut flat.
+- **Crossings** have wide white bars and a strip of studded pavers on both sides. About a hundred can be seen from above and lie where they are in reality, the others by rule at the ends of streets.
+- **Roundabouts:** each one is different: a bed of red and pink flowers, bare sandy soil, four small olive trees, one broad tree, six palms.
 
 ## 5. Green, sand and sea
 
 - **Crowns cover** 34% of the ground between the houses in the north-east, 28% in the east and in the park, 25% in the south-east, 20% by the towers, 17% near the beach. Lawn is rare (3 to 4%); most open ground is dry
   grass, pavers and pale earth. In the game trees stand where they stand in reality, the widest crowns first; only the palms in the green strips and by the sea are set by rule.
 - **The park** is a pattern of groves and dry meadows, light curved paths, a round open-air theatre, blue and orange courts.
-- **The beach** is wide (65 to 120 m), flat and nearly empty of plants, darker in a strip of 5 to 8 m at the water, with a walk of light and red pavers behind it and a **red running track** along the boulevard. Low dunes lie between it and the villas in the north.
+- **The beach** is wide (65 to 120 m), flat and nearly empty of plants, darker in a strip of 5 to 8 m at the water. Low dunes lie between it and the villas in the north, a **red running track** along the boulevard.
+  Nobody puts up umbrellas there and no kiosk stands on the sand: there are 16 flat roofs of white cloth on four poles in two slanting rows, and a yellow lifeguard house.
+- **The walk by the sea** begins at a low wall with a broad light top. In the south behind it: 6 m of brown pavers, 8 m of lawn with low fan palms, a second path of 2 m, a hedge; farther north 18 to 20 m of light slabs and red-brown
+  pavers with planted beds.
 - **The sea** breaks in 2 to 4 white lines over the sand bars: turquoise close to the beach, deep blue-green behind.
 
 ## 6. What stands where (x, z)
 
 | Place | Around | Houses |
 |---|---|---|
-| Beach, promenade, dunes | from x -220 in the north (z -600) to x -600 at z 170 | kiosks |
+| Beach, promenade, dunes | from x -220 in the north (z -600) to x -600 at z 170 | white halls with arcades behind the walk |
 | Villas with tiled roofs | x -150 to 200, z -450 to 80 | 2 and 3 floors, close together, gardens |
 | Old blocks | x 200 to 600, z -600 to 150 | long ones 4 to 6 floors, compact ones 8 to 12 |
 | Coastal park | x -415 to 20, z -70 to 570 | open-air theatre at -131, -2 |
@@ -95,6 +101,7 @@ Seven roundabouts; the boulevard along the coast runs from north to south throug
 - `lanes`: `yield` never forms a circle. It lists the ways that cross or join this one and go first; look back from them for cars on their way there. Every lane has a `next`, nobody has to vanish.
   Turning places lie outside the square or at the ends of long dead ends.
 - `props`: lamps, bus stops, signs and bins look at the road; awnings and scaffolds away from their wall; traffic lights at the drivers who wait; benches where a sitting person looks.
+  A **landmark** is a prop, too (`amphitheatre`, `culture_hall` …); the house that it draws has `own: true` and stays in the list as walls.
 - `trees`: `scale` (0.4 to 1.9) is the real width of the crown divided by the width of the model: ficus 7.2 m, broadleaf 6.2, date palm 7.4, Washington palm 3.5, olive 4.6, cypress 2.4, bush 1.84, eucalyptus 7, sycamore 9,
   pine 6, bougainvillea 2.6. The sixth number is the colour of the crown in the sun, 0xRRGGBB with 32 steps a channel, 0 where nobody has measured it (palms and hedges set by rule).
 - `parking`: the order says what is filled first: whole rows and stretches of street, around the square the nearest ones; a few free places of every row come last. A fourth number 1: a bus stands there.

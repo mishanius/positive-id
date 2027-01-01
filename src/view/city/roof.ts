@@ -1,5 +1,5 @@
 /** Roofs: what a drone sees most. The same plan of stair heads and equipment serves the detailed and the simple house. */
-import type { Design } from './design.ts'
+import { hall, type Design } from './design.ts'
 import { Frame, MAT, type MeshWriter, type RGB } from './mesh.ts'
 import { boxAround, centre, edgeDistance, inset, inside, mainAxis, signedArea, triangulate } from './poly.ts'
 import { hash, part, Rand } from './rand.ts'
@@ -10,7 +10,9 @@ interface Head { ox: number; oz: number; tx: number; tz: number; u0: number; u1:
 /** beams over a terrace on the roof: middle, axis, half sizes */
 interface Pergola { x: number; z: number; tx: number; tz: number; a: number; b: number; wood: boolean }
 interface Pipe { x0: number; z0: number; x1: number; z1: number; r: number; dark: boolean }
-export interface RoofPlan { heads: Head[]; items: RoofItem[]; pipes: Pipe[]; pergolas: Pergola[]; axis: number }
+/** a long box that lies on the roof of a hall: a duct of sheet metal, or a skylight; middle, axis, half sizes, height */
+interface Crate { x: number; z: number; tx: number; tz: number; a: number; b: number; high: number; light: boolean }
+export interface RoofPlan { heads: Head[]; items: RoofItem[]; pipes: Pipe[]; pergolas: Pergola[]; crates: Crate[]; axis: number }
 
 const plans = new WeakMap<Design, RoofPlan>()
 export function roofPlan(d: Design): RoofPlan {
@@ -32,9 +34,9 @@ function pole(p: number[]): { x: number; z: number; r: number } {
 }
 
 function flatPlan(d: Design): RoofPlan {
-  const { p, b } = d, r = new Rand(hash(d.seed, 501)), axis = mainAxis(p), heads: Head[] = [], items: RoofItem[] = [], pipes: Pipe[] = [], pergolas: Pergola[] = []
+  const { p, b } = d, r = new Rand(hash(d.seed, 501)), axis = mainAxis(p), heads: Head[] = [], items: RoofItem[] = [], pipes: Pipe[] = [], pergolas: Pergola[] = [], crates: Crate[] = []
   const y = d.deck, tall = b.floors > 9, flats = b.kind === 'tower' || b.kind === 'slab', ax = Math.cos(axis), az = Math.sin(axis)
-  if (b.kind === 'kiosk' || d.area < 28) return { heads, items: d.area > 14 && r.chance(0.6) ? [{ name: 'ac_unit_big', ...at(pole(p)), y, heading: -axis, scale: 0.8 }] : [], pipes, pergolas, axis }
+  if (b.kind === 'kiosk' || d.area < 28) return { heads, items: d.area > 14 && r.chance(0.6) ? [{ name: 'ac_unit_big', ...at(pole(p)), y, heading: -axis, scale: 0.8 }] : [], pipes, pergolas, crates, axis }
 
   const fits = (h: Head): boolean => [[h.u0, h.d0], [h.u1, h.d0], [h.u0, h.d1], [h.u1, h.d1]].every(([u, e]) => {
     const x = h.ox + h.tx * u! - h.tz * e!, z = h.oz + h.tz * u! + h.tx * e!
@@ -128,7 +130,20 @@ function flatPlan(d: Design): RoofPlan {
     }
   }
   const straight = (): number => -axis + (Math.PI / 2) * r.int(4)
-  if (tall || b.kind === 'commercial' || b.kind === 'public') {
+  if (hall(b) && !tall && d.area > 220) {
+    // every shop has its own machines, in a row over it, with a duct beside them; and light from above for what lies deep inside
+    const n = d.sections, lit = r.chance(0.4), place = (u: number, v: number): [number, number] => [box.x + ax * u - az * v, box.z + az * u + ax * v]
+    for (let i = 0; i < n; i++) {
+      const mid = -box.a + (2 * box.a * (i + 0.5)) / n, half = box.a / n, v = r.range(-0.55, 0.55) * box.b, many = 1 + r.int(Math.min(5, 1 + Math.round(d.area / n / 70)))
+      for (let k = 0; k < many; k++) { const [x, z] = place(mid + (k - (many - 1) / 2) * 1.75 + r.range(-0.1, 0.1), v); if (free(x, z, 0.72)) put('ac_unit_big', x, z, -axis + (r.chance(0.5) ? Math.PI : 0), 0.72, r.range(0.9, 1.25)) }
+      for (const light of [false, lit]) {
+        if (light ? r.chance(0.25) : !r.chance(0.55)) continue
+        const along = r.chance(0.5), a = (light ? r.range(1.2, 2.6) : r.range(1.6, 4.5)), e = light ? r.range(0.7, 1) : 0.28, [x, z] = place(mid + r.range(-0.4, 0.4) * half, v + (v > 0 ? -1 : 1) * r.range(1.8, 4.5)), t = along ? axis : axis + Math.PI / 2, tx = Math.cos(t), tz = Math.sin(t)
+        if (![-1, -0.5, 0, 0.5, 1].every((k) => free(x + tx * a * k, z + tz * a * k, e + 0.15))) continue
+        crates.push({ x, z, tx, tz, a, b: e, high: light ? 0.45 : r.range(0.5, 0.75), light }); for (const k of [-0.8, -0.4, 0, 0.4, 0.8]) taken.push({ x: x + tx * a * k, z: z + tz * a * k, r: e })
+      }
+    }
+  } else if (tall || b.kind === 'commercial' || b.kind === 'public') {
     const want = tall ? 5 + r.int(9) : Math.min(26, Math.round(d.area / (b.kind === 'public' ? 170 : 75)))
     for (const s of grid(-axis, 2.1, 1.7, 0.8)) { if (items.length >= want) break; if (r.chance(0.85) && free(s.x, s.z, 0.72)) put('ac_unit_big', s.x, s.z, -axis + (r.chance(0.5) ? Math.PI : 0), 0.72) }
   }
@@ -143,7 +158,7 @@ function flatPlan(d: Design): RoofPlan {
     const u = r.range(h.u0 + 0.4, h.u1 - 0.4), e = r.range(h.d0 + 0.4, h.d1 - 0.4)
     if (!heads.some((q) => q !== h && q.high > h.high)) items.push({ name: r.chance(0.65) ? 'antenna' : 'satellite_dish', x: h.ox + h.tx * u - h.tz * e, z: h.oz + h.tz * u + h.tx * e, y: y + h.high, heading: 0.62 })
   }
-  return { heads, items, pipes, pergolas, axis }
+  return { heads, items, pipes, pergolas, crates, axis }
 
   function at(q: { x: number; z: number }): { x: number; z: number } { return { x: q.x, z: q.z } }
 }
@@ -211,9 +226,19 @@ export function roof(w: MeshWriter, d: Design, close: boolean): void {
     }
   }
   for (const h of plan.heads) head(w, d, h, close)
+  crates(w, d)
   beams(w, d, plan, close)
   if (close) { clutter(w, d, plan); cables(w, d, plan) }
   if (close) for (const q of plan.pipes) pipe(w, q, y)
+}
+
+/** ducts and skylights, the same in every form */
+export function crates(w: MeshWriter, d: Design): void {
+  for (const q of roofPlan(d).crates) {
+    w.paint(MAT.metal, q.light ? [0.8, 0.85, 0.87] : [0.7, 0.71, 0.71]); w.dirt = q.light ? 0.1 : 0.35; w.warm = q.light ? 0 : 0.2
+    new Frame(w, q.x, q.z, q.tx, q.tz, d.deck).block(-q.a, q.a, 0, q.high, -q.b, q.b)
+  }
+  w.dirt = 0; w.warm = 0
 }
 
 /** Black cables that run from the masts over the roof and down at its edge. */
@@ -352,7 +377,7 @@ function tiledPlan(d: Design): RoofPlan {
     if (r.chance(0.5) && Math.min(flat.a, flat.b) > 2.2) pergolas.push({ x: flat.x, z: flat.z, tx: Math.cos(axis), tz: Math.sin(axis), a: flat.a - 0.35, b: flat.b - 0.35, wood: r.chance(0.5) })
   } else if (q.a * q.b > 12) items.push({ name: 'solar_heater', x: q.x + Math.sin(south) * e + r.range(-0.8, 0.8) * Math.cos(south), z: q.z + Math.cos(south) * e, y: d.deck + (wide + 0.45 - e) * SLOPE - 0.35, heading: south })
   if (r.chance(0.5)) items.push({ name: 'satellite_dish', x: q.x - Math.cos(axis) * q.a * 0.5, z: q.z - Math.sin(axis) * q.a * 0.5, y: d.deck + wide * SLOPE * 0.9, heading: 0.6 })
-  return { heads: [], items, pipes: [], pergolas, axis }
+  return { heads: [], items, pipes: [], pergolas, crates: [], axis }
 }
 
 export const SLOPE = 0.52

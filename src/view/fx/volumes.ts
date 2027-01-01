@@ -4,6 +4,7 @@ import { Pass, target, type Target } from '../pass.ts'
 import { shared } from '../surface.ts'
 import type { Cloud } from './cloud.ts'
 import { billows } from './noise.ts'
+import { Trails } from './trails.ts'
 
 const marchShader = /* glsl */ `
 precision highp sampler3D;
@@ -61,6 +62,7 @@ export class Volumes {
   private readonly depth = { value: null as THREE.Texture | null }
   private readonly lens = { value: new THREE.Vector4() }
   readonly march: Pass
+  readonly trails = new Trails()
   private readonly making = billows()
   /** the noise of the billows is made: before that a cloud has none */
   ready = false
@@ -106,6 +108,7 @@ export class Volumes {
       v('uDrift').copy(wind).multiplyScalar(c.age * 0.7).add(middle.set(c.source.x, c.source.y + (c.kind === 'fire' ? c.age * 2.7 : 3.2 * (1 - Math.exp(-c.age * 0.5)) * 2 + c.age * 0.35), c.source.z))
       this.march.draw(renderer, this.half)
     }
+    if (this.trails.busy) this.trails.draw(renderer, this.half, depth, camera, wind, middle.copy(shared.sfSunColor.value).multiplyScalar(0.62 * Math.max(shared.sfSunDir.value.y + 0.25, 0.2)).add(v('uSky')), thermal)
     return this.half.texture
   }
 }

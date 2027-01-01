@@ -11,7 +11,27 @@ from shapely.geometry import LineString, Point, Polygon, box
 
 from geo import HERE, NEAR, areas, polygons, seed_of, union
 
+SAIL_SQUARE = (-292.0, -684.0)     # x, y (north): a round lawn with a ring of light path and steel sails in its middle
 WIDER = 1.4         # the circles of the survey lie inside the crowns; so much wider they cover the green best
+
+
+# What people see on the roundabouts: x, y (north) of the middle, the ground, then kinds of plants: how many, how far from the middle (1: the kerb), how large
+ROUNDABOUTS = [
+    (-21, 115, 'grass', [('bougainvillea', 11, 0.6, 0.45)]),        # low red and pink flowers
+    (-235, 60, 'soil', [('bush', 6, 0.55, 0.6)]),
+    (121, 192, 'grass', [('olive', 4, 0.5, 0.6), ('bush', 7, 0.78, 0.6)]),
+    (481, 568, 'grass', [('ficus', 1, 0.0, 1.1), ('bougainvillea', 6, 0.7, 0.45)]),
+    (164, -516, 'soil', []),
+    (254, -359, 'grass', [('bougainvillea', 13, 0.6, 0.45)]),       # a long bed of flowers
+    (-601, -319, 'grass', [('date_palm', 6, 0.6, 1.1), ('bush', 12, 0.84, 0.8)]),
+    (-460, -188, 'sand', [('washington_palm', 5, 0.45, 0.45)]),
+]
+
+
+def roundabout(isle) -> tuple | None:
+    """What is known of the middle of this roundabout: its ground and its plants."""
+    c = isle.centroid
+    return next(((ground, plants) for x, y, ground, plants in ROUNDABOUTS if math.hypot(c.x - x, c.y - y) < 12 and isle.area > 90), None)
 
 
 @functools.cache
@@ -50,6 +70,19 @@ def bushes() -> list[tuple]:
     return [(x, -z, w, 'bush', five_bits(colour)) for x, z, w, colour in sorted(facts()['ring']['bushes'], key=lambda t: math.hypot(t[0], t[1])) if w >= 1.4]
 
 
+def sea_palms(beds) -> list[tuple]:
+    """Palms in the lawn and the planted beds by the sea. The survey is not sure of each one from above, but people on the walk see them."""
+    return [(x, -z) for x, z, w, kind, colour, sure in facts()['trees'] if kind == 'palm' and 0.4 <= sure < 0.6 and beds.contains(Point(x, -z))]
+
+
+BEACH = {'shade roof': 'shade_roof', 'volleyball net': 'volleyball_net', 'painted block': 'painted_block', 'hexagon shade': 'hexagon_shade'}
+
+
+def beach() -> list[tuple]:
+    """What stands on the beach: name of its model, x, y (north), heading."""
+    return [(BEACH[b['what']], b['x'], -b['z'], round(math.radians(b['heading']), 3)) for b in facts()['beach'] if b['what'] in BEACH]
+
+
 @functools.cache
 def _strips() -> tuple:
     lines = [LineString([(x, -z) for x, z in s['p']]) for s in facts()['strips']]
@@ -57,7 +90,9 @@ def _strips() -> tuple:
 
 
 def strip(isle) -> str | None:
-    """What people on the street see in a green strip between two carriageways: palms, trees, mixed or few; None where nobody has looked."""
+    """What people on the street see in a green strip between two carriageways: palms, trees, mixed, few or only lawn; None where nobody has looked."""
+    if isle.contains(Point(SAIL_SQUARE)):
+        return 'lawn'
     lines, tree = _strips()
     seen: dict = {}
     for i in tree.query(isle, predicate='dwithin', distance=3.0):
@@ -65,6 +100,33 @@ def strip(isle) -> str | None:
         if s['where'] == 'strip' and s.get('grows'):
             seen[s['grows']] = seen.get(s['grows'], 0) + lines[i].intersection(isle.buffer(3.0)).length
     return max(seen, key=seen.get) if seen and max(seen.values()) > 4 else None
+
+
+@functools.cache
+def _sides() -> tuple:
+    """Pieces of street where people have looked at the kerbs."""
+    lines, _ = _strips()
+    own = [(line, s) for line, s in zip(lines, facts()['strips']) if s['where'] == 'street']
+    return own, shapely.STRtree([line for line, _ in own])
+
+
+def parked(p, d, side: int) -> tuple[str, float] | None:
+    """How cars stand beside a street at this place of its middle line: 'along', 'slanted', 'across' or 'none', and the share of the kerb that they
+    take; None where nobody has looked. `d`: the way the line runs, `side`: 1 on its right, -1 on its left."""
+    own, tree = _sides()
+    k = tree.query_nearest(p, max_distance=3.0)
+    if not len(k):
+        return None
+    line, s = own[k[0]]
+    at = line.project(p)
+    a, b = line.interpolate(max(at - 1, 0)), line.interpolate(min(at + 1, line.length))
+    same = (b.x - a.x) * d[0] + (b.y - a.y) * d[1] > 0
+    return s.get(('right' if same == (side > 0) else 'left') + '_parked')
+
+
+def railings() -> list[tuple]:
+    """Railings at the kerb: the line, and the name of the model: tubes bent in loops or level ones in strong colours, or plain straight bars."""
+    return [(LineString([(x, -z) for x, z in r['p']]), 'railing_bars' if 'straight' in r['how'] else 'railing') for r in facts().get('railings', [])]
 
 
 def palm_rows() -> list[tuple]:
@@ -100,6 +162,15 @@ def court(x: float, y: float) -> int | None:
     """The colour of the sports ground at this place, 0xRRGGBB, as far as the survey knows it."""
     near = [(math.hypot(c['x'] - x, -c['z'] - y), c['colour']) for c in facts().get('courts', [])]
     return int(min(near)[1][1:], 16) if near and min(near)[0] < 15 else None
+
+
+def sails() -> list[tuple]:
+    """Shade sails and tents over playgrounds and yards: x, y (north) and heading."""
+    out = []
+    for s in facts().get('sails', []):
+        (x0, z0), (x1, z1) = s['panels'][0]['p'][:2]
+        out.append((s['x'], -s['z'], round(math.atan2(x1 - x0, z1 - z0), 3)))
+    return out
 
 
 def tracks():

@@ -41,6 +41,20 @@ test('two taps go four times closer in 0.3 s, on a locked man too, and at the na
   if (game.sim.drone.mark) { game.twice(); run(game, 0.4); assert.ok(game.sim.drone.mark && zoom(game) > 45) }
 })
 
+test('a second tap never lets go of the man whom the first one has locked, however slow it is and wherever it lands', () => {
+  const game = begin(), { sim } = game, { drone } = sim, p = sim.armed.men[0], out: [number, number, number] = [0, 0, 0]
+  run(game, 1); game.resume()
+  for (const [wait, beside] of [[0.05, 0], [0.3, 0.05], [0.45, 0.2], [0.6, -0.3]]) {
+    drone.drop(); drone.pose({ x: p.x + 9, z: p.z + 6, short: 3 }); game.step(); drone.project(p.x, p.y + 0.9, p.z, out)
+    const tap = (by: number): void => { Object.assign(game.control, { tap: true, tapX: out[0] + by, tapY: out[1] }) }
+    tap(0); game.step(); assert.equal(drone.mark?.id, p.id)
+    run(game, wait); tap(beside); game.step(); tap(beside); run(game, 0.5)
+    assert.equal(drone.mark?.id, p.id, `after ${wait} s`); assert.ok(zoom(game) > 36 && zoom(game) < 44, `once closer, not twice: ${zoom(game)}`)
+  }
+  // later a tap beside him means: let go
+  run(game, 1); Object.assign(game.control, { tap: true, tapX: 0.2, tapY: 0.4 }); game.step(); assert.notEqual(drone.mark?.id, p.id)
+})
+
 test('after a hit the camera rests for four seconds and glides out; whoever touches it keeps it', () => {
   for (const touch of [0, 2, 4.6]) {
     const game = begin(small), { sim } = game

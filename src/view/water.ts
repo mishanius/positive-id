@@ -61,6 +61,8 @@ export class Water {
     return (Water.made ??= surfaceMaterial({
       name: 'sea', world: true, uniforms: { tShore: Water.shore },
       fragmentHead: /* glsl */ `
+        uniform sampler2D tShore;
+        float shoreX(float z) { float k = clamp((z + ${REACH}.) / ${2 * REACH}. * ${SAMPLES}. - .5, 0., ${SAMPLES - 1}.), f = fract(k); int i = int(k); return mix(texelFetch(tShore, ivec2(i, 0), 0).r, texelFetch(tShore, ivec2(min(i + 1, ${SAMPLES - 1}), 0), 0).r, f); }
         #ifndef SF_HEAT
         #ifdef SF_LEAN
         #define CALM(p) sfNoise(p)
@@ -69,15 +71,17 @@ export class Water {
         #define CALM(p) sfFbm(p)
         const int SHORT = 5, LINES = 3;
         #endif
-        uniform sampler2D tShore;
-        float shoreX(float z) { float k = clamp((z + ${REACH}.) / ${2 * REACH}. * ${SAMPLES}. - .5, 0., ${SAMPLES - 1}.), f = fract(k); int i = int(k); return mix(texelFetch(tShore, ivec2(i, 0), 0).r, texelFetch(tShore, ivec2(min(i + 1, ${SAMPLES - 1}), 0), 0).r, f); }
         /* slope of a train of waves: direction, length in metres, height in metres */
         vec2 wave(vec2 p, vec2 d, float l, float h, float bend) { float k = 6.2831853 / l, a = dot(p, d) * k - sqrt(9.81 * k) * sfTime + bend; return d * k * h * cos(a) * exp(sin(a) - 1.); }
         #endif`,
       surface: /* glsl */ `
         #ifdef SF_HEAT
-        // cold and even, with the cold sky in it; what drifts in it is a little warmer
-        s.sunWarm = 0.; s.mirror = .3; s.heat = -.9 + .9 * sfNoise(vWorld.xz * .02 + sfTime * .01); s.albedo = vec3(.05);
+        // Water has nearly the same temperature day and night: cooler than streets in the sun, warmer than all the land on a winter night. Seen from above it hardly
+        // mirrors the cold sky. Swell and wind draw faint streaks on it, waves that break are cooler, and so are the shallows
+        vec2 p = vWorld.xz; float off = vColor.r < .5 ? 400. : max(shoreX(p.y) - p.x, 0.);
+        float swell = sfNoise(vec2(p.x * .05 - sfTime * .12, p.y * .007 + 4.)) - .5, wind = sfNoise(vec2(p.x * .004 + p.y * .0016, p.y * .032 - p.x * .012) + sfTime * .004) - .5;
+        float waves = smoothstep(.56, .8, sfNoise(vec2(off * .2 + sfTime * .45, p.y * .018))) * exp(-off / 26.);
+        s.sunWarm = 0.; s.mirror = .035; s.heat = mix(.7, 8.4, sfNight) + .9 * swell + 1.2 * wind - mix(.5, 5., sfNight) * (exp(-off / 24.) + .55 * waves); s.albedo = vec3(.05);
         #else
         if (vColor.r < .5) {
           vec2 q = vWorld.xz; float murk = sfFbm(q * .05), seen = smoothstep(.6, .12, sfPixel);

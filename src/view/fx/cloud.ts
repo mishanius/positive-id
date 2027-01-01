@@ -12,11 +12,13 @@ const MOST = 640
 const X = 0, Y = 1, Z = 2, VX = 3, VY = 4, VZ = 5, R = 6, GROW = 7, MASS = 8, HEAT = 9, AGE = 10, LIFE = 11, DRAG = 12, LIFT = 13, COOL = 14, SOOT = 15, F = 16
 
 /** `dust`: what runs along the ground after a hit, and the spikes of earth. It is a cloud of its own, because it is wide and flat: the column keeps the fine grid for itself */
-export type CloudKind = 'blast' | 'wall' | 'fire' | 'dust'
+export type CloudKind = 'blast' | 'wall' | 'fire' | 'dust' | 'fall'
 
 export class Cloud {
   age = 0
   alive = false
+  /** the grid holds this cloud and no longer the one before it */
+  filled = false
   kind: CloudKind = 'blast'
   readonly texture: THREE.Data3DTexture
   /** the box around the cloud */
@@ -66,9 +68,10 @@ export class Cloud {
   }
 
   start(kind: CloudKind, at: THREE.Vector3, normal: THREE.Vector3, seed: number): void {
-    this.kind = kind; this.age = 0; this.alive = true; this.count = 0; this.due = 0; this.spawn = 0; this.smoulder = 0; this.seed = 1 + Math.floor(Math.abs(seed) * 1e6) % 2147483000
+    this.kind = kind; this.age = 0; this.alive = true; this.filled = false; this.count = 0; this.due = 0; this.spawn = 0; this.smoulder = 0; this.seed = 1 + Math.floor(Math.abs(seed) * 1e6) % 2147483000
     this.source.copy(at); this.burn = kind === 'fire' ? 1 : 0
-    if (kind === 'fire') return
+    // `fall`: whoever starts it puts the dust where the walls are (shaken)
+    if (kind === 'fire' || kind === 'fall') return
     const n = normal, r = () => this.rnd(), wall = kind === 'wall'
     this.off.set(wall ? n.x : 0, 0, wall ? n.z : 0).normalize()
     const dir = (spread: number): [number, number, number] => {
@@ -85,6 +88,11 @@ export class Cloud {
         const a = (i + r()) / 150 * 6.2832, along = Math.cos(a - street) ** 4, v = (6 + 15 * Math.sqrt(r())) * (0.75 + 0.75 * along)
         this.puff(at.x + Math.cos(a) * 1.5, at.y + 0.25 + r() * 0.4, at.z + Math.sin(a) * 1.5, Math.cos(a) * v, 0.2 + r() * 0.8, Math.sin(a) * v, 0.45 + r() * 0.5, 0.2 + r() * 0.34, 2 + r() * 2.9, 0, 6 + r() * 9, 1.5 + r() * 0.8, 0, 1, 0.06 + r() * 0.2)
       }
+      // the front of it: fast, thin and soon gone
+      for (let i = 0; i < 90; i++) {
+        const a = (i + r()) / 90 * 6.2832, along = Math.cos(a - street) ** 4, v = (22 + 20 * r()) * (0.8 + 0.4 * along)
+        this.puff(at.x + Math.cos(a) * 1.5, at.y + 0.3 + r() * 0.3, at.z + Math.sin(a) * 1.5, Math.cos(a) * v, 0.2 + r() * 0.9, Math.sin(a) * v, 0.6 + r() * 0.4, 0.9 + r() * 0.7, 2.6 + r() * 2.3, 0, 1.6 + r() * 2.4, 2 + r() * 0.5, 0, 1, 0.05 + r() * 0.12)
+      }
       this.spikes(at, dir)
       return
     }
@@ -100,6 +108,15 @@ export class Cloud {
     for (let i = 0; i < 90; i++) {
       const l = lumps[i % 6]!, [x, y, z] = dir(0.9), v = (4 + 12 * r()) * l.v, X = x * 0.5 + l.x * 0.7, Y = y * 0.5 + l.y * 0.7, Z = z * 0.5 + l.z * 0.7, lee = Math.max(0, Math.min(1, X * 0.93 + Z * 0.38 + 0.25)), low = r() * r()
       this.puff(at.x + X * r() * 2, at.y + 0.5 + Y * r() * 2, at.z + Z * r() * 2, X * v * (0.42 + 0.4 * lee), Y * v + (wall ? 2 + 6 * r() : 3 + 10 * (1 - low)), Z * v * (0.42 + 0.4 * lee), 0.8 + r() * (1.1 - 0.5 * lee), 0.18 + r() * 0.24, (32 + r() * 30) * l.mass * (1 - 0.6 * lee), 0.26 * r(), 26 + r() * 20, 1.25 + r() * 0.5, 3.4, 1.3, Math.min(0.9, l.soot + 0.34 * low))
+    }
+  }
+
+  /** dust that the shock has shaken off a wall: from (x0, z0) to (x1, z1), up to `top`; (nx, nz) points away from the house */
+  shaken(x0: number, z0: number, x1: number, z1: number, top: number, nx: number, nz: number): void {
+    const r = () => this.rnd(), n = Math.min(50, Math.round(Math.hypot(x1 - x0, z1 - z0) * top * 0.22))
+    for (let i = 0; i < n; i++) {
+      const k = r(), y = top * Math.sqrt(r()), out = 0.3 + r() * 0.5, v = 0.5 + 1.6 * r()
+      this.puff(x0 + (x1 - x0) * k + nx * out, y, z0 + (z1 - z0) * k + nz * out, nx * v, 0.3 - 1.4 * r(), nz * v, 0.45 + r() * 0.5, 0.35 + r() * 0.3, 1.1 + r() * 1.7, 0, 2.2 + r() * 3, 0.9, -1.1, 1, 0.03 + r() * 0.08)
     }
   }
 
@@ -164,12 +181,13 @@ export class Cloud {
     this.due -= dt
     if (this.due > 0 || !may) return false
     // a young cloud changes fast, an old one hardly
-    this.due = this.kind === 'fire' ? 0.05 : this.kind === 'dust' ? 0.07 : t < 1.5 ? 0 : t < 8 ? 0.04 : 0.09
+    this.due = this.kind === 'fire' ? 0.05 : this.kind === 'dust' || this.kind === 'fall' ? (t < 0.6 ? 0.03 : 0.08) : t < 1.5 ? 0 : t < 8 ? 0.04 : 0.09
     this.pour(turn, floor)
     return true
   }
 
   private pour(turn: THREE.Matrix3, floor: number): void {
+    this.filled = true
     const p = this.p, G = GRID, d = this.density, h = this.heat
     this.lowest.y = Math.max(this.lowest.y, floor - 0.2)
     this.min.copy(this.lowest).addScalar(-0.3); this.size.copy(this.highest).sub(this.min).addScalar(0.3)

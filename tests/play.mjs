@@ -327,6 +327,21 @@ if (what === 'outside') {
   say('one second of model time costs', await page.evaluate(() => { const t = performance.now(); window.__pid.step(20); return +((performance.now() - t) / 20).toFixed(1) }), 'ms on this machine')
 }
 
+if (what === 'pairs') {
+  // two taps on a man, quick and slow, exact and a little beside: he stays locked and comes closer
+  const page = await open('phone'), cdp = await page.context().newCDPSession(page), touch = (type, ...p) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: p.map(([x, y], id) => ({ x, y, id })) })
+  await page.evaluate(() => window.__pid.start(1, 3)); await page.waitForTimeout(800); let kept = 0, all = 0
+  for (const wait of [30, 90, 180, 280, 380]) for (const beside of [0, 14, -22]) {
+    const at = await page.evaluate(() => { const g = window.__pid.game, d = g.sim.drone, p = g.sim.armed.men.find((q) => !g.sim.town.world.between(...d.position, q.x, q.y + 1.2, q.z, true)) ?? g.sim.armed.men[0], o = [0, 0, 0]; d.drop(); d.pose({ x: p.x + 8, z: p.z + 8, short: 3 }); g.step(); d.project(p.x, p.y + 0.9, p.z, o); return { x: innerWidth / 2 + o[0] * innerHeight, y: innerHeight / 2 + o[1] * innerHeight } })
+    await touch('touchStart', [at.x, at.y]); await page.waitForTimeout(40); await touch('touchEnd'); await page.waitForTimeout(wait)
+    const first = await page.evaluate(() => window.__pid.game.sim.drone.mark?.id ?? (window.__pid.step(0.02), window.__pid.game.sim.drone.mark?.id))
+    await touch('touchStart', [at.x + beside, at.y]); await page.waitForTimeout(40); await touch('touchEnd'); await page.waitForTimeout(700)
+    const s = await page.evaluate(() => ({ id: window.__pid.game.sim.drone.mark?.id, zoom: window.__pid.state().zoom })), ok = first !== undefined && s.id === first && s.zoom > 30
+    all++; if (ok) kept++; else say('lost', wait, 'ms,', beside, 'px beside:', first, s)
+  }
+  say('the lock stayed in', kept, 'of', all, 'pairs of taps')
+}
+
 console.log(errors.length ? `${errors.length} errors` : 'no errors')
 await browser.close()
 server.close()

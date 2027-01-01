@@ -109,8 +109,29 @@ function cell(f: Frame, d: Design, c: Column, k: number): void {
       window(f, d, a0, b0, a1, b1, 0.12, h, c, true)
       break
     }
+    case K.arch: archway(f, d, c, k, 0); break
     default: f.front(c.u0, 0, c.u1, H, 0)
   }
+}
+
+/** A round arch: the wall around its curve, its inner side, and the glass far behind it. */
+function archway(f: Frame, d: Design, c: Column, k: number, v0: number): void {
+  const w = f.w, H = d.rise, [x0, b0, x1, b1] = c.hole!, a0 = c.u0 + x0, a1 = c.u0 + x1, m = (a0 + a1) / 2, r = (a1 - a0) / 2, high = Math.min(r, b1 - b0 - 0.3), from = b1 - high, deep = k ? 0.3 : 2.3, n = 8
+  const at = (i: number): [number, number] => { const t = Math.PI * (1 - i / n); return [m + r * Math.cos(t), from + high * Math.sin(t)] }
+  const quad = (q: [number, number, number][], nu: number, nv: number): void => { const i = w.count; for (const [u, v, e] of q) w.add(f.x(u, e), f.y + v, f.z(u, e), nv || nu ? f.tx * nu : f.nx, nv, nv || nu ? f.tz * nu : f.nz, u, v); w.quad(i) }
+  skin(w, d, k, c.accent)
+  f.front(c.u0, v0, a0, H, 0, 0.4, 0.1); f.front(a1, v0, c.u1, H, 0, 0.4, 0.1)
+  if (b0 > 0.1) f.front(a0, v0, a1, b0, 0)
+  for (let i = 0; i < n; i++) {
+    const [u, v] = at(i), [q, t] = at(i + 1), l = Math.hypot(q - u, t - v)
+    quad([[u, v, 0], [q, t, 0], [q, H, 0], [u, H, 0]], 0, 0)
+    // the underside of the curve looks at the middle
+    w.ao = 0.6; quad([[u, v, -deep], [q, t, -deep], [q, t, 0], [u, v, 0]], (t - v) / l, -(q - u) / l); w.ao = 1
+  }
+  w.ao = 0.7; f.right(a0, -deep, 0, b0, from); f.left(a1, -deep, 0, b0, from); w.ao = 1
+  w.paint(MAT.floor, [0.7, 0.66, 0.58]); w.ao = 0.7; f.top(k ? a0 : c.u0, k ? a1 : c.u1, -deep, 0, b0); w.ao = 1
+  w.paint(MAT.metal, d.style.frame); f.ring(a0 - 0.3, b0, a1 + 0.3, b1 + 0.1, a0 + 0.02, b0 + 0.05, a1 - 0.02, b1 - 0.05, -deep, 0)
+  pane(f, a0, b0 + 0.05, m - 0.03, b1, -deep - 0.02, 2, hash(c.seed, k)); pane(f, m + 0.03, b0 + 0.05, a1, b1, -deep - 0.02, 2, hash(c.seed * 13, k))
 }
 
 /** Frame, panes and roller shutter of an opening; `depth` is how far they sit in the wall. */
@@ -369,6 +390,7 @@ function groundCell(f: Frame, d: Design, c: Column): void {
     w.paint(d.b.colour === 7 ? MAT.concrete : MAT.plaster, s.wall, 0, d.seed); f.block(c.u0 - 0.02, c.u0 + 0.38, down, H - 0.5, -0.62, -0.02)
     return
   }
+  if (c.kind === K.arch) { archway(f, d, c, 0, down); return }
   skin(w, d, 0, c.accent)
   if (!c.hole) { f.front(c.u0, down, c.u1, H, 0, 0.45, 0.08); return }
   const [x0, b0, x1, b1] = c.hole, a0 = c.u0 + x0, a1 = c.u0 + x1

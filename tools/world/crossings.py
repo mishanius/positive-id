@@ -1,11 +1,12 @@
-"""Zebra crossings: the mapped ones first, then one on every arm of every junction, where the kerbs run straight."""
+"""Zebra crossings: first those that one sees from above, then the mapped ones, then one on every other arm of every junction, where the kerbs run straight."""
+import json
 import math
 
 import numpy as np
 import shapely
 from shapely.geometry import LineString, Point
 
-from geo import CLOSE, lines, points, polygons, tangent
+from geo import CLOSE, HERE, lines, points, polygons, tangent
 
 LENGTH = 3.6        # of the bars, along the road
 BEHIND = 1.3        # people wait this far from the kerb
@@ -52,6 +53,11 @@ def find(net, asphalt, islands, walls, frame=CLOSE, least=2) -> list[Crossing]:
     streets = [r for r in net.roads if r.rank >= least]
     lines_of = shapely.STRtree([r.line for r in streets])
     wanted = []
+    seen = [Point(x, -z) for x, z in json.loads((HERE / 'zebras.json').read_text())['zebras']]
+    for p in seen:
+        for i in lines_of.query_nearest(p, max_distance=2.0)[:1] if inner.contains(p) else ():
+            if not streets[i].ring:
+                wanted.append((-1, -streets[i].rank, streets[i], streets[i].line.project(p), streets[i].line))
     for p in points():
         if p['highway'] != 'crossing' or p['crossing'] == 'unmarked' or not inner.contains(p.shape):
             continue

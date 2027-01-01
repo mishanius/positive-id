@@ -127,7 +127,7 @@ vec3 cLoggia(vec2 q, vec4 gap, float wide, vec3 paint, vec4 r, vec3 V, out float
   float lit = 0.;
   if (ln > .03) { vec2 e = hit.xy + vec2(dot(sfSunDir, cT), sfSunDir.y) * hit.z / ln, o = smoothstep(vec2(-.04), vec2(.04), min(e - gap.xy, gap.zw - e)); lit = o.x * o.y; }
   warm = mix(.35, 1., lit);
-  return c * (ln > 0. ? mix(.27, clamp(face / max(ln, .25), .5, 1.5), lit) : .55) * mix(1., .72, hit.z / deep * step(lit, .5));
+  return c * (ln > 0. ? mix(.31, clamp(face / max(ln, .25), .5, 1.5), lit) : .55) * mix(1., .72, hit.z / deep * step(lit, .5));
 }
 
 /*
@@ -150,8 +150,8 @@ void cColumn(inout Surface s, vec2 wall, vec2 q, float wide, vec4 hole, int kind
     if (r.z < ((habits & 64) > 0 ? .78 : (habits & 32) > 0 ? .34 : .05)) {
       // closed with panes or plastic
       shadeOf = mix(vec3(.085, .095, .10), vec3(.56, .54, .48) * cSlats(wall.y, .046), step(.5, r.w)); shadeOf = mix(shadeOf, vec3(.62), cLines(q.x, 1.05, .07, cPx.x) * .9 + cBox(q, vec4(.1, 1.02, wide - .1, 1.09)));
-    } else if (sfPixel < .3) shadeOf = mix(cLoggia(q, gapR, wide, paint, r, V, warm), paint * mix(vec3(.20, .19, .185), vec3(.34, .32, .30), r.y), smoothstep(.2, .3, sfPixel));
-    else shadeOf = paint * mix(vec3(.20, .19, .185), vec3(.34, .32, .30), r.y);
+    } else if (sfPixel < .3) shadeOf = mix(cLoggia(q, gapR, wide, paint, r, V, warm), paint * mix(vec3(.23, .22, .215), vec3(.38, .36, .34), r.y), smoothstep(.2, .3, sfPixel));
+    else shadeOf = paint * mix(vec3(.23, .22, .215), vec3(.38, .36, .34), r.y);
     s.albedo = mix(mix(s.albedo, paint * 1.06, min(slab, 1.) * .8), shadeOf, gap); T(s.sunWarm *= mix(1., warm, gap);) s.ao *= 1. - .3 * gap;
     // the cap of the parapet catches the light, the slab above throws a line of shade
     s.albedo *= 1. + .16 * cBox(q, vec4(0., .95, wide, 1.02)) - .3 * cBox(q, vec4(0., 2.76, wide, 2.85)) * (1. - gap);
@@ -160,6 +160,7 @@ void cColumn(inout Surface s, vec2 wall, vec2 q, float wide, vec4 hole, int kind
   }
   if (hole.z <= hole.x) return;
   float mouth = cBox(q, hole);
+  if (kind == 13) { mouth *= cArch(q, hole); kind = 9; }
   if (mouth <= 0.) return;
   if (kind == 9) {
     // open pillars: one looks into the shade under the house

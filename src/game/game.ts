@@ -15,6 +15,8 @@ const MODES: SensorMode[] = ['day', 'whot', 'bhot']
 const ENDING = 3
 /** after a hit: so many seconds to look at it, then the camera glides out in so many to this view, if nobody touches anything */
 const REST = 4, OUT = 1.5, ROUND = WIDE / 12
+/** seconds after a lock in which another tap belongs to the one that took it */
+const PAIR = 0.7
 
 /** What the overlay shows before anything has happened. */
 export const nothing = (): HudState => ({
@@ -43,6 +45,8 @@ export class Game {
   private ending = -1
   /** seconds since the last hit, as long as nobody has touched anything; -1: nothing to do. And the view it began with */
   private rest = -1; private from = 0
+  /** the second tap of this lock has been there */
+  private paired = false
   private pending: { at: number; text: string; tone: Tone }[] = []
   private reports: Reports | null = null
   private confirmed = new Set<number>()
@@ -156,7 +160,21 @@ export class Game {
   /** Two taps in a row: four times closer at the place of the first, which the camera is already on its way to. At the narrow end back out. */
   twice(): void {
     const { drone } = this.sim
-    if (this.hud.phase === 'playing') this.control.zoom *= drone.short < drone.narrow * 1.6 ? drone.short / ROUND : 4
+    if (this.hud.phase !== 'playing') return
+    this.paired = true
+    this.control.zoom *= drone.short < drone.narrow * 1.6 ? drone.short / ROUND : 4
+  }
+
+  /**
+   * The second of two slow taps. The camera has turned to the man since the first, so the finger lands beside him, on nobody or on somebody else:
+   * it still belongs to the first, comes closer, and never lets go of him.
+   */
+  private pair(): void {
+    const { control, sim: { drone } } = this
+    if (drone.age < STEP * 1.5) this.paired = false
+    if (!control.tap || !drone.mark || drone.age > PAIR) return
+    control.tap = false
+    if (!this.paired) this.twice()
   }
 
   resume(): void { if (this.hud.phase === 'brief' || this.hud.phase === 'paused') this.hud.phase = 'playing' }
@@ -182,7 +200,7 @@ export class Game {
     if (h.phase === 'menu') this.wander()
     // while the player reads, the camera comes closer
     if (h.phase === 'brief' && sim.drone.short > MISSIONS[h.mission.number - 1].view) control.pinch = 1 + 0.2 * STEP
-    if (h.phase === 'playing') this.easeOut()
+    if (h.phase === 'playing') { this.pair(); this.easeOut() }
     const before = sim.events.length
     if (control.fire) { h.missiles.left--; this.shots++ }
     sim.step(control)

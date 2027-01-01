@@ -64,6 +64,8 @@ export class Drone {
   state: 'off' | 'locked' | 'blocked' | 'lost' = 'off'
   mark: Mark | null = null
   blockedFor = 0
+  /** seconds since the lock was taken */
+  age = 0
   /** direction of flight round the circle: 1 or -1 */
   way = 1
   /** it almost stands while a missile needs the view: in the easy missions no house slides in front of the target */
@@ -279,6 +281,7 @@ export class Drone {
   /** `prey` tells about the thing the lock follows; `find` looks for something to follow near a place of the picture, or near the cross. */
   step(dt: number, c: Control, prey: (m: Mark) => Prey, find: (x: number, y: number, tap: boolean) => Mark | null): void {
     this.fly(dt, c.circle)
+    this.age += dt
 
     if (c.drag) {
       if (this.mark) this.drop()
@@ -336,7 +339,7 @@ export class Drone {
   }
 
   private take(m: Mark, p: Prey): void {
-    this.mark = m; this.state = 'locked'; this.blockedFor = this.sinceDead = this.push = 0; this.vx = p.vx; this.vz = p.vz
+    this.mark = m; this.state = 'locked'; this.blockedFor = this.sinceDead = this.push = this.age = 0; this.vx = p.vx; this.vz = p.vz
     this.off[0] = p.dx; this.off[1] = p.dy; this.off[2] = p.dz
     this.glideTo(p.x + p.dx, p.y + p.dy, p.z + p.dz)
   }

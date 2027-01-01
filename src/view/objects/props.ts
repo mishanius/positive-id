@@ -7,7 +7,8 @@ import { Field, PLACE, type Model } from './field.ts'
 import { loadMeshes, loadPicture, once, settled, type Meshes, type Options } from './files.ts'
 
 export interface RoofItem { name: string; x: number; y: number; z: number; heading: number; scale?: number }
-type Info = Record<string, { size: [number, number, number]; middle: number; radius: number; roof: boolean }>
+/** `near`: pixels a metre from which a landmark has its near form; the far one is drawn from any distance */
+type Info = Record<string, { size: [number, number, number]; middle: number; radius: number; roof: boolean; near?: number }>
 
 /** the houses draw simple roof things themselves below this many pixels a metre (ROOF_ITEMS_FROM in city.ts) */
 const ROOF_FROM = 9
@@ -36,8 +37,8 @@ const SECOND: Record<string, [number, number, number][]> = {
 /** all these colours in one list, and for each thing: first of its own, how many, first of its second ones, how many */
 const TINTS: [number, number, number][] = [[0.8, 0.8, 0.8]], stretch = (list?: [number, number, number][]): [number, number] => (list ? [TINTS.push(...list) - list.length, list.length] : [0, 1])
 const COLOURS = new Map([...new Set([...Object.keys(OWN), ...Object.keys(SECOND)])].map((n) => [n, [...stretch(OWN[n]), ...stretch(SECOND[n])] as const]))
-/** things at most; places in the file are parts of so many metres */
-const THINGS = 24, METRES = 16
+/** things at most; places in the files are parts of so many metres: a landmark is a thing that stands there four times as large */
+const THINGS = 40, METRES = 16, LARGE = 64
 
 /** vThing: chance, 1 for a traffic light and -1 for a street lamp, °C of its own; vMatter: a line of LOOK; vCell: which of the sixteen */
 const HEAD = 'varying vec3 vOwn; flat varying vec3 vThing; flat varying vec4 vMatter; flat varying int vCell;'
@@ -94,6 +95,8 @@ export class Props {
   /** what was to be placed before the models were here */
   private readonly waiting: (() => void)[] = []
   private readonly index = new Map<string, number>()
+  /** by number of the model: 1, for landmarks 4 */
+  private readonly grown: number[] = []
   private readonly atlas: THREE.IUniform<THREE.Texture | null> = { value: null }
   private readonly colour = Array.from({ length: THINGS }, () => new THREE.Vector4(0, 1, 0, 1))
   /** for each thing: °C of its painted parts, how far its cloth moves, 1 for a traffic light and -1 for a street lamp */
@@ -125,22 +128,23 @@ export class Props {
   readonly finish = once('things', () => this.fill())
   private async fill(): Promise<void> {
     const { base, options: { phone, blocks } } = this
-    const [{ about, shapes }, atlas] = await Promise.all([loadMeshes<Info>(`${base}props/things.bin`, METRES), blocks ? loadBlocks(`${base}props/atlas.bin`, { anisotropy: 2 }) : loadPicture(`${base}props/atlas.webp`, { size: phone ? 512 : 0 })])
+    const [things, landmarks, atlas] = await Promise.all([loadMeshes<Info>(`${base}props/things.bin`, METRES), loadMeshes<Info>(`${base}props/landmarks.bin`, LARGE), blocks ? loadBlocks(`${base}props/atlas.bin`, { anisotropy: 2 }) : loadPicture(`${base}props/atlas.webp`, { size: phone ? 512 : 0 })])
     // sixteen materials side by side in one picture: far away they must not run into each other
     if (!blocks) atlas.minFilter = THREE.LinearMipmapNearestFilter
     this.atlas.value = atlas
-    for (const [name, i] of Object.entries(about)) this.model(name, i, shapes)
+    for (const [{ about, shapes }, grown] of [[things, 1], [landmarks, LARGE / METRES]] as const) for (const [name, i] of Object.entries(about)) this.model(name, i, shapes, grown)
     this.fields = ['things', 'roof things'].map((name, i) => new Field(this.models, BUDGET[phone ? 'phone' : 'computer'][i]!, name))
     for (const f of this.fields) this.object.add(f.object)
     // thousands of things: one lot at a time, and the page can breathe in between
     for (const place of this.waiting.splice(0)) { await new Promise((next) => setTimeout(next)); place() }
   }
 
-  private model(name: string, i: Info[string], shapes: Meshes<Info>['shapes']): void {
-    const id = this.models.length, tall = Math.max(...i.size), from = i.roof ? [28, ROOF_FROM] : [THREE.MathUtils.clamp(60 / tall, 9, 42), name === 'bollard' || name === 'sign_post' ? 5 : Math.max(0.9, 3 / tall)]
+  private model(name: string, i: Info[string], shapes: Meshes<Info>['shapes'], grown: number): void {
+    const id = this.models.length, tall = Math.max(...i.size), from = i.near ? [i.near, 0] : i.roof ? [28, ROOF_FROM] : [THREE.MathUtils.clamp(60 / tall, 9, 42), name === 'bollard' || name === 'sign_post' ? 5 : Math.max(0.9, 3 / tall)]
     this.colour[id]!.set(...(COLOURS.get(name) ?? [0, 1, 0, 1])); this.habit[id]!.set(PAINT_WARM[name] ?? 0, name === 'laundry_line' ? 0.05 : 0, name === 'traffic_light' ? 1 : name === 'street_lamp' ? -1 : 0)
-    this.index.set(name, id)
-    this.models.push({ levels: [...[0, 1].map((level) => ({ geometry: shapes[`${name}/${level}`]!, ...this.wear })), null], from, middle: i.middle, radius: i.radius })
+    if (id >= THINGS) throw new Error(`${name}: more things than the shader holds`)
+    this.index.set(name, id); this.grown.push(grown)
+    this.models.push({ levels: [...[0, 1].map((level) => ({ geometry: shapes[`${name}/${level}`]!, ...this.wear })), null], from, middle: i.middle / grown, radius: i.radius / grown })
   }
 
   /** `field`: 0 in the street, 1 on the roofs. `step`: how the chance of one thing follows from the one before, so that neighbours are never alike */
@@ -150,7 +154,7 @@ export class Props {
     for (let i = 0; i < items.length; i++) {
       const t = items[i]!, model = this.index.get(t.name)
       if (model === undefined) continue
-      things[o] = t.x; things[o + 1] = t.y; things[o + 2] = t.z; things[o + 3] = t.heading; things[o + 4] = t.scale ?? 1; things[o + 5] = ((first + i) * step) % 1; things[o + 6] = model; o += 8
+      things[o] = t.x; things[o + 1] = t.y; things[o + 2] = t.z; things[o + 3] = t.heading; things[o + 4] = (t.scale ?? 1) * this.grown[model]!; things[o + 5] = ((first + i) * step) % 1; things[o + 6] = model; o += 8
     }
     this.fields[field]!.add(things.subarray(0, o))
   }
@@ -158,7 +162,7 @@ export class Props {
   /** the things in the street that have come to the end of the list since the last time */
   grow(city: CityData): void {
     const from = this.known; this.known = city.props.length
-    this.place(0, city.props.slice(from).map(([name, x, z, heading]) => ({ name, x, y: name === 'beach_umbrella' ? 0.3 : 0.14, z, heading })), 0.61803399, from)
+    this.place(0, city.props.slice(from).map(([name, x, z, heading, y]) => ({ name, x, y: y ?? (name === 'beach_umbrella' ? 0.3 : 0.14), z, heading })), 0.61803399, from)
   }
 
   /** what stands on the roofs, as often as there is something new; drawn only from ROOF_FROM pixels a metre on */

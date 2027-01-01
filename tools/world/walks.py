@@ -152,8 +152,9 @@ class Walks:
         free = raised.intersection(frame).difference(walls).difference(layout.islands.buffer(0.3))
         kerb = lines(shapely.line_merge(street.buffer(KERB, quad_segs=5).boundary.intersection(union([free, layout.drives.intersection(frame)]))))
         blocked = union([street.buffer(0.2), walls, layout.water.buffer(3), layout.lake.buffer(0.6), layout.tree_beds.buffer(0.3)])
-        shapes = [f.shape for f in layout.foot + layout.trails] + layout.beach_walk
-        shapes += self.links_across(layout) + layout.aisles
+        by_sea = layout.coast
+        shapes = [f.shape for f in layout.foot + layout.trails] + [by_sea.near, by_sea.far, by_sea.second]
+        shapes += self.links_across(by_sea) + by_sea.down(layout.water, layout.beach) + layout.aisles
         blocked = union([blocked, layout.beds.buffer(0.5), layout.seats.buffer(0.6)])
         foot = [part for s in shapes for part in lines(s.intersection(frame).difference(blocked))]
         base = [l.simplify(0.12) for l in kerb if l.length > 3] + [l.simplify(0.15) for l in foot if l.length > 2.5]
@@ -264,22 +265,9 @@ class Walks:
         return out
 
     @staticmethod
-    def links_across(layout) -> list:
-        """Short ways between the two lines on the walk by the beach, and from there down to the sand."""
-        near, far = layout.beach_walk
-        out = []
-        for s in np.arange(6, near.length, 38.0):
-            a = near.interpolate(s)
-            b = far.interpolate(far.project(a))
-            out.append(LineString([a, b]))
-            if int(s / 38) % 2:
-                d = np.array(a.coords[0]) - np.array(b.coords[0])
-                d /= np.hypot(*d)
-                c = np.array(a.coords[0])
-                out.append(LineString([c, c + d * 34]))
-        # along the beach itself, where the sand is firm
-        shore = near.offset_curve(34 * (1 if near.offset_curve(20).distance(layout.water) < near.offset_curve(-20).distance(layout.water) else -1))
-        return out + [shore]
+    def links_across(by_sea) -> list:
+        """Short ways between the two lines on the walk by the beach."""
+        return [LineString([p, by_sea.near.interpolate(by_sea.near.project(p))]) for p in (by_sea.far.interpolate(s) for s in np.arange(6, by_sea.far.length, 38.0))]
 
     def graph(self, pieces, layout) -> None:
         at, nodes, edges = {}, [], set()

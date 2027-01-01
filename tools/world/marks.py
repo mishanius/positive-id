@@ -8,8 +8,9 @@ from shapely.geometry import LineString, Point
 from shapely.ops import substring
 
 from crossings import LENGTH
-from geo import BELT, CLOSE, heading, lines, points, round_corners, tangent, union
+from geo import BELT, CLOSE, heading, lines, points, polygons, round_corners, tangent, union
 from lanes import beside
+from parking import LONG
 
 DASH, SOLID, STOP, BAR, ARROW, BAY, GIVE = range(7)
 
@@ -110,7 +111,7 @@ def paint(layout) -> list[tuple]:
 
     # ---- bays
     seen = set()
-    for b in layout.rows:
+    for b in layout.rows + [b for b in layout.bays if b.long == LONG]:
         n = (-b.dy, b.dx)
         for s in (1, -1):
             x, y = b.x + n[0] * s * 1.25, b.y + n[1] * s * 1.25
@@ -119,6 +120,8 @@ def paint(layout) -> list[tuple]:
                 seen.add(key)
                 out.append((BAY, x, y, heading(b.dx, b.dy), 4.9, 0.1))
     for b in layout.bays:
+        if b.long == LONG:
+            continue
         for s in (1, -1):
             x, y = b.x + b.dx * s * 2.8, b.y + b.dy * s * 2.8
             key = (round(x * 2), round(y * 2))
@@ -157,20 +160,33 @@ def paint_outside(layout, belt) -> list[tuple]:
     return [m for m in out if BELT.contains(Point(m[1], m[2]))]
 
 
+# where the kerbs of the green strips are black and white: along the whole street at these places, x and y north, and on these roundabouts
+BLACK_STREETS, BLACK_RINGS = [(197, 207), (-101, 101)], [(-235, 60), (-460, -188), (254, -359)]
+
+
+def black_strips(layout):
+    """The ground round the edges of these strips and islands."""
+    roads = [r for r in layout.net.roads if r.rank >= 2]
+    names = {min(roads, key=lambda r: r.line.distance(Point(q))).name for q in BLACK_STREETS}
+    along = union([r.line.buffer(r.width / 2 + 2.0) for r in roads if r.name in names])
+    return union([p.buffer(0.15) for p in polygons(layout.islands) if p.intersection(along).area > 0.15 * p.area or any(p.centroid.distance(Point(q)) < 12 and p.area > 90 for q in BLACK_RINGS)])
+
+
 def kerbs(layout, edges: list[LineString]) -> list[tuple[LineString, str]]:
-    """Red and white where nobody may stop, blue and white along paid bays, grey everywhere else."""
+    """Red and white along the main streets and wherever nobody may stop, black and white on some green strips, grey everywhere else, as the survey saw it.
+    No blue and white in this part of the city."""
     stops = [p.shape for p in points() if p['highway'] == 'bus_stop' and CLOSE.contains(p.shape)]
     streets = {n for a in layout.net.arms if a.road.rank >= 3 for n in (a.a, a.b)}
     busy = [Point(layout.net.at[n]).buffer(17) for n in layout.net.junctions() if n in streets]
+    main = [r.line.buffer(r.width / 2 + 1.0, cap_style='flat') for r in layout.net.roads if r.rank >= 5]
     grey = union([c.line.buffer(LENGTH / 2 + 0.3, cap_style='square') for c in layout.crossings] + [layout.drives.buffer(0.4), layout.lots.buffer(0.4)])
-    red = union([c.line.buffer(13) for c in layout.crossings] + busy + [s.buffer(12) for s in stops]).difference(grey)
+    red = union([c.line.buffer(13) for c in layout.crossings] + busy + main + [s.buffer(12) for s in stops]).difference(grey)
     near_street = layout.street.buffer(0.3)
-    blue = union([b.rect.buffer(0.5) for b in layout.bays]).difference(red).difference(grey)
     whole = union(edges)
-    out = []
-    for colour, zone in (('redwhite', red.intersection(near_street.buffer(0.2))), ('bluewhite', blue)):
-        part = whole.intersection(zone)
-        out += [(l, colour) for l in lines(shapely.line_merge(part)) if l.length > 1.0]
+    black = black_strips(layout).difference(grey)
+    out = [(l, 'blackwhite') for l in lines(shapely.line_merge(whole.intersection(black))) if l.length > 1.0]
+    part = whole.intersection(red.difference(black).intersection(near_street.buffer(0.2)))
+    out += [(l, 'redwhite') for l in lines(shapely.line_merge(part)) if l.length > 1.0]
     rest = whole.difference(union([l.buffer(0.005, cap_style='flat') for l, _ in out]))
     out += [(l, 'grey') for l in lines(shapely.line_merge(rest)) if l.length > 0.3]
     return out

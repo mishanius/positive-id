@@ -8,7 +8,7 @@ import { habitsOf, isClosed, K, type Column, type Design, type Wall } from './de
 import { Frame, MAT, type MeshWriter, type RGB } from './mesh.ts'
 import { boxAround, clean, mainAxis, triangulate } from './poly.ts'
 import { hash, part } from './rand.ts'
-import { roof, roofPlan, sound, yard } from './roof.ts'
+import { roof, roofPlan, sound, yard, crates } from './roof.ts'
 
 const TILE: RGB = [0.72, 0.67, 0.58]
 
@@ -167,6 +167,7 @@ export function wide(w: MeshWriter, d: Design): void {
     w.paint(MAT.deck, s.top, s.deck, h.lift ? 3 : 1); w.dirt = 0.1; f.top(h.u0 + 0.12, h.u1 - 0.12, h.d0 + 0.12, h.d1 - 0.12, h.high + 0.03)
   }
   w.dirt = 0
+  crates(w, d)
 }
 
 /**
@@ -184,6 +185,7 @@ export function caster(w: MeshWriter, d: Design, near: boolean): void {
   wall(rim, d.deck - 0.1, d.b.h - 0.02); lid(p, d.deck - 0.07)
   if (open && near) lid(p, foot)
   for (const h of roofPlan(d).heads) { const f = new Frame(w, h.ox, h.oz, h.tx, h.tz, d.deck), e = 0.05; f.block(h.u0 + e, h.u1 - e, h.from, h.high - e, h.d0 + e, h.d1 - e) }
+  crates(w, d)
   if (!near) return
   for (const q of d.walls) {
     if (q.hidden) continue

@@ -1,5 +1,6 @@
 import type { DebugApi, GameEvent, PeopleData, Quality, SensorMode, TimeOfDay, VehiclesData } from './contracts.ts'
 import { Sound } from './audio/sound.ts'
+import { Diary } from './game/diary.ts'
 import { Frames } from './game/frame.ts'
 import { Game, nothing } from './game/game.ts'
 import { breathe, calmly, guard, watch } from './game/guard.ts'
@@ -167,6 +168,21 @@ let last = 0, rest = 0, frozen = false, rate = 0
 /** seconds since the first picture, and in the present phase; and what the record says about it */
 let running = 0, since = 0, told = 0, phase = ''
 
+/** What each mission was like on this phone. */
+const diary = new Diary(guard.run.played)
+let played: unknown = null, second = 0
+function count(dt: number): void {
+  const { hud: h, sim } = game!
+  if (h.phase === 'playing') {
+    if (sim !== played) { played = sim; diary.begin(h.mission.number) }
+    diary.picture(dt)
+    if ((second += dt) < 1) return
+  } else if (!played || h.phase === 'paused') return
+  second = 0
+  diary.note(view.stats(), view.eased)
+  if (h.phase !== 'playing') { diary.end(h.phase === 'won' || h.phase === 'lost' ? h.phase : 'left'); played = null }
+}
+
 /** The record is written every five seconds: so it says what was going on when the page was closed. */
 function log(dt: number): void {
   const h = game!.hud, now = `${h.phase === 'menu' ? 'menu' : `mission ${h.mission.number}`} ${h.phase === 'playing' || h.phase === 'menu' ? '' : h.phase}`.trim()
@@ -203,6 +219,7 @@ function tick(now: number): void {
   if (!frozen && !covered()) advance(Math.min(dt, 0.25))
   picture(dt)
   uncover()
+  count(Math.min(dt, 1))
   log(Math.min(dt, 1))
 }
 

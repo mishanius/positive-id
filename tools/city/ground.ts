@@ -1,6 +1,6 @@
 /** The ground, worked out at home from the full map: its pieces in blocks, the lines and maps that the shader asks, and everything that lies on it. */
 import type { CityData, GroundLayer } from '../../src/contracts.ts'
-import { BELT, DECAL, DRY, DUNES, GRID, HALF, LAWN, LAYER, SQUARE } from '../../src/view/city/layers.ts'
+import { BELT, DECAL, DRY, DUNES, GREY, GRID, HALF, LAWN, LAYER, SQUARE } from '../../src/view/city/layers.ts'
 import { eachLine, REACH, type Lines } from '../../src/view/city/lines.ts'
 import type { Range } from '../../src/view/city/pieces.ts'
 import { inside } from '../../src/view/city/poly.ts'
@@ -45,7 +45,7 @@ export function makeGround(data: CityData, bin: ArrayBuffer, green: (x: number, 
     const layer = LAYER[g.layer as Exclude<GroundLayer, 'water'>], v = new Float32Array(bin, g.vertexByte, g.vertices * 3), ix = new Uint32Array(bin, g.indexByte, g.indices), seed = pieceSeeds(v, ix, layer)
     if (layer === LAYER.court || layer === LAYER.playground) paintFloors(v, ix, seed, (x, z) => (layer === LAYER.court && x > -95 && x < 75 && z > -670 && z < -140 ? RED_TRACK : floor(layer === LAYER.court, x, z)))
     for (let t = 0; t < ix.length; t += 3) { const [a, b, c] = [ix[t]! * 3, ix[t + 1]! * 3, ix[t + 2]! * 3]; fill(layerMap, layer + 1, v[a]!, v[a + 2]!, v[b]!, v[b + 2]!, v[c]!, v[c + 2]!) }
-    meshes.push({ layer, v, ix, seed, kind: layer === LAYER.grass ? lawns(v, ix, seed, green) : layer === LAYER.plaza ? squares(v, ix, data) : layer === LAYER.sand ? dunes(v, ix, seed) : null }); seeds.push(seed)
+    meshes.push({ layer, v, ix, seed, kind: layer === LAYER.grass ? lawns(v, ix, seed, green) : layer === LAYER.plaza ? squares(v, ix, data) : layer === LAYER.sand ? dunes(v, ix, seed) : layer === LAYER.pavement ? greyOnes(v, ix) : null }); seeds.push(seed)
   }
   const layerAt = (x: number, z: number): number => { const i = Math.floor((x + HALF) / CELL), k = Math.floor((z + HALF) / CELL); return i < 0 || k < 0 || i >= N || k >= N ? -1 : layerMap[k * N + i]! - 1 }
   // which piece lies where, in steps of 86 cm: whoever paints a mark has to know what shows through it
@@ -199,6 +199,15 @@ function squares(v: Float32Array, ix: Uint32Array, data: CityData): Uint8Array {
   return out
 }
 
+/** Pavements are laid with red-brown stones, only those of the diagonal street in the north-east are grey. */
+function greyOnes(v: Float32Array, ix: Uint32Array): Uint8Array {
+  const [x0, z0, dx, dz] = [121, -192, Math.sin(1.204), -Math.cos(1.204)] as const
+  return Uint8Array.from({ length: ix.length / 3 }, (_, t) => {
+    const [a, b, c] = [ix[t * 3]! * 3, ix[t * 3 + 1]! * 3, ix[t * 3 + 2]! * 3], x = (v[a]! + v[b]! + v[c]!) / 3 - x0, z = (v[a + 2]! + v[b + 2]! + v[c + 2]!) / 3 - z0, along = x * dx + z * dz
+    return along > -15 && along < 900 && Math.abs(x * dz - z * dx) < 24 ? GREY : 0
+  })
+}
+
 /** Sand that never comes down to the water is no beach. */
 function dunes(v: Float32Array, ix: Uint32Array, seed: Uint16Array): Uint8Array {
   const low = new Map<number, number>()
@@ -240,7 +249,7 @@ function allLines(data: CityData): Lines {
     sets.push(many)
   }
   const block = (p: number[]): number => { const m = p.length >> 2 << 1; return Math.floor((p[m]! + 2000) / 100) * 64 + Math.floor((p[m + 1]! + 2000) / 100) }
-  set(data.curbs.map((c) => ({ p: c.p, kind: c.c === 'redwhite' ? 1 : c.c === 'bluewhite' ? 2 : 0 })).sort((a, b) => block(a.p) - block(b.p)), REACH[0])
+  set(data.curbs.map((c) => ({ p: c.p, kind: { redwhite: 1, bluewhite: 2, blackwhite: 3 }[c.c as string] ?? 0 })).sort((a, b) => block(a.p) - block(b.p)), REACH[0])
   set(data.lanes.map((l) => ({ p: l.p, kind: l.kind === 'lane' ? 0 : l.kind === 'turn' ? 1 : 2 })), REACH[1])
   set(data.buildings.filter((b) => b.near).map((b) => ({ p: b.p, kind: 0 })), REACH[2])
   return { points: Float32Array.from(points), runs: Uint16Array.from(runs), kinds: Uint8Array.from(kinds), sets }
@@ -265,15 +274,15 @@ function nearestMaps(lines: Lines): { nearest: Uint16Array; wall: Float32Array }
   return { nearest, wall }
 }
 
-/** red: sand and soil near by, green: grass near by, blue: under a tree, alpha: near a house. Soft things need no fine grid. */
+/** red: sand (all of it) and soil (two thirds) near by, green: grass near by, blue: under a tree, alpha: near a house. Soft things need no fine grid. */
 function zoneMap(data: CityData, layerMap: Uint8Array, wall: Float32Array): Ground['zone'] {
   const fine = new Float32Array(N * N * 4), tmp = new Float32Array(N * N), side = 512, k0 = N / side, out = new Uint8Array(side * side * 4)
-  const soften = (k: number, is: (l: number) => boolean): void => {
-    const at = (x: number, z: number): number => (is(layerMap[Math.min(N - 1, Math.max(0, z)) * N + Math.min(N - 1, Math.max(0, x))]! - 1) ? 255 : 0)
+  const soften = (k: number, of: (l: number) => number): void => {
+    const at = (x: number, z: number): number => of(layerMap[Math.min(N - 1, Math.max(0, z)) * N + Math.min(N - 1, Math.max(0, x))]! - 1)
     for (let z = 0; z < N; z++) for (let x = 0; x < N; x++) tmp[z * N + x] = (at(x - 1, z) + 2 * at(x, z) + at(x + 1, z)) / 4
     for (let z = 0; z < N; z++) for (let x = 0; x < N; x++) fine[(z * N + x) * 4 + k] = (tmp[Math.max(0, z - 1) * N + x]! + 2 * tmp[z * N + x]! + tmp[Math.min(N - 1, z + 1) * N + x]!) / 4
   }
-  soften(0, (l) => l === LAYER.sand || l === LAYER.soil); soften(1, (l) => l === LAYER.grass)
+  soften(0, bareness); soften(1, (l) => (l === LAYER.grass ? 255 : 0))
   for (const [x, z, species, scale] of data.trees) {
     const name = data.species[species] ?? '', R = (name.includes('palm') ? 1.3 : name === 'hedge' || name === 'bush' ? 1 : name === 'cypress' ? 1.2 : 2.9) * scale + 0.5, from = (v: number): number => Math.max(0, Math.floor((v - R + HALF) / CELL)), to = (v: number): number => Math.min(N - 1, Math.ceil((v + R + HALF) / CELL))
     for (let k = from(z); k <= to(z); k++) for (let i = from(x); i <= to(x); i++) {
@@ -289,6 +298,8 @@ function zoneMap(data: CityData, layerMap: Uint8Array, wall: Float32Array): Grou
   }
   return { side, data: out }
 }
+/** the shader tells dunes from earth by this, without a line between them */
+const bareness = (layer: number): number => (layer === LAYER.sand ? 255 : layer === LAYER.soil ? 170 : 0)
 /** 26 steps are enough for something soft, and pack better than 256 */
 const few = (v: number): number => Math.min(255, Math.round(v / 10) * 10)
 
@@ -311,7 +322,7 @@ function belt(data: CityData, bin: ArrayBuffer): Ground['belt'] & { at: (x: numb
     for (let z = 0; z < n; z++) for (let x = 0, r = z * n; x < n; x++) tmp[r + x] = (at(r + Math.max(0, x - 1)) + 2 * at(r + x) + at(r + Math.min(n - 1, x + 1))) >> 2
     for (let z = 0; z < n; z++) { const r = z * n, u = Math.max(0, z - 1) * n, d = Math.min(n - 1, z + 1) * n; for (let x = 0; x < n; x++) out[(r + x) * 4 + k] = few((tmp[u + x]! + 2 * tmp[r + x]! + tmp[d + x]!) >> 2) }
   }
-  soften(0, (i) => (kinds[i] === LAYER.soil + 1 || kinds[i] === LAYER.sand + 1 ? 255 : 0)); soften(1, (i) => (kinds[i] === LAYER.grass + 1 ? 255 : 0)); soften(3, (i) => houses[i]!)
+  soften(0, (i) => bareness(kinds[i]! - 1)); soften(1, (i) => (kinds[i] === LAYER.grass + 1 ? 255 : 0)); soften(3, (i) => houses[i]!)
   const cell = (v: number): number => Math.floor(((v + BELT) / (2 * BELT)) * n)
   for (const [x, z, , scale] of data.trees) { const i = cell(x), k = cell(z); if (i >= 0 && k >= 0 && i < n && k < n) out[(k * n + i) * 4 + 2] = few(Math.min(255, 170 * scale)) }
   return { side: n, data: out, at: (x, z) => { const i = cell(x), k = cell(z); return i < 0 || k < 0 || i >= n || k >= n ? -1 : kinds[k * n + i]! - 1 } }
@@ -388,6 +399,28 @@ function marksOf(data: CityData, bin: ArrayBuffer, layerAt: (x: number, z: numbe
     put(DECAL.oil, px + r.range(-0.2, 0.2), pz + r.range(-0.2, 0.2), r.range(0, 3), r.range(0.5, 1.5), r.range(0.4, 1), beyond ? LAYER.parking : undefined)
   }
   along(34, 0.8, (x, z, h) => { const [px, pz] = shift(x, z, h, r.range(-1, 1)); put(DECAL.manhole, px, pz, h, 1.06, 1.02) })
+  // the yards: covers of the drains that run along the houses, trenches from the walls outwards, repairs and cracks in the paving
+  const under = (x: number, z: number): number => { const l = layerAt(x, z); return l >= 0 || Math.max(Math.abs(x), Math.abs(z)) < HALF ? l : beltAt(x, z) }, paved = (x: number, z: number): boolean => under(x, z) === LAYER.plaza
+  for (const b of data.buildings) {
+    if (Math.max(Math.abs(b.p[0]!), Math.abs(b.p[1]!)) > (data.reach ?? 1600) || b.kind === 'kiosk' || (!b.near && b.kind === 'villa')) continue
+    const n = b.p.length, every = b.near ? 11 : 38
+    let rest = r.range(2, every)
+    for (let i = 0; i < n; i += 2) {
+      const ax = b.p[i]!, az = b.p[i + 1]!, dx = b.p[(i + 2) % n]! - ax, dz = b.p[(i + 3) % n]! - az, l = Math.hypot(dx, dz), h = Math.atan2(dx, dz), nx = -dz / l, nz = dx / l
+      for (; rest < l; rest += every * r.range(0.7, 1.3)) {
+        const o = r.range(1.9, 3.4), x = ax + (dx * rest) / l + nx * o, z = az + (dz * rest) / l + nz * o, on = under(x, z)
+        if (on === LAYER.plaza || on === LAYER.pavement || on === LAYER.soil || on === LAYER.grass) put(DECAL.manhole, x, z, h, 1.06, 1.02, on)
+      }
+      rest -= l
+      // a pipe has been laid from the house to the street
+      if (l > 8 && r.chance(b.near ? 0.16 : 0.05)) { const s = r.range(2, l - 2), long = r.range(5, 14), at = (d: number): [number, number] => [ax + (dx * s) / l + nx * d, az + (dz * s) / l + nz * d]; if ([0.6, 0.35, 0.7, 1].every((k) => paved(...at(0.3 + long * k)))) { const [x, z] = at(0.3 + long / 2); put(DECAL.patch, x, z, h + Math.PI / 2, long, r.range(0.5, 0.9), LAYER.plaza) } }
+    }
+  }
+  for (let i = 0; i < 9000; i++) {
+    const x = r.range(-HALF, HALF), z = r.range(-HALF, HALF), h = r.range(0, 6.283), l = r.range(1.4, 6)
+    if (!paved(x, z) || !paved(x + Math.sin(h) * l * 0.55, z + Math.cos(h) * l * 0.55) || !paved(x - Math.sin(h) * l * 0.55, z - Math.cos(h) * l * 0.55)) continue
+    if (i % 3) put(DECAL.crack, x, z, h, l * 1.2, 0.6, LAYER.plaza); else put(DECAL.patch, x, z, h, l, r.range(0.7, 2.2), LAYER.plaza)
+  }
   for (const c of data.curbs) {
     const l = length(c.p)
     for (let s = r.range(4, 30); s < l - 1; s += r.range(26, 44)) {

@@ -3,7 +3,7 @@
  * 60 triangles. Its windows and balconies are worked out by the shader (cWallOf in walls.ts), so it stays sharp when the camera comes close.
  */
 import type { Building } from '../../contracts.ts'
-import { habitsOf, makeStyle } from './design.ts'
+import { habitsOf, hall, makeStyle, sectionsOf } from './design.ts'
 import type { Look } from './looks.ts'
 import { Frame, MAT, type MeshWriter, type RGB } from './mesh.ts'
 import { boxAround, clean, edgeDistance, inside, mainAxis, triangulate } from './poly.ts'
@@ -54,7 +54,7 @@ export function outer(w: MeshWriter, t: MeshWriter, b: Building, index: number, 
     if (tiled) return
     // the roof with a wall round it: a light edge from above, and its inner side
     const o = boxAround(q, axis), lie = (m: MeshWriter, x: number, y: number, z: number): number => m.add(x, y, z, 0, 1, 0, (x - o.x) * c + (z - o.z) * k, -(x - o.x) * k + (z - o.z) * c), tri = triangulate(q), lip = sound(q, 0.24)
-    const long = 2 * Math.max(o.a, o.b), sections = (b.kind === 'slab' || b.kind === 'tower') && b.floors < 10 && long > 26 ? Math.min(7, Math.max(2, Math.round(long / 17))) : 1
+    const long = 2 * Math.max(o.a, o.b), sections = sectionsOf(b, long)
     w.paint(MAT.deck, s.top, s.deck, seed); w.dirt = 0.12; w.e2 = Math.min(1, o.a / 64); w.e3 = sections / 8
     for (const [m, y] of [[w, roof], [t, roof - 0.05]] as const) { const first = m.count; for (let i = 0; i < n; i += 2) lie(m, q[i]!, y, q[i + 1]!); for (let i = 0; i < tri.length; i += 3) m.tri(first + tri[i]!, first + tri[i + 1]!, first + tri[i + 2]!) }
     w.e2 = 0; w.e3 = 0
@@ -111,7 +111,17 @@ export function outer(w: MeshWriter, t: MeshWriter, b: Building, index: number, 
       }
     }
   }
-  const more = !flats ? Math.min(9, 2 + Math.round(area / 260)) : low ? Math.min(5, 1 + r.int(2) + Math.round(area / 300)) : 4 + r.int(3)
+  if (hall(b) && area > 220) {
+    // as in roof.ts: machines in a row over every few shops, with a duct beside some of them
+    const n = sectionsOf(b, 2 * Math.max(o.a, o.b))
+    for (let i = 0; i < n; i++) {
+      const mid = -o.a + (2 * o.a * (i + 0.5)) / n, v = r.range(-0.55, 0.55) * o.b, many = 1 + r.int(Math.min(4, 1 + Math.round(area / n / 90)))
+      for (let m = 0; m < many; m++) { const f = put(mid + (m - (many - 1) / 2) * 1.9, v, 0.9); if (!f) continue; w.calm(); w.paint(MAT.ac, [0.78, 0.78, 0.75], 0, i); w.warm = 0.7; w.dirt = 0.3; const e = r.range(0.5, 0.75); f.top(-e, e, -0.5, 0.5, 1.15); f.front(-e, 0, e, 1.15, 0.5) }
+      if (r.chance(0.5)) { const f = put(mid, v + (v > 0 ? -2.6 : 2.6), 1.6), e = r.range(1.6, 4); if (f) { w.calm(); w.paint(MAT.metal, r.chance(0.3) ? [0.8, 0.85, 0.87] : [0.7, 0.71, 0.71]); w.dirt = 0.3; f.top(-e, e, -0.35, 0.35, 0.6); f.front(-e, 0, e, 0.6, 0.35) } }
+    }
+    w.calm()
+  }
+  const more = !flats ? Math.min(6, 1 + Math.round(area / 400)) : low ? Math.min(5, 1 + r.int(2) + Math.round(area / 300)) : 4 + r.int(3)
   for (let i = 0, done = 0; i < more * 4 && done < more; i++) {
     const f = put(r.range(-1, 1) * (o.a - 1.3), r.range(-1, 1) * (o.b - 1.3), 0.9), kind = r.next()
     if (!f) continue

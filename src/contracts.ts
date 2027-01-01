@@ -41,7 +41,7 @@ export interface CityData {
   areas: Area[]
   /** doors people can go in and out of: x, z, heading out of the door, index into buildings */
   entrances: [number, number, number, number][]
-  curbs: { p: number[]; c: 'grey' | 'redwhite' | 'bluewhite' }[]
+  curbs: { p: number[]; c: 'grey' | 'redwhite' | 'bluewhite' | 'blackwhite' }[]
   /** painted marks: kind, x, z, heading, length, width */
   marks: [MarkKind, number, number, number, number, number][]
   /** the sea and the lakes as flat triangles (x, y, z of the corners; looking up), from centre.bin */

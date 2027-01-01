@@ -41,7 +41,31 @@ export class Effects {
     for (const c of this.clouds) c.alive = false
     for (const b of u.uSmokeBox.value) b.set(0, 0, 1e-3, 1e-3)
     for (const f of u.uFire.value) f.w = 0
-    this.fires.clear(); this.debris.clear()
+    this.fires.clear(); this.debris.clear(); this.volumes.trails.clear()
+  }
+
+  /** outlines (x0, z0, x1, z1 …) and heights of the houses: the shock shakes dust off the walls near by */
+  know(houses: { p: number[]; h: number }[]): void { this.houses = houses }
+  private houses: { p: number[]; h: number }[] = []
+  private shake(x: number, z: number): void {
+    const walls: [far: number, ...numbers: [number, number, number, number, number, number, number]][] = []
+    for (const { p, h } of this.houses) {
+      if (Math.hypot(p[0]! - x, p[1]! - z) > 90) continue
+      let turn = 0
+      for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) turn += p[j]! * p[i + 1]! - p[i]! * p[j + 1]!
+      for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) {
+        const ax = p[j]!, az = p[j + 1]!, dx = p[i]! - ax, dz = p[i + 1]! - az, l = Math.hypot(dx, dz)
+        if (l < 1) continue
+        const k = THREE.MathUtils.clamp(((x - ax) * dx + (z - az) * dz) / (l * l), 0, 1), far = Math.hypot(ax + dx * k - x, az + dz * k - z), side = turn > 0 ? 1 : -1, nx = (dz / l) * side, nz = (-dx / l) * side
+        // only what faces the hit, and eight metres to each side of the nearest point
+        if (far > 24 || (x - ax) * nx + (z - az) * nz < 0.5) continue
+        const a = Math.max(k - 8 / l, 0), b = Math.min(k + 8 / l, 1)
+        walls.push([far, ax + dx * a, az + dz * a, ax + dx * b, az + dz * b, Math.min(h, 15) * (1 - far / 30), nx, nz])
+      }
+    }
+    if (!walls.length) return
+    const cloud = this.free(); cloud.start('fall', at, normal, this.rnd())
+    for (const [, ...wall] of walls.sort((a, b) => a[0] - b[0]).slice(0, 4)) cloud.shaken(...wall)
   }
 
   private free(): Cloud {
@@ -59,7 +83,8 @@ export class Effects {
         const wall = normal.y < 0.6
         this.free().start(wall ? 'wall' : 'blast', at, normal, this.rnd())
         if (!wall) this.free().start('dust', at, normal, this.rnd())
-        this.debris.burst(at, normal, e.surface === 'ground', this.rnd)
+        this.shake(e.x + normal.x * 2, e.z + normal.z * 2)
+        this.debris.burst(at, normal, e.surface === 'ground', this.rnd, (from, vx, vy, vz, size, floor, seed) => this.volumes.trails.add(from, vx, vy, vz, size, floor, seed))
         const k = this.marks % MARKS
         u.uMark.value[k]!.set(e.x, e.y, e.z, wall ? 2.4 : 3.1); u.uMarkUp.value[k]!.set(normal.x, normal.y, normal.z, 0)
         this.marks++; u.uMarks.value = Math.min(this.marks, MARKS)
@@ -72,13 +97,14 @@ export class Effects {
     }
     this.since += dt
     for (let i = 0; i < u.uMarks.value; i++) u.uMarkUp.value[i]!.w += dt
-    // filling a grid is the only real work here: two clouds a picture, in turns
+    // filling a grid is the only real work here: two clouds a picture, in turns. At the moment of a hit one, the column first: the flash must not wait
     let filled = 0
     this.turn++
-    for (let i = 0; i < SMOKES; i++) {
-      const c = this.clouds[(i + this.turn) % SMOKES]!
+    const most = this.since < 0.12 ? 1 : 2, turns = this.clouds.map((_, i) => this.clouds[(i + this.turn) % SMOKES]!)
+    if (most === 1) turns.sort((a, b) => Number(a.filled) - Number(b.filled) || Number(b.kind === 'blast') - Number(a.kind === 'blast'))
+    for (const c of turns) {
       if (c.kind === 'fire') c.burn = c.age < 50 ? 1 : Math.max(0, 1 - (c.age - 50) / 40)
-      if (c.step(dt, this.wind, shared.sfShadowAxes.value, c.kind === 'wall' ? 0 : c.source.y, filled < 2)) filled++
+      if (c.step(dt, this.wind, shared.sfShadowAxes.value, c.kind === 'wall' ? 0 : c.source.y, filled < most)) filled++
     }
     for (const [i, c] of this.fires) if (!c.alive || c.kind !== 'fire') this.fires.delete(i); else c.source.set(frame.traffic.x[i] ?? c.source.x, frame.traffic.y[i] ?? c.source.y, frame.traffic.z[i] ?? c.source.z)
     this.clouds.forEach((c, i) => {
@@ -86,14 +112,14 @@ export class Effects {
       if (c.alive) { b.copy(c.shadeBox); this.join.smoke.image.data!.set(c.shade, i * SHADE * SHADE) } else b.set(0, 0, 1e-3, 1e-3)
     })
     if (this.clouds.some((c) => c.alive)) this.join.smoke.needsUpdate = true
-    this.clouds.forEach((c, i) => { u.uFire.value[i]!.set(c.source.x, c.source.y + 1.6, c.source.z, !c.alive ? 0 : c.kind === 'fire' ? c.burn : c.age < 0.9 ? 1.6 * c.hottest ** 2 : 0) })
+    this.clouds.forEach((c, i) => { u.uFire.value[i]!.set(c.source.x, c.source.y + 1.6, c.source.z, !c.alive ? 0 : c.kind === 'fire' ? c.burn : c.age < 1.2 ? 6 * c.hottest ** 2 : 0) })
     const sh = shared.sfSh.value, sun = shared.sfSunColor.value
     u.uLight.value = Math.max(sh[0]!.y + sh[1]!.y + 0.5 * sun.y * Math.max(shared.sfSunDir.value.y, 0), 2e-4)
     this.debris.step(dt, frame.missile)
 
     const s = this.since
-    // two pictures of flash, and it is over
-    u.uFlash.value = s < 0.3 ? 30 * Math.exp(-s * 46) : 0
+    // white for two pictures, then a glow that dies away while the ball of fire turns to smoke
+    u.uFlash.value = s < 0.5 ? 26 * Math.exp(-s * 24) : 0
     this.blind = s < 0.05 ? 0.9 : s < 0.6 ? Math.exp(-(s - 0.05) * 24) * 0.7 : 0
     const l = frame.laser
     u.uSpot.value.set(l.x, l.y, l.z); u.uLaser.value = l.on ? 0.65 + 0.35 * Math.sin(frame.time * 61) * Math.sin(frame.time * 97) : 0
@@ -102,7 +128,7 @@ export class Effects {
   /** before the join, which lays the clouds over the picture */
   draw(renderer: THREE.WebGLRenderer, depth: THREE.Texture, camera: THREE.PerspectiveCamera, thermal: boolean): void {
     this.drawn.length = 0
-    for (const c of this.clouds) if (c.alive && c.age > 0.012) this.drawn.push(c)
+    for (const c of this.clouds) if (c.alive && c.filled && c.age > 0.012) this.drawn.push(c)
     const u = this.join.uniforms
     u.uCloudy.value = this.drawn.length ? 1 : 0
     if (this.drawn.length) u.tCloud.value = this.volumes.draw(renderer, this.drawn, depth, camera, this.wind, thermal)
