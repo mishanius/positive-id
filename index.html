@@ -10,12 +10,15 @@
   if (PACK && matchMedia('(pointer: coarse)').matches) window.pack = fetch(PACK, { priority: 'low' })
 </script>
 <script>
-  // The still picture that stands here until the living one is there: the first view of the level that begins now, the first one that is not won (the rule of src/game/progress.ts).
-  // It is asked for already here, because a script further down waits for the style sheet. The build writes how many levels there are, and a word that changes with the pictures.
-  var LAST = 99, STILLS = '', level = 1, won = null
-  try { won = JSON.parse(localStorage.getItem('pid.levels')) } catch (e) { /* no storage: then it is always the first level */ }
-  if (Array.isArray(won)) while (level < LAST && won[level] & 1) level++
-  function stillName(way, n) { return 'still/' + way + '-' + n + '.webp' + (STILLS && '?' + STILLS) }
+  // The still picture that stands here until the living one is there: the first view of the level that begins now, the first one that is not won. The rule is that of src/game/progress.ts.
+  // It is asked for already here, because a script further down waits for the style sheet. The build writes the names of the levels in their order, and a word that changes with the pictures.
+  var LEVELS = ['light'], STILLS = '', level = (function () {
+    function read(key) { try { return JSON.parse(localStorage.getItem(key)) } catch (e) { return null } }
+    var won = read('pid.stars'), old = read('pid.levels')
+    if (!won || typeof won !== 'object' || Array.isArray(won)) { won = {}; if (Array.isArray(old)) ['light', 'rush', 'market', 'blackout', 'dust', 'watch'].forEach(function (id, i) { won[id] = old[i + 1] }) }
+    return LEVELS.filter(function (id) { return !(won[id] & 1) })[0] || LEVELS[LEVELS.length - 1]
+  })()
+  function stillName(way, id) { return 'still/' + way + '-' + id + '.webp' + (STILLS && '?' + STILLS) }
   new Image().src = stillName(matchMedia('(orientation: landscape)').matches ? 'side' : 'up', level)
 </script>
 <meta name="description" content="You are the camera operator of a drone over a coastal city. Find the armed men, be sure, and hold the laser.">

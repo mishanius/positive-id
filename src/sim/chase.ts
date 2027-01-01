@@ -14,12 +14,16 @@ const BURST = 0.13
 /** m/s: the first steps out of the house, and then */
 const HURRY = 2, RUN = 3.6
 
+/** How he flees: metres a second on a free street; 0: where one can see him, 1: under trees and behind high houses; how often he stops under trees; whether a double leaves with him; how many others drive a car like his. */
+export interface Ways { top: number; shy: number; naps?: number; double?: boolean; same?: number }
 interface Start { x: number; z: number; heading: number; lane: number; s: number; car: (typeof CARS)[number] }
 
 /** A wanted man comes out of a house, runs to a car that waits for him with its engine on, and is gone. */
 export class Chase {
   readonly man: Person
   readonly car: Car
+  /** a second car like his that starts together with him */
+  double: Car | null = null
   /** the door he comes out of */
   readonly door: Vec3
   stage: 'inside' | 'walks' | 'runs' | 'stands' | 'enters' | 'drives' | 'over' = 'inside'
@@ -27,6 +31,8 @@ export class Chase {
   open = 0
   /** nothing can be locked while the player follows the car by hand; and the car only when the order is there */
   byHand = false; cleared = false
+  /** the first one: no house slides in front of him while a missile flies */
+  easy = false
   private sim: Simulation
   private racer: Racer
   /** the way round the car to its door */
@@ -36,13 +42,16 @@ export class Chase {
   /** seconds since the hit, until his tank blows up as well; -1: it has */
   private burns = 0
 
-  private constructor(sim: Simulation, at: Start, top: number, shy: number) {
+  private constructor(sim: Simulation, at: Start, ways: Ways) {
     this.sim = sim
     const { crowd, traffic, town: { world } } = sim
     const c = this.car = traffic.create(at.car.kind)
     c.armed = true; traffic.start(c, at.lane, at.s); c.side = c.tail = c.sideTo = 0.35; c.halt = Infinity; c.heat = 1; traffic.hurdles.push(c)
     traffic.settle(c)
-    this.racer = new Racer(traffic, c, top, sim.drone.position, shy)
+    this.racer = new Racer(traffic, c, ways.top, (s, out) => sim.drone.later(s, out), ways.shy)
+    this.racer.naps = ways.naps ?? 0
+    if (ways.double) this.twin(at, c)
+    if (ways.same) this.others(at, c, ways.same)
     // a man like any other, with nothing in his hands
     const p = this.man = crowd.add(at.x, at.z, true)
     p.visible = false; p.doing = 'inside'; p.heading = at.heading; p.prop = 0; p.face = NaN
@@ -57,7 +66,7 @@ export class Chase {
    * Looks for a house with a street in front of it, `least` to `most` metres from the cross: somebody who comes out there in `soon` seconds can be seen from
    * above all the way to his car. Nobody should see now that the car appears: not in the picture, or `near` not in its middle. Null when there is none.
    */
-  static find(sim: Simulation, rng: Rng, least: number, most: number, soon: number, top: number, shy = 0, near = 0.7): Chase | null {
+  static find(sim: Simulation, rng: Rng, least: number, most: number, soon: number, ways: Ways, near = 0.7): Chase | null {
     const { life, traffic, drone, armed, town: { world, lanes } } = sim, [cx, , cz] = drone.target, eye: Vec3 = [0, 0, 0], out: Vec3 = [0, 0, 0]
     drone.later(soon + 4, eye)
     const seen = (x: number, z: number, y = 1.2): boolean => !world.between(x, y, z, eye[0], eye[1], eye[2], true)
@@ -77,10 +86,28 @@ export class Chase {
         drone.project(x, 1, z, out)
         // a car that suddenly stands there is only a dot, or outside the picture
         if (!free || (Math.abs(out[0]) < near && Math.abs(out[1]) < near && (4.6 / drone.height) * sim.lines > 7)) continue
-        return new Chase(sim, { x: d.x, z: d.z, heading: d.heading, lane: at.lane, s, car: rng.pick(CARS) }, top, shy)
+        return new Chase(sim, { x: d.x, z: d.z, heading: d.heading, lane: at.lane, s, car: rng.pick(CARS) }, ways)
       }
     }
     return null
+  }
+
+  /** A second car of the same kind and colour, a few metres behind, with its engine on. */
+  private twin(at: Start, c: Car): void {
+    const { traffic } = this.sim, d = traffic.create(c.kind), s = at.s - c.length - 3.5
+    if (s < d.length / 2 + 1) { traffic.cars.pop(); return }
+    d.colour = c.colour; d.armed = true; traffic.start(d, at.lane, s); d.side = d.tail = d.sideTo = 0.35; d.halt = Infinity; d.heat = 1; traffic.hurdles.push(d); traffic.settle(d)
+    this.sim.driver(d); this.double = d
+  }
+
+  /** Cars of the same kind and colour in the streets nearby, where nobody looks now. */
+  private others(at: Start, c: Car, many: number): void {
+    const { traffic, town: { lanes }, drone } = this.sim, [x, , z] = drone.target
+    for (let i = 0; i < many; i++) {
+      const o = traffic.create(c.kind)
+      o.colour = c.colour
+      if (traffic.drop(o, (lane) => { lanes.at(lane, lanes.ways[lane].length / 2); return flat(lanes.x - at.x, lanes.z - at.z) < 260 && flat(lanes.x - x, lanes.z - z) > 120 })) this.sim.driver(o); else traffic.cars.pop()
+    }
   }
 
   /** The time is over: he comes out. */
@@ -102,10 +129,10 @@ export class Chase {
   get held(): boolean { return this.stage === 'stands' || this.stage === 'enters' }
 
   step(dt: number): void {
-    const { man: p, car: c, sim: { traffic, crowd, town: { world } } } = this
+    const { man: p, car: c, sim: { crowd, town: { world } } } = this
     this.age += dt
     if (c.mode === 'wreck' || !p.alive) {
-      this.open = 0; this.stage = 'over'; if (traffic.racer === this.racer) traffic.racer = null
+      this.open = 0; this.stage = 'over'; c.racer = null; this.part()
       if (c.mode === 'wreck' && this.burns >= 0 && (this.burns += dt) > BURST) { this.burns = -1; this.sim.events.push({ type: 'impact', x: c.x, y: c.y + 0.8, z: c.z, nx: 0, ny: 1, nz: 0, surface: 'vehicle' }) }
       return
     }
@@ -117,6 +144,11 @@ export class Chase {
       p.x += (x - p.x) * k; p.z += (z - p.z) * k; p.heading += turn(p.heading, heading) * k; p.speed = 0
       crowd.play(p, CLIP.idle, dt)
       if (this.age > 0.35) { this.stage = 'enters'; this.age = 0; [p.x, p.z, p.heading] = this.place; p.clip = CLIP.enterCar; p.phase = 0 }
+    } else if (this.stage === 'drives') {
+      // ten seconds side by side, then they part at the next corner
+      const r = this.double?.racer
+      if (r && this.age > 10) r.apart = true
+      if (this.age > 32) this.part()
     } else if (this.stage === 'enters') {
       p.phase = this.age
       // the seat of the pickup is higher: he steps on the sill
@@ -130,19 +162,32 @@ export class Chase {
     const { man: p, car: c, sim: { crowd, traffic } } = this
     crowd.release(p)
     p.visible = false; p.doing = 'ride'; p.car = c.id; p.place = -1; c.people = [p.id]
-    this.open = 0; this.stage = 'drives'
+    this.open = 0; this.stage = 'drives'; this.age = 0
     traffic.hurdles.splice(traffic.hurdles.indexOf(c), 1)
-    c.halt = 0; traffic.racer = this.racer
+    c.halt = 0; c.racer = this.racer
+    const d = this.double
+    if (d && d.mode !== 'wreck') {
+      traffic.hurdles.splice(traffic.hurdles.indexOf(d), 1)
+      const r = d.racer = new Racer(traffic, d, this.racer.top, (s, out) => this.sim.drone.later(s, out), 0.3)
+      r.twin = this.racer; d.halt = 0; d.route = []; traffic.extend(d)
+    }
   }
 
-  /** Nobody follows him any more: he drives on like everybody else. */
-  leave(): void { if (this.stage === 'drives') { this.sim.traffic.racer = null; this.car.keen = 1.1; this.stage = 'over' } }
+  /** The double becomes a car like any other. */
+  private part(): void { const d = this.double; if (d?.racer) { d.racer = null; d.keen = 1.1 } }
 
-  /** Where he will be in so many seconds if he goes on as now. */
-  soon(seconds: number): [x: number, z: number] {
+  /** Nobody follows him any more: he drives on like everybody else. */
+  leave(): void { if (this.stage === 'drives') { this.car.racer = null; this.car.keen = 1.1; this.stage = 'over'; this.part() } }
+
+  /** From now on he takes only streets in which one sees him from above; and how long he would be out of sight in the next so many seconds. */
+  show(): void { this.racer.open = true }
+  hidden(seconds: number): number { return this.stage === 'drives' ? this.racer.hidden(seconds) : 0 }
+
+  /** Where he will be so many metres further on his way. */
+  ahead(metres: number): [x: number, z: number] {
     const { traffic } = this.sim, { car: c } = this
     if (this.stage !== 'drives') return [c.x, c.z]
-    traffic.along(c, c.s + clamp(c.speed * seconds, 0, 90))
+    traffic.along(c, c.s + clamp(metres, 0, 90))
     return [traffic.x, traffic.z]
   }
 }

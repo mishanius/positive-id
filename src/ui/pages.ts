@@ -1,5 +1,5 @@
-import { el } from './dom.ts'
-import { lessons } from './glyphs.ts'
+import { draw, el } from './dom.ts'
+import { lessons, marks, tick } from './glyphs.ts'
 import type { HudActions } from './hud.ts'
 import { parse, pieces } from './markdown.ts'
 import type { Store } from './store.ts'
@@ -7,12 +7,21 @@ import type { Store } from './store.ts'
 // the credits file is written by hand at the top of the project; the page also works while it is not there yet
 const FILES = import.meta.glob<string>('/CREDITS.md', { query: '?raw', import: 'default' })
 
-const KEYS = [['Mouse', 'Look around'], ['Wheel', 'Zoom'], ['Click', 'Lock, and let go'], ['Space', 'Fire'], ['1 2 3', 'Day, white hot, black hot'], ['Q E', 'Fly left, fly right'], ['Shift', 'Slow and exact'], ['S', 'Sound'], ['Esc', 'Pause'], ['R', 'Start again']]
-const FINGERS = [['Drag', 'Look around'], ['Pinch', 'Zoom, or use the slider at the left edge'], ['Tap', 'Lock a person or a car'], ['Tap twice', 'Come closer'], ['Let go', 'The camera is free again'], ['Fire', 'The round button'], ['Day, white hot, black hot', 'The camera: colours, warm is white, warm is black'], ['Map', 'Go to that place'], ['Fly', 'Look from the other side, when a house is in the way']]
+const KEYS = [['Mouse', 'Look around'], ['Wheel', 'Zoom'], ['Click', 'Take the camera, then lock, and let go'], ['Space', 'Fire'], ['Tab', 'To the next amber area on the map: armed men are there'], ['1 2 3', 'Day, white hot, black hot'], ['Q E', 'Fly left, fly right'], ['Shift', 'Slow and exact'], ['S', 'Sound'], ['Esc', 'Pause'], ['R', 'Start again']]
+const FINGERS = [['Drag', 'Look around'], ['Pinch', 'Zoom, or use the slider at the left edge'], ['Tap', 'Lock a person or a car'], ['Tap twice', 'Zoom in there'], ['Let go', 'The camera is free again'], ['Fire', 'Send a missile, with the round button'], ['Day, white hot, black hot', 'The camera: colours, warm is white, warm is black'], ['Map', 'Go to that place. Armed men are in the amber areas'], ['Fly', 'Look from the other side, when a house is in the way']]
+
+/** The signs of what comes later, as they look in the picture, each with one line. */
+const signs = (touch: boolean): [HTMLElement, string][] => [
+  [el('div.sign', el('span', tick(), 'WEAPON'), 'CONFIRMED'), 'Some hide the rifle in a coat or a bag. Keep the cross on him until he shows it.'],
+  [el('div.sign.red', el('span.frame', ...marks(), 'WANTED')), `The radio breaks in: a wanted man leaves a house. ${touch ? 'Tap the arrow' : 'Press TAB'}, then stay on him.`],
+  [el('div.sign.row', draw('-20 -20 40 40', '<circle r="17" stroke="#fff" stroke-width="1.4" opacity=".55"/><path d="M0-17A17 17 0 1 1-14.7 8.5" stroke="currentColor" stroke-width="3"/><circle r="2" fill="#fff"/>'), 'FOLLOW'), 'In his car he has no mark. Keep the car inside the ring until the ring is full.'],
+  [el('div.sign', el('span.frame', ...marks(), 'CLEARED', el('br'), 'TO ENGAGE')), 'Now lock the car and fire. After a miss the next missile is free.'],
+]
 
 export function manual(touch: boolean): HTMLElement {
   return el('section.page.leaf.manual', el('h2', 'How to play'), el('div.scroll',
     el('ol', ...lessons(touch).map((l) => el('li', l.picture, el('div', el('h3', l.title), el('p', l.text))))),
+    el('h3', 'Signs, and the chase'), el('ol.signs', ...signs(touch).map(([sign, text]) => el('li', sign, el('p', text)))),
     el('h3', touch ? 'Fingers' : 'Keys'), el('dl', ...(touch ? FINGERS : KEYS).map(([k, what]) => el('div', el('dt', k), el('dd', what))))))
 }
 

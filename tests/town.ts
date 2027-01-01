@@ -5,6 +5,7 @@ import { Town } from '../src/sim/simulation.ts'
 import { sizes } from '../src/sim/sizes.ts'
 import { readCentre, readRing, whole } from '../src/world/read.ts'
 import { makeCity } from './city.ts'
+import { MISSIONS } from '../src/game/missions.ts'
 
 const file = (name: string): URL => new URL(`../public/${name}`, import.meta.url)
 /** a file that is missing, or just being written by somebody, is no reason to test nothing */
@@ -24,4 +25,6 @@ export const town = real ? both() : whole(Town.make(makeCity()))
 export const small = whole(Town.make(makeCity()))
 /** the made-up city with streets that go on far outside the square */
 export const large = whole(Town.make(makeCity(true)))
+/** the number of a level: new ones come in between, the names stay */
+export const level = (id: string): number => MISSIONS.findIndex((m) => m.id === id) + 1
 export const models = sizes(json<PeopleData>('people/people.json'), json<VehiclesData>('vehicles/vehicles.json'))

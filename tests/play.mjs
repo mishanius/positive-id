@@ -159,7 +159,7 @@ if (what === 'mouse') {
 
 if (what === 'all') {
   const kind = process.argv[3] ?? 'phone', page = await open(kind)
-  for (let n = 1; n <= 6; n++) {
+  for (let n = 1; n <= (await page.evaluate(() => (window.__pid.game.list(), window.__pid.game.hud.levels.length))); n++) {
     await page.evaluate((n) => window.__pid.start(n, 11), n); await page.waitForTimeout(2500)
     const wide = await page.evaluate(() => window.__pid.stats()); await shot(page, `m${n}-wide`)
     const man = await seek(page, 2.2)

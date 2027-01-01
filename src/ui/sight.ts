@@ -52,6 +52,8 @@ export class Sight {
   private calm = matchMedia('(prefers-reduced-motion: reduce)')
   /** a word of the interface itself, shown in the place of the messages */
   private own: HudState['messages'][number] | null = null
+  /** the radius of the ring when it is not the usual one */
+  private round = 0
   /** seconds for which the followed car still counts as near */
   private by = 0
 
@@ -80,10 +82,12 @@ export class Sight {
     this.follow(s.lock, dt)
     this.ground(s.danger)
     this.wanted(s.chase)
+    this.measure(s.chase?.phase === 'car' ? s.chase.ring : undefined)
     // the arms open as the picture gets closer, so that they never lie on the hands of the person in the middle, and
     // once more when the gate closes round somebody: then the camera follows by itself and the cross can step back
     const open = 9 + 25 * near, held = this.grip
-    const gap = this.snap(this.k * (open + (48 - open) * held)), long = 1 - 0.5 * held
+    // while a car is followed they stand as short ticks round the ring
+    const gap = this.snap(this.round ? this.round + 4 * this.k : this.k * (open + (48 - open) * held)), long = this.round ? 0.5 : 1 - 0.5 * held
     if (gap !== this.gap) {
       this.gap = gap
       for (const a of this.arms) a.style.transform = `rotate(${a.dataset.turn}deg) translate(-50%, ${gap}px) scaleY(${long.toFixed(3)})`
@@ -96,6 +100,15 @@ export class Sight {
       if (shut !== this.shut) { this.arc.setAttribute('stroke-dasharray', `${shut} 200`); this.shut = shut }
       if (share < 0) this.shut = -1
     }
+  }
+
+  /** While a car is followed the ring is exactly as large as the car may be away from the cross (a share of the height of the picture): what one sees is what counts. The words around it make room. */
+  private measure(share: number | undefined): void {
+    const r = share === undefined ? 0 : Math.round(clamp(share * this.h, 12, 0.44 * Math.min(this.w, this.h)))
+    if (r === this.round) return
+    this.round = r
+    const put = (e: SVGSVGElement | HTMLElement, name: string, value: string): void => { if (r) e.style.setProperty(name, value); else e.style.removeProperty(name) }
+    put(this.root, '--size', `${Math.round(r + 16 * this.k)}px`); put(this.ring, '--size', `${r}px`); put(this.ring, '--thin', (70 / r).toFixed(3))
   }
 
   /** The door he will come out of, then the man himself, as long as the game marks him. */

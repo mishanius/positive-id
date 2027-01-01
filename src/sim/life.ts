@@ -130,6 +130,24 @@ export class Life {
     }
   }
 
+  /** Somebody waits at a bus stop near him, among others; false when there is none. */
+  atStop(p: Person): boolean {
+    let index = -1, near = 260
+    this.stops.forEach((s, i) => { const d = flat(s.x - p.x, s.z - p.z); if (d < near && this.world.ground.layer(s.x + Math.sin(s.heading), s.z + Math.cos(s.heading)) !== 'asphalt') { near = d; index = i } })
+    if (index < 0) return false
+    const s = this.stops[index], k = Math.cos(s.heading), n = Math.sin(s.heading)
+    // the bus comes soon, and everybody but one gets in
+    this.traffic.sendBus(s.x, s.z, 150)
+    const others = Array.from({ length: 2 + this.rng.int(2) }, () => this.create(s.x, s.z, p.home))
+    // side by side, a step apart, one behind the other now and then
+    ;[p, ...others].forEach((q, i, all) => {
+      const along = (i - (all.length - 1) / 2) * 0.95, ahead = 0.9 + this.rng.range(0, 0.7)
+      q.x = s.x + k * along + n * ahead; q.z = s.z - n * along + k * ahead; q.y = this.world.ground.height(q.x, q.z); q.heading = q.face = s.heading + this.rng.range(-0.5, 0.5)
+      q.goal = BUS; q.goalIndex = index; q.want = 0; q.doing = !BULKY.has(q.prop) && this.rng.chance(0.4) ? 'phone' : 'stand'; q.until = this.time + this.rng.range(25, 70); q.path = []; q.leg = 0
+    })
+    return true
+  }
+
   /** People in the streets around the square. They only come and go, so that the city does not end at the edge of the mission. */
   around(people: number): void {
     const { rng, walks } = this

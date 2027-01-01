@@ -323,14 +323,14 @@ export interface ChaseState {
   phase: 'alert' | 'door' | 'car' | 'lost' | 'approved' | 'stopped' | 'away'
   /** the door, later the place of the last report */
   x: number; z: number
-  /** seconds of the bar that runs out: until he comes out, or until he is away */
+  /** seconds of the bar that runs out: until he comes out, or until he is out of town */
   left: number; of: number
   /** from the cross to the point */
   metres: number
   /** the door in 'alert', then the marked man, on the screen: 0..1 from the top left; missing when it is not in the picture, and when he is not marked any more */
   mark?: { x: number; y: number; w: number; h: number }
-  /** how much of the order is there, 0..1; and whether the cross is near the car now */
-  follow: number; near: boolean
+  /** how much of the order is there, 0..1; and whether the car is inside the ring now: its radius as a share of the height of the picture, smaller in later levels */
+  follow: number; near: boolean; ring?: number
   /** what the radio has told: "WHITE VAN", "GOING NORTH, TOWARDS THE LAKE" */
   car?: string; report?: string
 }

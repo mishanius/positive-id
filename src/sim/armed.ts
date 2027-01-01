@@ -14,6 +14,8 @@ export interface Band {
   blend?: number
   /** of those: how many walk beside somebody unarmed at first, and how many carry the rifle in a long bag that they open now and then */
   friends?: number; sacks?: number
+  /** and how many wait at a bus stop among others at first */
+  waits?: number
   /** how many of them never walk but run from house to house, and how */
   run?: number; restless?: Restless
   /** how many pairs of them work together: one looks out while the other runs */
@@ -53,11 +55,15 @@ export class Armed {
   readonly rides: Ride[] = []
   /** where the drone is: cover means out of its sight */
   eye: Vec3 = [0, 1300, 1500]
+  /** the man whom the player sees first: he does what is new in this level */
+  star: Person | null = null
   /** middle of the mission */
   x = 0; z = 0
   /** the man the camera has locked while a missile is on its way, -1: nobody; and where the drone will be when it arrives */
   hunted = -1
   readonly then: Vec3 = [0, 1300, 1500]
+  /** and where it will be after the flight of a missile that is fired now */
+  readonly soon: Vec3 = [0, 1300, 1500]
 
   private crowd: Crowd; private life: Life; private traffic: Traffic; private walks: Walks; private world: World; private rng: Rng
   private band: Band = { foot: 0, pickups: 0, cars: 0, skill: 0, area: 1e9 }
@@ -113,7 +119,7 @@ export class Armed {
   }
 
   private come(band: Partial<Band> & { foot: number; pickups: number; cars: number }): void {
-    const { rng } = this, places: [number, number][] = [], { blend = 0, friends = 0, sacks = 0, run = 0, pairs = 0 } = band
+    const { rng } = this, places: [number, number][] = [], { blend = 0, friends = 0, sacks = 0, waits = 0, run = 0, pairs = 0 } = band
     let first: Person | null = null
     for (let i = 0; i < band.foot; i++) {
       let node = -1
@@ -130,13 +136,15 @@ export class Armed {
         p.prop = PROP.rifle
         // the second of a pair stands at the door of the first
         if (k < pairs * 2) { if (k % 2 && first) this.runner.join(p, first); else first = p }
+        if (pairs || band.restless?.first) this.star ??= p
         continue
       }
       if (!p.blends) { this.patrol(p); continue }
       p.home = this.nearHeart(p.x, p.z)
       if (i >= blend - sacks) { p.prop = PROP.rifleBag; this.opens.set(p.id, this.time + rng.range(3, 9)) }
       if (i < friends) this.life.pair(p, this.life.create(p.x + 0.7, p.z, p.home))
-      this.life.choose(p)
+      if (i >= friends && i < friends + waits && this.life.atStop(p)) { this.among.set(p.id, -30); this.star ??= p } else this.life.choose(p)
+      if (!waits && p.prop === PROP.rifleBag) this.star ??= p
     }
     for (let i = 0; i < band.pickups + band.cars; i++) {
       const open = i < band.pickups, car = this.traffic.create(open ? KIND.pickup : rng.pick([KIND.sedan, KIND.suv, KIND.suv]))
@@ -367,7 +375,8 @@ export class Armed {
     if (best >= 0 && this.go(p, best, PATROL)) { this.among.set(p.id, 0); this.apart.add(p.id) }
   }
 
-  private sees = (x: number, z: number): boolean => this.inSight(x, z)
+  /** Here the drone sees him, and goes on seeing him while a missile flies: whoever fires at a man at such a place hits him. */
+  private sees = (x: number, z: number): boolean => this.inSight(x, z) && !this.world.between(x, 1.2, z, this.soon[0], this.soon[1], this.soon[2], true)
   /** He runs from house to house. */
   runs(p: Person): boolean { return this.runner.has(p) }
 

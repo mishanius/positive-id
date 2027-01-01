@@ -43,15 +43,15 @@ if (process.argv[3] === 'visitor') {
   await browser.close(); server.close(); process.exit(0)
 }
 if (process.argv[3] === 'still') {
-  // the still picture and the living one behind it, without the words: both are compared outside. Level 1, then the third for who has won two
-  for (const kept of ['[]', '[0,1,3]']) {
-    await page.goto(`http://127.0.0.1:${server.address().port}/?debug=1`); await page.evaluate((v) => localStorage.setItem('pid.levels', v), kept); await page.reload()
+  // the still picture and the living one behind it, without the words: both are compared outside. Level 1, then the third and the fifth for who has won those before
+  for (const [n, kept] of [[1, '{}'], [3, '{"light":1,"rush":3}'], [5, '{"light":1,"rush":3,"market":7,"blackout":1}']]) {
+    await page.goto(`http://127.0.0.1:${server.address().port}/?debug=1`); await page.evaluate((v) => localStorage.setItem('pid.stars', v), kept); await page.reload()
     await page.addStyleTag({ content: '#hud, #record, #quiet { display: none !important }' })
     await page.waitForFunction(() => document.querySelector('#still img')?.complete && window.__pid); const name = await page.evaluate(() => document.querySelector('#still img').currentSrc.split('/').pop())
     // the game is stopped in the very moment in which the still picture begins to go
-    await page.evaluate(() => { const s = document.querySelector('#still'); new MutationObserver(() => window.__pid.freeze()).observe(s, { attributes: true }) }); await page.screenshot({ path: `${process.env.OUT}/still-${tag}-${kept.length > 2 ? 3 : 1}-a.png` })
+    await page.evaluate(() => { const s = document.querySelector('#still'); new MutationObserver(() => window.__pid.freeze()).observe(s, { attributes: true }) }); await page.screenshot({ path: `${process.env.OUT}/still-${tag}-${n}-a.png` })
     await page.waitForFunction(() => !document.querySelector('#still'), null, { timeout: 20000 }); await page.waitForTimeout(300)
-    await page.screenshot({ path: `${process.env.OUT}/still-${tag}-${kept.length > 2 ? 3 : 1}-b.png` }); log(`kept ${kept}: level ${await page.evaluate(() => window.__pid.state().mission.number)}, picture ${name}`)
+    await page.screenshot({ path: `${process.env.OUT}/still-${tag}-${n}-b.png` }); log(`kept ${kept}: level ${await page.evaluate(() => window.__pid.state().mission.number)}, picture ${name}`)
   }
   await browser.close(); server.close(); process.exit(0)
 }
@@ -62,8 +62,8 @@ if (process.argv[3] === 'chase') {
   await page.addStyleTag({ content: '#record { display: none !important }' }); await page.waitForTimeout(3000)
   const text = () => page.evaluate(() => { const s = window.__pid.state(), c = s.chase, t = (q) => { const e = document.querySelector(q); return e && getComputedStyle(e).visibility !== 'hidden' && +getComputedStyle(e).opacity > 0.5 ? e.innerText.replace(/\s+/g, ' ') : '' }; return `${c?.phase ?? 'no chase'} ${c ? `${c.left.toFixed(0)}/${c.of} s, ${c.metres.toFixed(0)} m, follow ${c.follow.toFixed(2)}${c.near ? ' near' : ''}` : ''} | plate "${t('.orders')}" | arrow "${t('.guide')}" | frame "${t('.bracket')}" | under the cross "${t('.laser')}" "${t('.message')}" | button "${t('.fire')}"` })
   const phase = (want, wait = 40000) => page.waitForFunction((w) => window.__pid.state().chase?.phase === w, want, { timeout: wait }).then(() => true, () => { log('never came:', want); return false })
-  // the camera on the door, the man or the car, ten times a second, like a very good hand
-  const follow = (on) => page.evaluate((o) => { clearInterval(window.__eye); if (o) window.__eye = setInterval(() => { const g = window.__pid.game, c = g.sim.chase; if (!c || g.hud.phase !== 'playing') return; const p = c.stage === 'drives' ? c.car : c.man.visible ? c.man : { x: c.door[0], z: c.door[2] }; window.__pid.look({ x: p.x, z: p.z, fov: o }) }, 100) }, on)
+  // the camera on the door, the man or the car, ten times a second, like a very good hand; always from the same distance, or it creeps closer with every call
+  const follow = (on) => page.evaluate((o) => { clearInterval(window.__eye); if (o) window.__eye = setInterval(() => { const g = window.__pid.game, c = g.sim.chase; if (!c || g.hud.phase !== 'playing') return; const p = c.stage === 'drives' ? c.car : c.man.visible ? c.man : { x: c.door[0], z: c.door[2] }; window.__pid.look({ x: p.x, z: p.z, fov: o, range: 1800, depression: 0.78 }) }, 100) }, on)
   for (const round of ['lost', 'stopped']) {
     // the alert comes after two minutes; the level begins once more when the whole city has arrived, so the clock is put forward until it is there
     await page.evaluate(() => { window.__pid.start(3); const id = setInterval(() => { const g = window.__pid.game; if (g.hud.chase) clearInterval(id); else if (g.seconds < 121) g.seconds = 121 }, 500) }); await phase('alert'); await page.waitForTimeout(700); log(await text()); await shot(`chase-${round}-alert`)
@@ -72,7 +72,8 @@ if (process.argv[3] === 'chase') {
     if (round === 'lost') { await phase('lost'); await page.waitForTimeout(600); log(await text()); await shot('chase-lost'); await phase('away'); await page.waitForTimeout(500); log(await text()); continue }
     await phase('car'); await page.waitForTimeout(3500); log(await text()); await shot('chase-car')
     await phase('approved'); await page.waitForTimeout(700); log(await text()); await shot('chase-cleared')
-    await page.evaluate(() => window.__pid.lock()); await page.waitForTimeout(700); await follow(0); log('lock', await page.evaluate(() => window.__pid.state().lock.state)); await page.evaluate(() => window.__pid.fire()); await page.waitForTimeout(5000); log(await text()); await shot('chase-flight')
+    // the hand lets go of the camera and takes the car in the same moment: it drives
+    await page.evaluate(() => { clearInterval(window.__eye); const { car } = window.__pid.game.sim.chase; window.__pid.look({ x: car.x, z: car.z, fov: 2 }); window.__pid.lock() }); await page.waitForTimeout(700); log('lock', await page.evaluate(() => window.__pid.state().lock.state)); await page.evaluate(() => window.__pid.fire()); await page.waitForTimeout(5000); log(await text()); await shot('chase-flight')
     await phase('stopped'); await page.waitForTimeout(900); log(await text()); await shot('chase-stopped')
   }
   await page.waitForTimeout(3500); log('afterwards:', await text())

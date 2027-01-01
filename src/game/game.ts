@@ -145,8 +145,8 @@ export class Game {
       if (!area) continue
       const way = Array.from({ length: LOOKS }, (_, k) => { const at: [number, number] = [0, 0]; sim.crowd.later(p, k * EVERY, at); return at })
       for (let i = 0; i < SIDES; i++) {
-        // in the first level the player sees somebody sprint over the street while he reads what to do
-        let free = -far(p) / 100 + (armed.runs(p) ? 8 : 0)
+        // the first view shows the man who does what is new in this level: somebody who sprints over the street, who waits for the bus, who opens his bag
+        let free = -far(p) / 100 + ((armed.star ? p === armed.star : armed.runs(p)) ? 8 : 0)
         way.forEach(([x, z], k) => {
           const a = from + (i / SIDES) * TAU + (k * EVERY * drone.speed) / 1500
           // the first seconds count most
@@ -206,7 +206,7 @@ export class Game {
 
   fire(): void {
     const h = this.hud
-    if (h.phase !== 'playing' || this.ending >= 0 || this.sim.missile.active || this.sim.chase?.byHand) return
+    if (h.phase !== 'playing' || this.ending >= 0 || this.sim.missile.active || this.pursuit?.waits) return
     if (h.missiles.left > 0 || this.ordered) this.control.fire = true
   }
 
@@ -269,7 +269,7 @@ export class Game {
       return
     }
     if (this.calm < CALM || sim.steps % 30 || (h.armed.left > h.armed.total / 2 && this.seconds < MIDDLE)) return
-    const house = (least: number, most: number, near: number): Chase | null => Chase.find(sim, this.rng, least, most, plan.alert, plan.top, plan.shy, near), chase = house(130, 330, 0.7) ?? house(130, 330, 0.25) ?? house(80, 500, 0.15)
+    const house = (least: number, most: number, near: number): Chase | null => Chase.find(sim, this.rng, least, most, plan.alert, plan, near), chase = house(130, 330, 0.7) ?? house(130, 330, 0.25) ?? house(80, 500, 0.15)
     // no house far and wide: then there is no chase this time, and nobody loses anything by it
     if (!chase) { this.chased = this.caught = this.calm > CALM + 20; return }
     sim.chase = chase; this.pursuit = new Pursuit(sim, chase, plan, light !== 'night')

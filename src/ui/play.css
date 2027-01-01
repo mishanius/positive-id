@@ -193,6 +193,7 @@
 .orders { --tone: var(--warn); bottom: auto; top: calc(var(--t) + 56 * var(--p)); left: var(--l); right: calc(var(--r) + var(--map) + 12 * var(--p)); height: var(--map); padding: calc(12 * var(--p)); background: rgb(3 14 12 / .66); }
 .orders:is([data-phase='car'], [data-phase='approved'], [data-phase='stopped']) { --tone: var(--own); }
 .orders[data-phase='door'] { --tone: #ff8a7d; }
+.orders.pressing { --tone: var(--warn); }
 .orders b { color: var(--tone); }
 .orders .mark { stroke: var(--tone); }
 .rest { position: absolute; left: 0; right: 0; bottom: 0; height: calc(4 * var(--p)); background: var(--tone); transform-origin: 0 0; }

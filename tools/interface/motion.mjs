@@ -198,6 +198,11 @@ check(led === 'goto(190, -140)' && Math.hypot(there[0] - 190, there[1] + 140) < 
 await level('chasecar'); await page.waitForTimeout(500); const word = async (near, wait) => { await page.evaluate((n) => { window.__state().chase.near = n }, near); await page.waitForTimeout(wait); return (await plateText()).split(' / ')[1] }
 const edge = [await word(true, 200), await word(false, 200), await word(true, 200), await word(false, 900), await word(true, 200)]
 check(edge.join() === 'FOLLOW,FOLLOW,FOLLOW,CLOSER TO THE CAR,FOLLOW', `at the edge of the ring: ${edge.join(', ')}`)
+// the order, a missile, the house in the way, the laser by hand, and the next one, which is free
+await level('chasecleared'); await page.waitForTimeout(300); const order = async (o) => { await page.evaluate((q) => window.__set(q), o); await page.waitForTimeout(200); return (await plateText()).split(' / ')[0] }, air1 = { left: 8, total: 10, inFlight: true, tgo: 7 }, hold = { state: 'locked', x: 0.5, y: 0.5, w: 0.3, h: 0.14, blockedFor: 0 }
+const orders = [await order({}), await order({ missiles: air1, lock: hold, laser: { on: true, blocked: false } }), await order({ lock: { ...hold, state: 'blocked' }, laser: { on: true, blocked: true } }), await order({ lock: hold, laser: { on: true, blocked: false } })]
+await page.waitForTimeout(1700); orders.push(await order({}), await order({ lock: { ...hold, state: 'off' } }), await order({ missiles: { ...air1, inFlight: false }, laser: { on: false, blocked: false } }))
+check(orders.join(' > ') === 'CLEARED TO ENGAGE > MISSILE ON ITS WAY > HE IS BEHIND A HOUSE > HE IS BEHIND A HOUSE > MISSILE ON ITS WAY > FOLLOW HIM > FIRE AGAIN', `the order: ${orders.join(' > ')}`)
 await page.evaluate(() => { window.__state().chase = undefined }); await page.waitForTimeout(600)
 check(/visible$/.test(await plateText()) && (await page.evaluate(() => getComputedStyle(document.querySelector('.orders')).opacity)) === '0', `after the chase: the lessons are ${(await plateText()).split(' / ')[2]}, the plate is gone`)
 

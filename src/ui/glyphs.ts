@@ -59,6 +59,6 @@ export const lessons = (touch: boolean): { picture: SVGSVGElement; title: string
   {
     picture: draw('0 0 160 100', `${person(44, 60, 1.35, UMBRELLA)}<path d="M88 24h22v22H88zM118 24h22v22h-22zM88 54h22v22H88z" fill="var(--red)"/><path d="M119 55h20v20h-20z" fill="none" stroke="#fff" stroke-width="2"/><path d="M112 82L146 48" stroke="#fff" stroke-width="2.6"/>`),
     title: 'Spare everybody else',
-    text: 'The ring on the ground shows how far the blast reaches. Three unarmed people killed is the limit, the fourth ends the mission. If somebody walks in, steer the laser away.',
+    text: `The ring on the ground shows how far the blast reaches. Three unarmed people killed is the limit, the fourth ends the level. If somebody walks in, ${touch ? 'tap STEER AWAY' : 'fire again: the laser steers away'}.`,
   },
 ]

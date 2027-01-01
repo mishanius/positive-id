@@ -76,7 +76,19 @@
 .manual li { display: grid; grid-template-columns: 128px 1fr; gap: 16px; }
 .manual li svg { width: 128px; height: 80px; background: rgb(255 255 255 / .09); font-family: 'B612 Mono', monospace; font-weight: 700; }
 .manual li p { margin-top: 4px; font-size: 15px; line-height: 1.4; }
+.manual .signs { gap: 10px; margin-top: 12px; }
+.signs li { align-items: center; }
+.signs li p { margin: 0; }
+.sign { display: grid; place-content: center; width: 128px; min-height: 58px; background: rgb(255 255 255 / .09); color: var(--own); font: 700 14px / 1.3 'B612 Mono', monospace; text-align: center; }
+.sign.red { color: #ff8a7d; }
+.sign.row { grid-auto-flow: column; align-items: center; gap: 9px; }
+.manual .sign svg { width: 40px; height: 40px; background: none; fill: none; }
+.manual .sign .tick { width: 1.1em; height: 1.1em; }
+.frame { position: relative; padding: 9px 15px; }
+.manual .frame .mark { width: 12px; height: 12px; }
+.manual .red .mark { stroke: var(--red); }
 .manual dl { margin-top: 8px; }
+.manual dl div { display: flex; justify-content: space-between; gap: 16px; padding: 7px 0; border-top: 1px solid rgb(255 255 255 / .2); }
 .manual dt { flex: none; font: 700 14px / 1.5 'B612 Mono', monospace; }
 .manual dd { text-align: right; font-size: 15px; }
 .settings fieldset { border: 0; margin-bottom: 26px; }

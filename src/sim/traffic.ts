@@ -25,6 +25,8 @@ export interface Car {
   people: number[]
   /** a car with armed men */
   armed: boolean
+  /** who flees in it drives by his own rules */
+  racer: Racer | null
   /** it belongs to the streets around the square; and it is so far from where the player looks that every fourth step is enough */
   outer: boolean; slow: boolean
   /** stands until this time */
@@ -39,6 +41,8 @@ export interface Car {
   booked: number[]; wants: number[]
   /** the bay it stands in or goes to, the bus stop it will serve */
   bay: number; stop: number; waits: boolean
+  /** the bus stop at which this bus stops in any case, -1: none */
+  due: number
   curve: Curve | null; u: number
   /** mark of the last count it was part of */
   counted: number
@@ -69,8 +73,10 @@ export function paint(c: Car, colour: boolean): string {
   const paint = colour ? `${COLOURS.find(([, shades]) => shades.includes(c.colour))?.[2] ?? 'WHITE'} ` : '', kind = VEHICLES[c.kind]
   return `${paint}${NAMES[kind] ?? kind.toUpperCase()}`
 }
+/** "NORTH" */
+export const point = (heading: number): string => ['SOUTH', 'EAST', 'NORTH', 'WEST'][Math.round(heading / (Math.PI / 2)) & 3]
 /** and where it goes: "GOING NORTH" */
-export const course = (c: Car): string => (c.speed < 1 ? 'STANDING' : `GOING ${['SOUTH', 'EAST', 'NORTH', 'WEST'][Math.round(c.heading / (Math.PI / 2)) & 3]}`)
+export const course = (c: Car): string => (c.speed < 1 ? 'STANDING' : `GOING ${point(c.heading)}`)
 
 /** All vehicles: they follow lanes, each other and the rules, stop for people, and now and then one of them parks or leaves. */
 export class Traffic {
@@ -89,8 +95,6 @@ export class Traffic {
   wanted = 0
   /** the part of the city the player looks at: x, z, radius */
   readonly watched: [x: number, z: number, r: number] = [0, 0, 0]
-  /** the one who flees, and drives by his own rules */
-  racer: Racer | null = null
   /** cars that have just been parked: their people get out */
   readonly arrived: Car[] = []
 
@@ -136,7 +140,7 @@ export class Traffic {
       id: this.cars.length, kind, colour: this.colour(kind), length: size.length, width: size.width, height: size.height, front: size.front, rear: size.rear, radius: size.radius,
       x: 0, y: 0, z: 0, heading: 0, speed: 0, accel: 0, steer: 0, roll: rng.range(0, 6), heat: 0, braking: false, mode: 'parked',
       lane: -1, s: 0, before: -1, route: [], side: 0, tail: 0, sideTo: 0, yields: 0, aside: 0, keen: clamp(1 + (rng.next() + rng.next() - 1) * 0.16, 0.86, 1.14), polite: rng.chance(0.78),
-      people: [], armed: false, outer: false, slow: false, halt: 0, still: 0, letting: -1, since: 0, tired: -1, booked: [], wants: [], bay: -1, stop: -1, waits: false, curve: null, u: 0, counted: 0,
+      people: [], armed: false, racer: null, outer: false, slow: false, halt: 0, still: 0, letting: -1, since: 0, tired: -1, booked: [], wants: [], bay: -1, stop: -1, waits: false, due: -1, curve: null, u: 0, counted: 0,
     }
     this.cars.push(c)
     return c
@@ -193,6 +197,19 @@ export class Traffic {
 
   /** The pose that belongs to a new place across the street. */
   settle(c: Car): void { this.pose(c, 0) }
+
+  /** A bus comes to the stop at x, z: it is so many metres away now. */
+  sendBus(x: number, z: number, metres: number): void {
+    const { ways, stops } = this.lanes, at = stops.findIndex((s) => flat(s.x - x, s.z - z) < 3)
+    if (at < 0) return
+    const route: number[] = []
+    let { lane, s } = stops[at]
+    for (s -= metres; s < 10;) { const p = ways[lane].prev.find((q) => ways[q].inner && !route.includes(q)); if (p === undefined) { s = 10; break } route.unshift(lane); lane = p; s += ways[p].length }
+    if (s > ways[lane].length - 7 || this.on[lane].some((o) => Math.abs(o.s - s) < 16)) return
+    const c = this.create(KIND.bus)
+    this.start(c, lane, s); c.route = route.length ? route : c.route; this.extend(c); c.speed = 6; c.heat = 1
+    if (route.length) c.due = at; else c.stop = at
+  }
 
   private insert(c: Car): void {
     const list = this.on[c.lane]
@@ -274,11 +291,11 @@ export class Traffic {
 
   // ------------------------------------------------------------------------------------------ driving
 
-  /** Lanes for the next hundred metres, so that a driver knows where he is going. */
-  extend(c: Car): void {
+  /** Lanes for the next hundred metres or more, so that a driver knows where he is going. */
+  extend(c: Car, far = 100): void {
     let ahead = 0
     for (const r of c.route) ahead += this.lanes.ways[r].length
-    while (ahead < 100 || c.route.length < 3) {
+    while (ahead < far || c.route.length < 3) {
       if (!this.further(c)) return
       ahead += this.lanes.ways[c.route[c.route.length - 1]].length
     }
@@ -306,7 +323,7 @@ export class Traffic {
       const turns = last.kind === 'roundabout' ? (w.kind === 'roundabout' ? 1 : 0.5 + round * 3) : w.bend < 0.5 ? 2.4 : w.bend < 2.2 ? 1.1 : 0.04
       // everybody keeps to his part of the city, so neither of them empties
       const home = after.inner === c.outer ? 0.06 : 1
-      const weight = ((this.racer?.car === c ? this.racer.likes(w, after, turns) : home * turns * after.speed ** (big ? 4 : 0.9))) / (1 + (queue * 60) / Math.max(after.length, 20)) ** 1.5
+      const weight = ((c.racer ? c.racer.likes(w, after, turns) : home * turns * after.speed ** (big ? 4 : 0.9))) / (1 + (queue * 60) / Math.max(after.length, 20)) ** 1.5
       sum += weight
       if (this.rng.next() * sum < weight) best = n
     }
@@ -573,10 +590,11 @@ export class Traffic {
     return o.before === lane ? this.lanes.ways[lane].length + back > Math.min(to, this.lanes.ways[lane].length - 0.5) : true
   }
 
-  /** Somebody in a hurry comes: this car pulls over to the kerb for a moment. */
-  makeRoom(c: Car): void {
+  /** Somebody in a hurry comes: this car pulls over to the kerb for a moment, or to the left when he comes past in the lane on its right. */
+  makeRoom(c: Car, who: Car): void {
     c.yields = this.time + 1.2
-    const s = Math.sin(c.heading), k = Math.cos(c.heading), edge = c.width / 2 + 0.2
+    const s = Math.sin(c.heading), k = Math.cos(c.heading), edge = c.width / 2 + 0.2, right = -(who.x - c.x) * k + (who.z - c.z) * s + c.side
+    if (right > 2 && Math.cos(who.heading - c.heading) > 0) { c.aside = -0.6; return }
     let free = -c.side
     while (free < 3 && this.world.ground.layer(c.x - k * (free + edge), c.z + s * (free + edge)) === 'asphalt') free += 0.4
     c.aside = clamp(c.side + free - 0.4, 0, 3)
@@ -625,7 +643,7 @@ export class Traffic {
 
   /** Both axles on the lane, the body between them: the back cuts the corner as it does in life. */
   private pose(c: Car, moved: number): void {
-    const swerve = this.racer?.car === c ? SWERVE : 0.32
+    const swerve = c.racer ? SWERVE : 0.32
     c.side += clamp(c.sideTo - c.side, -swerve * moved, swerve * moved)
     c.tail += (c.side - c.tail) * Math.min(1, moved / (c.front - c.rear))
     this.along(c, c.s + c.front)
@@ -654,7 +672,9 @@ export class Traffic {
       this.arrive(c)
     }
     if (c.booked.length) this.release(c)
-    if (moved > 0) this.pose(c, moved)
+    // in a queue nobody can drive aside: then he works his way over on the spot
+    const aside = c.yields > this.time && moved < 0.02 && Math.abs(c.sideTo - c.side) > 0.1
+    if (moved > 0 || aside) this.pose(c, aside ? 0.03 : moved)
     c.heat = Math.min(1, c.heat + dt / 80)
     c.braking = c.accel < -0.7 || c.speed < 0.1
     c.still = c.speed < 0.15 && c.halt < this.time ? c.still + dt : 0
@@ -664,7 +684,8 @@ export class Traffic {
   private arrive(c: Car): void {
     if (c.kind !== KIND.bus) return
     const s = this.lanes.ways[c.lane].stops[0]
-    c.stop = s && this.rng.chance(0.85) ? s.stop : -1
+    c.stop = s && (c.due === s.stop || this.rng.chance(0.85)) ? s.stop : -1
+    if (c.due === c.stop) c.due = -1
     c.waits = false
   }
 
@@ -701,7 +722,7 @@ export class Traffic {
 
   private go(c: Car, dt: number, thinks: boolean): void {
     if (c.mode === 'move') { this.manoeuvre(c, dt); return }
-    if (thinks && this.racer?.car === c) c.accel += clamp(this.racer.decide() - c.accel, -2.5, 1)
+    if (thinks && c.racer) c.accel += clamp(c.racer.decide() - c.accel, -2.5, 1)
     else if (thinks) {
       this.decide(c)
       const a = this.limit === Infinity ? 0 : this.limit

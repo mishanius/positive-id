@@ -32,7 +32,9 @@ void main() {
     float rho = g.r * g.r * uPeak, thin = clamp(g.r * 1.7, 0., 1.);
     // billows: big ones drift with the cloud, small ones ride on them and turn faster while it is young; soft at the ground
     vec3 f = (p - uDrift) * uFine, bend = vec3(texture(tNoise, f * .031).a, texture(tNoise, f * .031 + .37).a, texture(tNoise, f * .031 + .71).a) - .5, w = f + bend * 5.5, ride = (w - uDrift * uFine * .3) * .27;
-    vec4 big = texture(tNoise, w * .072), small = texture(tNoise, ride), tiny = texture(tNoise, (f - uDrift * uFine * .5 + bend * 2.) * .93);
+    vec4 big = texture(tNoise, w * .072);
+    // the block of noise repeats every four metres here: each large billow sets its small ones aside by another step, or one would see rows of the same lumps
+    ride += (big.gba - .5) * .5; vec4 small = texture(tNoise, ride), tiny = texture(tNoise, (f - uDrift * uFine * .5 + bend * 2.) * .93);
     float n = big.r * .46 + small.r * .31 + tiny.r * .23;
     // hot gas boils in round lumps; what is left of it after some seconds is drawn out into threads
     n = mix(n, clamp(1. - 2.4 * abs(dot(vec3(big.a, small.a, tiny.a), vec3(1., .6, .4)) - 1.), 0., 1.), .62 * smoothstep(.8, 4., uAge)); float edge = (1. - n) * fine;

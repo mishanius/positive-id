@@ -1,7 +1,7 @@
 /**
  * The still pictures that stand on the page until the living one is there: the first view of every level exactly as it begins, people included,
  * without words and buttons, upright and sideways. All of them in one run:
- *   DIST=<built page> OUT=public/still CHROME=<browser> node still.mjs [level,level]
+ *   DIST=<page made by npm run build> OUT=public/still CHROME=<browser> node still.mjs [light,rush]
  * Run it again before every release in which a level, the houses, the ground or the light have changed, and build once more after it.
  * It ends with an error when a level has no picture. tests/still.test.ts watches over their number and their weight.
  */
@@ -10,7 +10,7 @@ import fs from 'node:fs'; import http from 'node:http'; import path from 'node:p
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.webp': 'image/webp' }
 /** bytes of a picture at most; and the shapes: a little longer than the screen of any phone, so that only its ends are cut off and the scale is always that of the living picture; at this weight more dots only bring more loss */
 const LIMIT = 88 * 1024, SHAPES = [['up', 390, 900], ['side', 1040, 390]], DOTS = 1.5
-const { DIST, OUT, CHROME } = process.env, only = process.argv[2] ? process.argv[2].split(',').map(Number) : null
+const { DIST, OUT, CHROME } = process.env, only = process.argv[2] ? process.argv[2].split(',') : null
 const server = http.createServer((q, s) => { const p = path.join(DIST, decodeURIComponent(q.url.split('?')[0]).replace(/\/$/, '/index.html')); fs.readFile(p, (e, d) => { s.writeHead(e ? 404 : 200, { 'content-type': TYPES[path.extname(p)] ?? 'application/octet-stream' }); s.end(e ? '' : d) }) }).listen(0, '127.0.0.1')
 await new Promise((r) => server.once('listening', r))
 const browser = await chromium.launch({ executablePath: CHROME, args: ['--use-angle=gl-egl', '--ignore-gpu-blocklist', '--enable-gpu'] })
@@ -22,7 +22,9 @@ await page.evaluate(() => window.__pid.ready)
 // the whole city, its ground and all shaders: only once for all levels
 await page.waitForFunction(() => window.__pid.view.complete, null, { timeout: 60000 }); await page.waitForTimeout(8000)
 await page.addStyleTag({ content: 'body > *:not(canvas) { display: none !important } canvas { visibility: visible !important; opacity: 1 !important }' })
-const levels = await page.evaluate(([dots]) => { const g = window.__pid; g.view.without = 'grain'; g.view.fix(dots); g.game.pause(); return g.state().levels.map((l) => l.name) }, [DOTS])
+// the names of the levels stand in the page since the build
+const levels = await page.evaluate((dots) => { const g = window.__pid; g.view.without = 'grain'; g.view.fix(dots); g.game.pause(); return window.LEVELS.length === g.state().levels.length ? window.LEVELS : null }, DOTS)
+if (!levels) { console.log('\n!!! THE PAGE DOES NOT KNOW ITS LEVELS: make it with npm run build !!!'); process.exit(1) }
 
 /** The smallest loss that fits: the picture as WebP, or nothing when it is one plain colour. */
 const squeeze = (png) => desk.evaluate(async ([data, limit]) => {
@@ -41,24 +43,23 @@ const squeeze = (png) => desk.evaluate(async ([data, limit]) => {
 const missing = []
 for (const [way, width, height] of SHAPES) {
   await page.setViewportSize({ width, height }); await page.waitForTimeout(1000)
-  for (const [i, name] of levels.entries()) {
-    const n = i + 1
-    if (only && !only.includes(n)) continue
+  for (const [i, id] of levels.entries()) {
+    if (only && !only.includes(id)) continue
     // the same start as the page makes: the number of the level is its seed, and the clock stands at nought
-    await page.evaluate((level) => { const g = window.__pid; g.freeze(); g.start(level, level) }, n)
+    await page.evaluate((level) => { const g = window.__pid; g.freeze(); g.start(level, level) }, i + 1)
     let png = null, same = 0
-    // the light, the heat and the nearest walls come over some pictures: until two in a row are alike
+    // the light, the heat and the nearest walls come over some pictures: until two in a row are alike, but for the single dots that always sparkle
     for (let k = 0; k < 14 && same < 2; k++) {
       await page.waitForTimeout(500); await page.evaluate(() => window.__pid.picture())
-      const next = await page.screenshot(); same = png && Math.abs(next.length - png.length) < png.length * 0.0005 ? same + 1 : 0; png = next
+      const next = await page.screenshot(); same = png && Math.abs(next.length - png.length) < png.length * 0.005 ? same + 1 : 0; png = next
     }
     const made = await squeeze(png)
-    if (!made) { missing.push(`${n} ${way}`); console.log(`LEVEL ${n} (${name}) HAS NO PICTURE ${way}`); continue }
+    if (!made) { missing.push(`${way}-${id}`); console.log(`LEVEL ${id} HAS NO PICTURE ${way}`); continue }
     const body = Buffer.from(made.data, 'base64')
-    fs.writeFileSync(`${OUT}/${way}-${n}.webp`, body)
-    console.log(`${way}-${n}.webp  ${name}: ${(body.length / 1024).toFixed(0)} KB, quality ${made.quality.toFixed(2)}${same < 2 ? ', NOT SETTLED' : ''}`, JSON.stringify(await page.evaluate(() => { const s = window.__pid.state(); return { zoom: +s.zoom.toFixed(2), x: Math.round(s.footprint[0]), z: Math.round(s.footprint[1]), mode: s.mode } })))
+    fs.writeFileSync(`${OUT}/${way}-${id}.webp`, body)
+    console.log(`${way}-${id}.webp: ${(body.length / 1024).toFixed(0)} KB, quality ${made.quality.toFixed(2)}${same < 2 ? ', NOT SETTLED' : ''}`, JSON.stringify(await page.evaluate(() => { const s = window.__pid.state(); return { zoom: +s.zoom.toFixed(2), x: Math.round(s.footprint[0]), z: Math.round(s.footprint[1]), mode: s.mode } })))
   }
 }
 await browser.close(); server.close()
-console.log(missing.length ? `\n!!! ${missing.length} PICTURES ARE MISSING: level ${missing.join(', ')} !!!` : `all ${only?.length ?? levels.length} levels have their pictures`)
+console.log(missing.length ? `\n!!! ${missing.length} PICTURES ARE MISSING: ${missing.join(', ')} !!!` : `all ${only?.length ?? levels.length} levels have their pictures`)
 process.exit(missing.length ? 1 : 0)

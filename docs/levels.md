@@ -51,20 +51,49 @@ No level is locked: each one can be chosen in the list behind the pause button a
 
 After level 20 comes the **endless watch** in the whole town, as it is now: one star each for 3, 5 and 7 waves.
 
+## The moment of each level
+
+What somebody tells a friend about afterwards. The build, the radio and the light serve it.
+
+| No. | The moment |
+|---|---|
+| 1 | While you still read the card a man sprints over the street, right where you look. |
+| 2 | You watch somebody who walks like everybody else, and for one second there is a rifle under his coat. |
+| 3 | The radio breaks in: a wanted man leaves a house. He runs to a car, you follow it by hand, and it blows up twice. |
+| 4 | The day picture is black. One tap on WHITE HOT, and the park is full of glowing people. |
+| 5 | He races along the sea in the last light, and in fifty seconds he is out of town. |
+| 6 | You have followed the wrong one for a while, and then somebody at the edge of the picture shifts his coat. |
+| 7 | He runs into a house. You wait at the door, and he runs off at the back. |
+| 8 | Four people wait for the bus. The bus comes, they get in, and one stays. |
+| 9 | In the day camera there is nothing but yellow dust. In WHITE HOT a man stands exactly where you looked. |
+| 10 | His car vanishes between two towers, and two cars of the same colour come out. |
+| 11 | One runs, the other stands guard for him; at the next house they change roles. |
+| 12 | Thirty people carry long bags. One puts his down, opens it, looks around, and closes it again. |
+| 13 | His car has no lights. You follow a warm spot through a dark town. |
+| 14 | A car stops, two men get out and walk off, and the four you look for are suddenly two and two. |
+| 15 | Two cars like twins leave the same house. At the crossing one turns left and the other right. |
+| 16 | Everybody wears a coat, and nobody shows a rifle for longer than a second. |
+| 17 | After a minute the radio is silent and the map is empty: you only have what you remember. |
+| 18 | Ten seconds. You fly over half the town, and when you arrive he closes the door of his car. |
+| 19 | One man left, and one missile. |
+| 20 | In the last light he turns round and comes straight back at you. |
+
 ## The chase
 
 It starts when half of the armed men are down, or after two minutes, and never while a missile flies. The level can be won without it: it is a star of its own (the fourth). Missiles that are fired at the chased car after the approval are free.
 
-| Level | Alert | To follow | Speed of the car | What he does | Same cars near | The player follows with errors, wanted |
-|---|---|---|---|---|---|---|
-| 3 | 15 s | 8 s | 40 km/h | turns two or three times | none | 7 of 10 |
-| 5 | 15 s | 12 s | 45 km/h | overtakes, turns late | none | 7 of 10 |
-| 8 | 15 s | 9 s | 45 km/h | stops under trees for 3 s | 1 | 6 of 10 |
-| 10 | 15 s | 14 s | 50 km/h | side streets, behind the towers | 2 | 6 of 10 |
-| 13 | 12 s | 10 s | 50 km/h | the lights are off: only the engine is hot | 1 | 5 of 10 |
-| 15 | 12 s | 15 s | 50 km/h | a double leaves with him and turns away at a crossing | the double and 1 | 5 of 10 |
-| 18 | 10 s | 10 s | 55 km/h | dense traffic, overtakes all the time | 2 | 5 of 10 |
-| 20 | 10 s | 18 s | 60 km/h | all of it, and he turns round once | 3 | 4 of 10 |
+| Level | Alert | To follow | Top speed | What he does | Same cars near | The camera helps | The robot with human errors stops him |
+|---|---|---|---|---|---|---|---|
+| 3 | 15 s | 10 s | 50 km/h | open streets, turns two or three times | none | 35 % | always (30 of 30), on purpose: the first one is won at the first try |
+| 5 | 15 s | 12 s | 54 km/h | overtakes, turns late | none | 30 % | 9 of 10 |
+| 8 | 15 s | 12 s | 54 km/h | stops under trees for 3 s | 1 | 30 % | 8 of 10 |
+| 10 | 15 s | 14 s | 58 km/h | side streets, behind the towers | 2 | 25 % | 8 of 10 |
+| 13 | 12 s | 12 s | 58 km/h | the lights are off: only the engine is hot | 1 | 25 % | 7 of 10 |
+| 15 | 12 s | 15 s | 61 km/h | a double leaves with him and turns away at a crossing | the double and 1 | 20 % | 7 of 10 |
+| 18 | 10 s | 12 s | 65 km/h | dense traffic, overtakes all the time | 2 | 20 % | 6 of 10 |
+| 20 | 10 s | 18 s | 68 km/h | all of it, and he turns round once | 3 | 15 % | 6 of 10 |
+
+The robot sees where the man and his car were 0.3 s ago, and its finger lands about two degrees beside, as the eye sees it: a good centimetre. It is calmer than a person, so its numbers are higher than those of somebody new.
 
 ## The same in every level
 

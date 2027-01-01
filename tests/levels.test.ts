@@ -45,4 +45,19 @@ test('a level that is won gives its stars and leads to the next one; a lost one 
   game.next(); assert.equal(game.hud.phase, 'lost', 'nobody goes on from a lost level'); game.restart(); assert.equal(game.hud.mission.number, 2); assert.equal(game.hud.phase, 'playing')
 })
 
+test('what was kept by number belongs to the right level in the new order, and stays with its name', () => {
+  const kept = new Map([['pid.levels', '[0,7,3,1,0,5]']]) // First light with three stars, Rush hour two, Market day one, Dust two; the getaway did not exist
+  Object.defineProperty(globalThis, 'localStorage', { value: { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => { kept.set(k, v) } }, configurable: true })
+  try {
+    const at = (id: string): number => MISSIONS.findIndex((m) => m.id === id) + 1, first = new Progress()
+    assert.deepEqual(['light', 'rush', 'market', 'blackout', 'dust'].map((id) => first.stars(at(id))), [3, 2, 1, 0, 2]); assert.equal(first.next(MISSIONS.length), at('blackout'))
+    for (const m of MISSIONS) if (!['light', 'rush', 'market', 'dust'].includes(m.id)) assert.equal(first.stars(at(m.id)), 0, m.name)
+    first.add(at('blackout'), { won: true, clean: false, fast: false }); assert.deepEqual(JSON.parse(kept.get('pid.stars')!), { light: 7, rush: 3, market: 1, blackout: 1, dust: 5, watch: 0 })
+    // another level comes in between, and one moves
+    const ids = ['light', 'rush', 'fresh', 'market', 'dust', 'blackout'], later = new Progress(ids)
+    assert.deepEqual(ids.map((_, i) => later.stars(i + 1)), [3, 2, 0, 1, 2, 1]); assert.equal(later.next(ids.length), 3)
+  } finally { delete (globalThis as { localStorage?: unknown }).localStorage }
+  assert.equal(new Set(MISSIONS.map((m) => m.id)).size, MISSIONS.length)
+})
+
 test('the words of every level fit on the card', () => { for (const m of MISSIONS) { assert.ok(m.brief.length <= 60, m.brief); assert.ok(m.name.length <= 18, m.name) } })

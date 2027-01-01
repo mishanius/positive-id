@@ -109,6 +109,9 @@ export class Simulation {
     return best
   }
 
+  /** Somebody sits at the wheel. */
+  driver(c: Car): void { const p = this.crowd.add(c.x, c.z, false); p.car = c.id; p.doing = 'ride'; p.visible = false; c.people.push(p.id) }
+
   private board(c: Car, rng: Rng): void {
     const n = c.outer ? 1 : c.kind === KIND.bus ? 4 + rng.int(6) : c.kind === KIND.scooter ? 1 : 1 + (rng.chance(0.35) ? 1 : 0) + (rng.chance(0.12) ? 1 : 0)
     for (let i = 0; i < n; i++) {
@@ -127,6 +130,7 @@ export class Simulation {
     const dt = STEP, { crowd, traffic, chase } = this, round = this.steps % TURNS_A_ROUND
     if (round === 0) this.sort()
     this.armed.eye = this.drone.position
+    if (round === 0) this.drone.later(11, this.armed.soon)
     this.armed.hunted = this.missile.active && this.drone.mark?.kind === 'person' ? this.drone.mark.id : -1
     if (this.armed.hunted >= 0) this.drone.later(this.missile.tgo, this.armed.then)
     for (const p of crowd.list) {
@@ -146,7 +150,7 @@ export class Simulation {
     chase?.step(dt)
     this.time += dt; this.steps++
 
-    this.drone.steady = this.missile.active && this.armed.easy
+    this.drone.steady = this.missile.active && (this.armed.easy || !!chase?.easy)
     this.drone.step(dt, control, this.prey, this.nearest)
     if (control.fire && !this.missile.active) { this.laser(); this.missile.launch(this.drone.position, this.spot); this.events.push({ type: 'launch' }) }
     else if (this.missile.active) { this.laser(); if (this.missile.step(this.spot, this.drone.position)) this.impact() }

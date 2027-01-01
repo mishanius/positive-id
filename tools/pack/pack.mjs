@@ -4,7 +4,7 @@
  * src/load/pack.ts reads it; the single files stay for computers. The names go into index.html and into the service worker.
  */
 import { createHash } from 'node:crypto'
-import { globSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, globSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
 
@@ -66,12 +66,13 @@ function write(dist) {
     writeFileSync(`${dist}/${file}`, text.replace(place, value))
   }
   fill('index.html', /PACK = '[^']*', MORE = '[^']*'/, `PACK = '${first}', MORE = '${more}'`)
-  // one still picture for the first view of every level: the page asks only for the one it needs, and the phone keeps those of the first level from the beginning
-  const stills = globSync('still/*.webp', { cwd: dist }).sort(), last = stills.filter((f) => f.startsWith('still/up-')).length, word = createHash('sha256').update(Buffer.concat(stills.map((f) => readFileSync(`${dist}/${f}`)))).digest('hex').slice(0, 8)
-  if (!last) throw new Error('no still pictures: src/view/dev/still.mjs makes them')
-  fill('index.html', /LAST = \d+, STILLS = '[^']*'/, `LAST = ${last}, STILLS = '${word}'`)
+  // one still picture for the first view of every level, named like the level: the page asks only for the one it needs, and the phone keeps that of the first level from the beginning
+  const ids = [...readFileSync(new URL('../../src/game/missions.ts', import.meta.url), 'utf8').matchAll(/\bid: '(\w+)'/g)].map((m) => m[1]), stills = ids.flatMap((id) => [`still/up-${id}.webp`, `still/side-${id}.webp`])
+  const there = stills.filter((f) => existsSync(`${dist}/${f}`)), word = createHash('sha256').update(Buffer.concat(there.map((f) => readFileSync(`${dist}/${f}`)))).digest('hex').slice(0, 8)
+  for (const f of stills) if (!there.includes(f)) console.log(`!!! ${f} IS MISSING: src/view/dev/still.mjs makes the pictures`)
+  fill('index.html', /LEVELS = \[[^\]]*\], STILLS = '[^']*'/, `LEVELS = ['${ids.join("', '")}'], STILLS = '${word}'`)
   // all that the game needs without a line; a new build has a new name, whatever has changed in it
-  const files = ['./', first, more, 'manifest.webmanifest', ...globSync(['assets/*', 'fonts/*.woff2', 'icons/*'], { cwd: dist }).sort(), `still/up-1.webp?${word}`, `still/side-1.webp?${word}`]
+  const files = ['./', first, more, 'manifest.webmanifest', ...globSync(['assets/*', 'fonts/*.woff2', 'icons/*'], { cwd: dist }).sort(), ...there.filter((f) => stills.indexOf(f) < 2).map((f) => `${f}?${word}`)]
   const build = createHash('sha256').update(files.join() + readFileSync(`${dist}/index.html`)).digest('hex').slice(0, 8)
   fill('sw.js', /BUILD = '[^']*', FILES = \[[^\]]*\]/, `BUILD = '${build}', FILES = ${JSON.stringify(files)}`)
   for (const f of ['city.json', 'ground.bin']) rmSync(`${dist}/world/${f}`, { force: true })      // the full map is only for tools and test pages at home

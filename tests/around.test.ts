@@ -4,7 +4,7 @@ import { Game } from '../src/game/game.ts'
 import { MISSIONS } from '../src/game/missions.ts'
 import { still } from '../src/sim/drone.ts'
 import { type Setup, Simulation, type Town } from '../src/sim/simulation.ts'
-import { large, models, town } from './town.ts'
+import { level, large, models, town } from './town.ts'
 
 /** the real city as soon as it goes on outside the square, and the made-up one always */
 const places: [string, Town][] = [['made-up city', large], ...(town.world.city.reach ? [['real city', town] as [string, Town]] : [])]
@@ -15,7 +15,7 @@ for (const [name, place] of places) {
   const { half, reach } = place.world
 
   test(`${name}: life goes on around the square, both parts keep their people and cars, and armed men stay inside`, () => {
-    const setup: Setup = { ...MISSIONS[4].setup, seed: 3 }, sim = new Simulation(place, models, setup), { around } = setup
+    const setup: Setup = { ...MISSIONS[level('dust') - 1].setup, seed: 3 }, sim = new Simulation(place, models, setup), { around } = setup
     const driving = (outer: boolean): number => sim.traffic.cars.filter((c) => c.mode !== 'parked' && c.outer === outer).length
     assert.ok(driving(true) > around!.driving * 0.8, `${driving(true)} cars outside`)
     const outer = sim.crowd.list.filter((p) => p.outer), inside = driving(false)
@@ -53,7 +53,7 @@ for (const [name, place] of places) {
 }
 
 test('never more people than the renderer draws, in every mission and after ten waves', () => {
-  for (const place of [large, town]) for (let mission = 1; mission <= 6; mission++) for (let seed = 1; seed <= 3; seed++) {
+  for (const place of [large, town]) for (let mission = 1; mission <= MISSIONS.length; mission++) for (let seed = 1; seed <= 3; seed++) {
     const game = new Game(place, models)
     game.start(mission, seed)
     if (mission === 6) for (let k = 2; k <= 11; k++) (game as unknown as { nextWave(): void }).nextWave()

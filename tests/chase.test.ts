@@ -6,7 +6,7 @@ import { Racer } from '../src/sim/racer.ts'
 import { Simulation } from '../src/sim/simulation.ts'
 import type { Car } from '../src/sim/traffic.ts'
 import { BEGINNER, hunt } from './chaser.ts'
-import { models, town } from './town.ts'
+import { level, models, town } from './town.ts'
 
 const LEVELS = MISSIONS.map((m, i) => (m.chase ? i + 1 : 0)).filter(Boolean)
 const corners = (c: Car, less: number): [number, number][] => [[1, 1], [1, -1], [-1, -1], [-1, 1]].map(([a, b]) => { const s = Math.sin(c.heading), k = Math.cos(c.heading), l = (c.length / 2 - less) * a, w = (c.width / 2 - less) * b; return [c.x + s * l - k * w, c.z + k * l + s * w] })
@@ -21,10 +21,10 @@ function touch(a: Car, b: Car): boolean {
 
 test('who flees in a car is fast, never stuck, never beside the street, runs nobody over and hardly touches another car', () => {
   let speed = 0, steps = 0, touched = 0, beside = 0, longest = 0
-  for (const [seed, top, mission] of [[1, 14, 3], [2, 14, 2], [3, 17, 5], [4, 19, 2], [8, 16, 5]]) {
+  for (const [seed, top, mission] of [[1, 14, 3], [2, 14, 2], [3, 17, level('dust')], [4, 19, 2], [8, 16, level('dust')]]) {
     const sim = new Simulation(town, models, { ...MISSIONS[mission - 1].setup, seed }), { traffic, crowd } = sim, car = traffic.create(1), hands = still()
     car.armed = true; assert.ok(traffic.drop(car))
-    traffic.racer = new Racer(traffic, car, top, sim.drone.position)
+    car.racer = new Racer(traffic, car, top, (s, out) => sim.drone.later(s, out))
     for (let i = 0, stands = 0; i < 60 * 40; i++) {
       sim.drone.pose({ x: car.x, z: car.z, short: 3 }); sim.step(hands)
       speed += car.speed; steps++; stands = car.speed < 1 ? stands + 1 / 60 : 0; longest = Math.max(longest, stands)
@@ -41,19 +41,17 @@ test('who flees in a car is fast, never stuck, never beside the street, runs nob
 })
 
 test('somebody new with a slow and shaking finger stops the wanted man in most games, and the shots for it are free', () => {
-  for (const level of LEVELS) {
-    const games = Array.from({ length: 10 }, (_, i) => hunt(level, i + 1, BEGINNER)), won = games.filter((g) => g.caught)
-    console.log(`chase of level ${level}: ${won.length} of 10 stopped, the cross is near him ${((games.reduce((s, g) => s + g.near, 0) / 10) * 100).toFixed(0)}% of the time, ${(games.reduce((s, g) => s + g.seconds, 0) / 10).toFixed(0)} s each`)
-    assert.ok(won.length >= 6, `level ${level}`)
+  for (const n of LEVELS) {
+    const games = Array.from({ length: 10 }, (_, i) => hunt(n, i + 1, BEGINNER)), won = games.filter((g) => g.caught)
+    console.log(`chase of level ${n}: ${won.length} of 10 stopped, the cross is near him ${((games.reduce((s, g) => s + g.near, 0) / 10) * 100).toFixed(0)}% of the time, ${(games.reduce((s, g) => s + g.seconds, 0) / 10).toFixed(0)} s each`)
+    assert.ok(won.length >= 6, `level ${n}`)
     for (const { game } of won) { assert.equal(game.hud.missiles.left, game.hud.missiles.total); assert.equal(game.hud.armed.left, game.hud.armed.total, 'the wanted man is not one of the others'); assert.equal(game.hud.chase, undefined); assert.equal(game.hud.phase, 'playing') }
   }
 })
 
 test('before the order nothing can be locked or fired, and who does nothing loses only the star', () => {
-  const level = LEVELS[0]
-  if (!level) return
   let tried = 0
-  const { game, caught, phases } = hunt(level, 3, null, (g) => {
+  const { game, caught, phases } = hunt(LEVELS[0], 3, null, (g) => {
     const { phase } = g.hud.chase!, { sim } = g, { drone } = sim, { car, man, cleared } = sim.chase!
     if (cleared || (phase !== 'car' && phase !== 'door' && phase !== 'lost')) return
     const at = phase === 'door' ? man : car

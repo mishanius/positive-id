@@ -10,13 +10,15 @@ const SPRINT = 5.6, NEAR = 18, FAR = 60
 const INSIDE = [8, 16] as const
 
 /** How restless he is: seconds at a wall, and the share of his ways that lead through a house. */
-export interface Restless { rest: readonly [number, number]; through: number }
+export interface Restless { rest: readonly [number, number]; through: number; /** the first thing the first of them does is to go through a house */ first?: boolean }
 
 /** `x`, `z`, `since`: where he was a moment ago, to see whether he gets on; `dark`: seconds since the drone could see him */
 interface Run {
   until: number; door: number; been: number[]; trips: number; x: number; z: number; since: number; dark: number
   /** the other one of a pair, whether it is his turn to run, and whether he leads to a new house or follows the other */
   mate: Person | null; turn: boolean; leads: boolean
+  /** he was the first of them */
+  first: boolean
 }
 
 /** An armed man who never walks: he waits at the wall of a house until the way is free, sprints to the next one, goes in at one door and comes out at another. */
@@ -36,7 +38,7 @@ export class Runner {
     doors.forEach((d, i) => { const far = flat(d.x - x, d.z - z); if (far < near && seen(d.x, d.z) && this.ways(d.x, d.z).length) { near = far; best = i } })
     if (best < 0) return false
     const d = doors[best]
-    this.runs.set(p.id, { until: first, door: best, been: [best], trips: 0, x: d.x, z: d.z, since: 0, dark: 0, mate: null, turn: true, leads: true })
+    this.runs.set(p.id, { until: first, door: best, been: [best], trips: 0, x: d.x, z: d.z, since: 0, dark: 0, mate: null, turn: true, leads: true, first: !this.runs.size })
     p.x = d.x; p.z = d.z; p.heading = d.heading
     this.wait(p, first)
     return true
@@ -91,7 +93,7 @@ export class Runner {
       if (run.mate && !run.mate.alive) { run.mate = null; run.turn = run.leads = true; run.until = now + 4 }
       if (run.mate) p.doing = run.turn ? 'wall' : 'aim'
       if (now < run.until || stays || !run.turn) return
-      if (!run.mate && run.trips && run.door >= 0 && run.dark < 8 && rng.chance(this.way.through)) { this.crowd.release(p); p.visible = false; p.doing = 'inside'; run.until = now + rng.range(...INSIDE); return }
+      if (!run.mate && run.door >= 0 && run.dark < 8 && (run.trips ? rng.chance(this.way.through) : this.way.first && run.first)) { this.crowd.release(p); p.visible = false; p.doing = 'inside'; run.until = now + rng.range(...INSIDE); return }
       this.dash(p, run, now, seen)
     } else if (p.doing === 'inside') {
       if (now > run.until) this.comeOut(p, run, now, seen)
@@ -116,6 +118,11 @@ export class Runner {
     if (other && other.door >= 0) {
       const [x, z] = this.beside(other.door), path = this.free(p.x, p.z, x, z) ? [] : this.walks.path(this.life.nodeOf(p), doors[other.door].node, p.id)
       if (path) { run.door = other.door; this.go(p, run, now, path, x, z); return }
+    }
+    // nobody may stay out of sight for long: then to the nearest open place
+    if (run.dark > 16) {
+      const { walks } = this, start = this.life.nodeOf(p), spot = walks.nearest(p.x, p.z, 130, (n) => walks.inside(n) && seen(walks.x[n], walks.z[n])), path = spot >= 0 && start >= 0 && spot !== start ? walks.path(start, spot, p.id) : null
+      if (path) { run.door = -1; this.go(p, run, now, path, walks.x[spot], walks.z[spot]); return }
     }
     let best = -1, liking = -Infinity
     // the longer nobody could see him, the more it counts
@@ -159,6 +166,9 @@ export class Runner {
         for (const side of [1, -1]) {
           const nx = (ez / long) * side, nz = (-ex / long) * side, mx = (q[i] + q[j]) / 2 + nx * 0.5, mz = (q[i + 1] + q[j + 1]) / 2 + nz * 0.5, far = flat(mx - d.x, mz - d.z)
           if (far < 8 || world.insideBuilding(mx + nx * 0.3, mz + nz * 0.3) >= 0 || world.insideBuilding(mx - nx, mz - nz) !== house || world.ground.layer(mx, mz) === 'water') continue
+          // not into a courtyard without a way out
+          const out = this.walks.nearest(mx, mz, 16, (m) => this.free(mx, mz, this.walks.x[m], this.walks.z[m]))
+          if (out < 0) continue
           const l = 1 + (seen(mx, mz) ? 2 : 0) + this.rng.next()
           if (l > liking) { liking = l; x = mx; z = mz; heading = Math.atan2(nx, nz) }
         }

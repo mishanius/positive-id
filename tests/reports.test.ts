@@ -3,14 +3,14 @@ import { test } from 'node:test'
 import { Game } from '../src/game/game.ts'
 import { MISSIONS } from '../src/game/missions.ts'
 import type { Area } from '../src/game/reports.ts'
-import { models, town } from './town.ts'
+import { level, models, town } from './town.ts'
 
 const begin = (mission: number, seed: number): Game => { const game = new Game(town, models); game.screen(390, 844); game.start(mission, seed); return game }
 const far = (p: { x: number; z: number }, a: Area): number => Math.hypot(p.x - a.x, p.z - a.z)
 
 test('every armed man is inside his area or a new report follows within six seconds, and never at its middle', () => {
   let reports = 0, outside = 0, looks = 0, nearest = 1
-  for (let mission = 1; mission <= 6; mission++) for (let seed = 1; seed <= 3; seed++) {
+  for (let mission = 1; mission <= MISSIONS.length; mission++) for (let seed = 1; seed <= 3; seed++) {
     const game = begin(mission, seed), { sim } = game, areas = game.hud.hints!, since = new Map<number, number>()
     // what the reports know about their groups is theirs: the test asks only for the area of a man
     const { reports: r } = game as unknown as { reports: { about(p: object): Area | null } }
@@ -39,7 +39,7 @@ test('every armed man is inside his area or a new report follows within six seco
 })
 
 test('one area for men who are together or in one car, and a dead man has none', () => {
-  const game = begin(5, 2), { sim } = game, areas = game.hud.hints!
+  const game = begin(level('dust'), 2), { sim } = game, areas = game.hud.hints!
   const pickup = sim.traffic.cars.find((c) => c.armed)!, both = sim.armed.men.filter((p) => p.car === pickup.id), { reports: r } = game as unknown as { reports: { about(p: object): Area | null } }
   assert.equal(both.length, 2); assert.equal(r.about(both[0]), r.about(both[1]))
   // two on foot meet: after a moment there is one area less
