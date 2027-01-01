@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Positive ID</title>
+<script>
+  // A phone asks for all that it needs before the start in one piece, and at once: before the program itself is here. The rest comes later. The build writes the names.
+  var PACK = 'packs/first-28da6557.bin', MORE = 'packs/more-b6d7a290.bin'
+  // On a slow line the small things go first: the menu shall stand while the city comes.
+  if (PACK && matchMedia('(pointer: coarse)').matches) window.pack = fetch(PACK, { priority: 'low' })
+</script>
+<meta name="description" content="You are the camera operator of a drone over a coastal city. Find the armed men, be sure, and hold the laser.">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=overlays-content">
+<meta name="theme-color" content="#04110e">
+<meta name="color-scheme" content="dark">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Positive ID">
+<meta name="format-detection" content="telephone=no">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" href="./icons/icon.svg" type="image/svg+xml">
+<link rel="icon" href="./icons/icon-32.png" type="image/png" sizes="32x32">
+<link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+<!-- the title of the loading screen is written in these: without them it would jump -->
+<link rel="preload" href="./fonts/B612Mono-Bold.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="./fonts/B612-Regular.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="./fonts/B612Mono-Regular.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #04110e; overscroll-behavior: none; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent }
+  #picture { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 100dvh; display: block }
+  #still { position: fixed; inset: 0; transition: opacity 400ms }
+  #still img { width: 100%; height: 100%; object-fit: cover; display: block }
+  #still.gone { opacity: 0 }
+  @keyframes wait { to { opacity: .6 } }
+  #lost { position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; border: 0; padding: 24px; background: #04110e; color: #fff; font: 17px/1.5 'B612', system-ui, sans-serif; text-align: center }
+  #quiet { position: fixed; z-index: 40; left: 16px; right: 16px; top: max(8px, env(safe-area-inset-top)); margin: 0; -webkit-user-select: text; user-select: text; color: #9fb3ad; font: 12px/1.4 'B612', system-ui, sans-serif; text-align: center }
+  #record { position: fixed; z-index: 95; left: 0; bottom: 0; max-width: 100vw; max-height: 38vh; margin: 0; padding: 4px 6px; overflow: hidden; pointer-events: none; background: #000a; color: #cfe; font: 9px/1.35 ui-monospace, monospace; white-space: pre-wrap; word-break: break-word }
+  #lost[hidden], #quiet[hidden] { display: none }
+</style>
+<script>
+  // Keeps a short record of every start. A page that the phone has closed leaves an unfinished record, and the next start is a light one.
+  // Errors go into it too, because nobody sees a console on a phone: ?debug=1 shows the record. It works even when the game itself does not start.
+  (function () {
+    var KEY = 'pid.run', old = null, page = null, told = false
+    try { old = JSON.parse(localStorage.getItem(KEY)) } catch (e) { /* no storage: then there is no record */ }
+    var killed = !!old && !old.clean && Date.now() - old.time < 600000
+    var run = { build: '', quality: '', step: 'html', time: Date.now(), clean: false, falls: ((old && old.falls) || 0) + (killed ? 1 : 0), errors: [], played: (old && old.played) || [] }
+    function save() {
+      run.time = Date.now()
+      try { localStorage.setItem(KEY, JSON.stringify(run)) } catch (e) { /* the same */ }
+      if (!/[?&]debug=1\b/.test(location.search) || !document.body) return
+      if (!page) { page = document.createElement('pre'); page.id = 'record'; document.body.appendChild(page) }
+      page.textContent = (old ? 'last: ' + old.step + (old.clean ? ', ended well' : ', KILLED') + ', falls ' + old.falls + ', ' + old.quality + ' ' + old.build + '\n' + (old.errors || []).join('\n') + '\n' : '')
+        + 'now: ' + run.step + ', falls ' + run.falls + ', ' + run.quality + ' ' + run.build + '\n' + run.errors.join('\n')
+    }
+    function note(what) {
+      run.errors.push(run.step + ': ' + String(what).slice(0, 400))
+      if (run.errors.length > 8) run.errors.splice(1, 1)
+      save()
+    }
+    function text(list) { return Array.prototype.map.call(list, function (x) { return x && x.stack ? x.message + ' ' + String(x.stack).slice(0, 200) : String(x) }).join(' ') }
+    addEventListener('error', function (e) { note(e.message ? e.message + ' ' + String(e.filename || '').split('/').pop() + ':' + e.lineno : 'missing file ' + ((e.target && (e.target.src || e.target.href)) || '')) }, true)
+    addEventListener('unhandledrejection', function (e) { note('promise: ' + text([e.reason])) })
+    ;['error', 'warn'].forEach(function (k) { var was = console[k]; console[k] = function () { note(k + ': ' + text(arguments)); was.apply(console, arguments) } })
+    // away on purpose is no crash, and neither is a page that the phone forgets in the background
+    addEventListener('pagehide', function () { if (!told) { run.clean = true; save() } })
+    document.addEventListener('visibilitychange', function () { if (!told) { run.clean = document.hidden; save() } })
+    window.guard = {
+      run: run, last: old, killed: killed, safe: killed || run.falls > 1, note: note,
+      step: function (name) { run.step = name; save() },
+      about: function (build, quality) { run.build = build; run.quality = quality; save() },
+      loaded: function (load) { run.load = load; save() },
+      well: function () { run.falls = 0; save() },
+      fell: function (why) { told = true; run.clean = false; run.step = why; save() },
+    }
+    save()
+  })()
+</script>
+  <script type="module" crossorigin src="./assets/index-jxHMbe4Y.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-q7_2bvHq.css">
+</head>
+<body>
+<canvas id="picture"></canvas>
+<!-- the opening view as a still picture, until the living one is as good -->
+<picture id="still"><source media="(orientation: landscape)" srcset="still/side.webp"><img src="./still/up.webp" alt=""></picture>
+<!-- the title where the menu will show it, until the program is here -->
+<div id="hud" class="hud"><div class="menu"><section class="page title">
+  <header><h1>POSITIVE ID</h1><p>Find them. Be sure. Hold the laser.</p></header>
+  <button class="main" disabled style="margin-bottom: 72px; background: #8b9d97; font-size: 14px; animation: wait 900ms ease-in-out infinite alternate">Loading ...</button>
+</section></div></div>
+<script>if (matchMedia('(pointer: coarse)').matches) document.getElementById('hud').classList.add('touch')</script>
+<p id="quiet" hidden></p>
+<button id="lost" hidden>The picture was lost. Tap to go on.</button>
+</body>
+</html>

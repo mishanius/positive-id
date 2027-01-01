@@ -1,0 +1,948 @@
+{
+ "kinds": {
+  "hatchback": {
+   "file": "vehicles/cars.bin",
+   "picture": "vehicles/hatchback.webp",
+   "length": 4.05,
+   "width": 1.657,
+   "height": 1.384,
+   "wheels": [
+    {
+     "mesh": "wheel",
+     "x": -0.711,
+     "y": 0.307,
+     "z": -1.27,
+     "radius": 0.307,
+     "steer": false
+    },
+    {
+     "mesh": "wheel",
+     "x": 0.714,
+     "y": 0.307,
+     "z": -1.27,
+     "radius": 0.307,
+     "steer": false
+    },
+    {
+     "mesh": "wheel",
+     "x": -0.711,
+     "y": 0.307,
+     "z": 1.191,
+     "radius": 0.307,
+     "steer": true
+    },
+    {
+     "mesh": "wheel",
+     "x": 0.714,
+     "y": 0.307,
+     "z": 1.191,
+     "radius": 0.307,
+     "steer": true
+    }
+   ],
+   "places": [
+    {
+     "kind": "seat",
+     "x": 0.37,
+     "y": 0.43,
+     "z": -0.08,
+     "heading": 0
+    },
+    {
+     "kind": "seat",
+     "x": -0.37,
+     "y": 0.43,
+     "z": -0.08,
+     "heading": 0
+    },
+    {
+     "kind": "seat",
+     "x": 0.4,
+     "y": 0.43,
+     "z": -0.94,
+     "heading": 0
+    },
+    {
+     "kind": "seat",
+     "x": -0.4,
+     "y": 0.43,
+     "z": -0.94,
+     "heading": 0
+    }
+   ],
+   "roof": [
+    -1.41,
+    0.15,
+    0.46,
+    1.22
+   ],
+   "variants": [
+    {
+     "file": "vehicles/cars.bin",
+     "picture": "vehicles/compact.webp",
+     "length": 3.65,
+     "width": 1.481,
+     "height": 1.49,
+     "wheels": [
+      {
+       "mesh": "wheel",
+       "x": -0.642,
+       "y": 0.272,
+       "z": -1.245,
+       "radius": 0.272,
+       "steer": false
+      },
+      {
+       "mesh": "wheel",
+       "x": 0.642,
+       "y": 0.272,
+       "z": -1.245,
+       "radius": 0.272,
+       "steer": false
+      },
+      {
+       "mesh": "wheel",
+       "x": -0.642,
+       "y": 0.272,
+       "z": 1.089,
+       "radius": 0.272,
+       "steer": true
+      },
+      {
+       "mesh": "wheel",
+       "x": 0.642,
+       "y": 0.272,
+       "z": 1.089,
+       "radius": 0.272,
+       "steer": true
+      }
+     ],
+     "places": [
+      {
+       "kind": "seat",
+       "x": 0.37,
+       "y": 0.09,
+       "z": 0.59,
+       "heading": 0
+      },
+      {
+       "kind": "seat",
+       "x": -0.37,
+       "y": 0.09,
+       "z": 0.59,
+       "heading": 0
+      },
+      {
+       "kind": "seat",
+       "x": 0.4,
+       "y": 0.09,
+       "z": -0.27,
+       "heading": 0
+      },
+      {
+       "kind": "seat",
+       "x": -0.4,
+       "y": 0.09,
+       "z": -0.27,
+       "heading": 0
+      }
+     ],
+     "roof": [
+      -1.22,
+      0.21,
+      0.46,
+      1.23
+     ]
+    }
+   ]
+  },
+  "sedan": {
+   "file": "vehicles/cars.bin",
+   "picture": "vehicles/sedan.webp",
+   "length": 4.62,
+   "width": 1.784,
+   "height": 1.477,
+   "wheels": [
+    {
+     "mesh": "wheel",
+     "x": -0.739,
+     "y": 0.323,
+     "z": -1.372,
+     "radius": 0.323,
+     "steer": false
+    },
+    {
+     "mesh": "wheel",
+     "x": 0.739,
+     "y": 0.323,
+     "z": -1.372,
+     "radius": 0.323,
+     "steer": false
+    },
+    {
+     "mesh": "wheel",
+     "x": -0.739,
+     "y": 0.323,
+     "z": 1.407,
+     "radius": 0.323,
+     "steer": true
+    },
+    {
+     "mesh": "wheel",
+     "x": 0.742,
+     "y": 0.324,
+     "z": 1.392,
+     "radius": 0.323,
+     "steer": true
+    }
+   ],
+   "places": [
+    {
+     "kind": "seat",
+     "x": 0.37,
+     "y": 0.41,
+     "z": -0.08,
+     "heading": 0
+    },
+    {
+     "kind": "seat",
+     "x": -0.37,
+     "y": 0.41,
+     "z": -0.08,
+     "heading": 0
+    },
+    {
+     "kind": "seat",
+     "x": 0.4,
+     "y": 0.41,
+     "z": -0.94,
+     "heading": 0
+    },
+    {
+     "kind": "seat",
+     "x": -0.4,
+     "y": 0.41,
+     "z": -0.94,
+     "heading": 0
+    },
+    {
+     "kind": "window",
+     "x": -0.81,
+     "y": 0.96,
+     "z": -0.86,
+     "heading": -1.5708
+    },
+    {
+     "kind": "window",
+     "x": 0.81,
+     "y": 0.96,
+     "z": -0.86,
+     "heading": 1.5708
+    }
+   ],
+   "roof": [
+    -0.94,
+    0.1,
+    0.46,
+    1.26
+   ],
+   "variants": [
+    {
+     "file": "vehicles/cars.bin",
+     "picture": "vehicles/wagon.webp",
+     "length": 4.66,
+     "width": 1.797,
+     "height": 1.467,
+     "wheels": [
+      {
+       "mesh": "wheel",
+       "x": -0.745,
+       "y": 0.324,
+       "z": -1.38,
+       "radius": 0.324,
+       "steer": false
+      },
+      {
+       "mesh": "wheel",
+       "x": 0.745,
+       "y": 0.324,
+       "z": -1.38,
+       "radius": 0.324,
+       "steer": false
+      },
+      {
+       "mesh": "wheel",
+       "x": -0.745,
+       "y": 0.324,
+       "z": 1.42,
+       "radius": 0.324,
+       "steer": true
+      },
+      {
+       "mesh": "wheel",
+       "x": 0.745,
+       "y": 0.324,
+       "z": 1.42,
+       "radius": 0.324,
+       "steer": true
+      }
+     ],
+     "places": [
+      {
+       "kind": "seat",
+       "x": 0.37,
+       "y": 0.41,
+       "z": -0.07,
+       "heading": 0
+      },
+      {
+       "kind": "seat",
+       "x": -0.37,
+       "y": 0.41,
+       "z": -0.07,
+       "heading": 0
+      },
+      {
+       "kind": "seat",
+       "x": 0.4,
+       "y": 0.41,
+       "z": -0.93,
+       "heading": 0
+      },
+      {
+       "kind": "seat",
+       "x": -0.4,
+       "y": 0.41,
+       "z": -0.93,
+       "heading": 0
+      },
+      {
+       "kind": "window",
+       "x": -0.81,
+       "y": 0.97,
+       "z": -0.9,
+       "heading": -1.5708
+      },
+      {
+       "kind": "window",
+       "x": 0.81,
+       "y": 0.97,
+       "z": -0.9,
+       "heading": 1.5708
+      }
+     ]
+    }
+   ]
+  },
+  "suv": {
+   "file": "vehicles/cars.bin",
+   "picture": "vehicles/suv.webp",
+   "length": 4.62,
+   "width": 1.789,
+   "height": 1.737,
+   "wheels": [
+    {
+     "mesh": "wheel",
+     "x": -0.731,
+     "y": 0.377,
+     "z": -1.301,
+     "radius": 0.377,
+     "steer": false
+    },
+    {
+     "mesh": "wheel",
+     "x": 0.731,
+     "y": 0.377,
+     "z": -1.301,
+     "radius": 0.377,
+     "steer": false
+    },
+    {
+     "mesh": "wheel",
+     "x": -0.731,
+     "y": 0.377,
+     "z": 1.435,
+     "radius": 0.377,
+     "steer": true
+    },
+    {
+     "mesh": "wheel",
+     "x": 0.731,
+     "y": 0.377,
+     "z": 1.435,
+     "radius": 0.377,
+     "steer": true
+    }
+   ],
+   "places": [
+    {
+     "kind": "seat",
+     "x": 0.37,
+     "y": 0.64,
+     "z": -0.07,
+     "heading": 0
+    },
+    {
+     "kind": "seat",
+     "x": -0.37,
+     "y": 0.64,
+     "z": -0.07,
+     "heading": 0
+    },
+    {
+     "kind": "seat",
+     "x": 0.4,
+     "y": 0.64,
+     "z": -0.93,
+     "heading": 0
+    },
+    {
+     "kind": "seat",
+     "x": -0.4,
+     "y": 0.64,
+     "z": -0.93,
+     "heading": 0
+    },
+    {
+     "kind": "window",
+     "x": -0.79,
+     "y": 1.18,
+     "z": -0.9,
+     "heading": -1.5708
+    },
+    {
+     "kind": "window",
+     "x": 0.79,
+     "y": 1.18,
+     "z": -0.9,
+     "heading": 1.5708
+    }
+   ],
+   "roof": [
+    -1.73,
+    0.34,
+    0.46,
+    1.54
+   ],
+   "variants": [
+    {
+     "file": "vehicles/cars.bin",
+     "picture": "vehicles/offroad.webp",
+     "length": 4.42,
+     "width": 1.982,
+     "height": 1.823,
+     "wheels": [
+      {
+       "mesh": "wheel",
+       "x": -0.825,
+       "y": 0.401,
+       "z": -1.233,
+       "radius": 0.401,
+       "steer": false
+      },
+      {
+       "mesh": "wheel",
+       "x": 0.825,
+       "y": 0.401,
+       "z": -1.233,
+       "radius": 0.401,
+       "steer": false
+      },
+      {
+       "mesh": "wheel",
+       "x": -0.825,
+       "y": 0.401,
+       "z": 1.371,
+       "radius": 0.401,
+       "steer": true
+      },
+      {
+       "mesh": "wheel",
+       "x": 0.825,
+       "y": 0.401,
+       "z": 1.371,
+       "radius": 0.401,
+       "steer": true
+      }
+     ],
+     "places": [
+      {
+       "kind": "seat",
+       "x": 0.37,
+       "y": 0.7,
+       "z": -0.6,
+       "heading": 0
+      },
+      {
+       "kind": "seat",
+       "x": -0.37,
+       "y": 0.7,
+       "z": -0.6,
+       "heading": 0
+      },
+      {
+       "kind": "seat",
+       "x": 0.4,
+       "y": 0.7,
+       "z": -1.46,
+       "heading": 0
+      },
+      {
+       "kind": "seat",
+       "x": -0.4,
+       "y": 0.7,
+       "z": -1.46,
+       "heading": 0
+      },
+      {
+       "kind": "window",
+       "x": -0.81,
+       "y": 1.25,
+       "z": -1.53,
+       "heading": -1.5708
+      },
+      {
+       "kind": "window",
+       "x": 0.81,
+       "y": 1.25,
+       "z": -1.53,
+       "heading": 1.5708
+      }
+     ],
+     "roof": [
+      -1.42,
+      0.19,
+      0.46,
+      1.52
+     ]
+    }
+   ]
+  },
+  "van": {
+   "file": "vehicles/cars.bin",
+   "picture": "vehicles/van.webp",
+   "length": 5.4,
+   "width": 1.902,
+   "height": 1.999,
+   "wheels": [
+    {
+     "mesh": "wheel",
+     "x": -0.802,
+     "y": 0.378,
+     "z": -1.56,
+     "radius": 0.378,
+     "steer": false
+    },
+    {
+     "mesh": "wheel",
+     "x": 0.794,
+     "y": 0.378,
+     "z": -1.56,
+     "radius": 0.378,
+     "steer": false
+    },
+    {
+     "mesh": "wheel",
+     "x": -0.802,
+     "y": 0.378,
+     "z": 1.709,
+     "radius": 0.378,
+     "steer": true
+    },
+    {
+     "mesh": "wheel",
+     "x": 0.794,
+     "y": 0.378,
+     "z": 1.709,
+     "radius": 0.378,
+     "steer": true
+    }
+   ],
+   "places": [
+    {
+     "kind": "seat",
+     "x": 0.37,
+     "y": 0.74,
+     "z": 0.68,
+     "heading": 0
+    },
+    {
+     "kind": "seat",
+     "x": -0.37,
+     "y": 0.74,
+     "z": 0.68,
+     "heading": 0
+    }
+   ],
+   "variants": [
+    {
+     "file": "vehicles/cars.bin",
+     "picture": "vehicles/minivan.webp",
+     "length": 4.75,
+     "width": 1.739,
+     "height": 1.817,
+     "wheels": [
+      {
+       "mesh": "wheel",
+       "x": -0.73,
+       "y": 0.328,
+       "z": -1.395,
+       "radius": 0.328,
+       "steer": false
+      },
+      {
+       "mesh": "wheel",
+       "x": 0.73,
+       "y": 0.328,
+       "z": -1.395,
+       "radius": 0.328,
+       "steer": false
+      },
+      {
+       "mesh": "wheel",
+       "x": -0.73,
+       "y": 0.328,
+       "z": 1.532,
+       "radius": 0.328,
+       "steer": true
+      },
+      {
+       "mesh": "wheel",
+       "x": 0.73,
+       "y": 0.328,
+       "z": 1.532,
+       "radius": 0.328,
+       "steer": true
+      }
+     ],
+     "places": [
+      {
+       "kind": "seat",
+       "x": 0.37,
+       "y": 0.61,
+       "z": 0.43,
+       "heading": 0
+      },
+      {
+       "kind": "seat",
+       "x": -0.37,
+       "y": 0.61,
+       "z": 0.43,
+       "heading": 0
+      }
+     ]
+    }
+   ]
+  },
+  "pickup": {
+   "file": "vehicles/cars.bin",
+   "picture": "vehicles/pickup.webp",
+   "length": 5.3,
+   "width": 1.823,
+   "height": 1.737,
+   "wheels": [
+    {
+     "mesh": "wheel",
+     "x": -0.746,
+     "y": 0.385,
+     "z": -1.513,
+     "radius": 0.385,
+     "steer": false
+    },
+    {
+     "mesh": "wheel",
+     "x": 0.746,
+     "y": 0.385,
+     "z": -1.513,
+     "radius": 0.385,
+     "steer": false
+    },
+    {
+     "mesh": "wheel",
+     "x": -0.746,
+     "y": 0.385,
+     "z": 1.756,
+     "radius": 0.385,
+     "steer": true
+    },
+    {
+     "mesh": "wheel",
+     "x": 0.746,
+     "y": 0.385,
+     "z": 1.756,
+     "radius": 0.385,
+     "steer": true
+    }
+   ],
+   "places": [
+    {
+     "kind": "seat",
+     "x": 0.37,
+     "y": 0.69,
+     "z": 0.24,
+     "heading": 0
+    },
+    {
+     "kind": "seat",
+     "x": -0.37,
+     "y": 0.69,
+     "z": 0.24,
+     "heading": 0
+    },
+    {
+     "kind": "seat",
+     "x": 0.4,
+     "y": 0.69,
+     "z": -0.62,
+     "heading": 0
+    },
+    {
+     "kind": "seat",
+     "x": -0.4,
+     "y": 0.69,
+     "z": -0.62,
+     "heading": 0
+    },
+    {
+     "kind": "bed",
+     "x": -0.38,
+     "y": 0.62,
+     "z": -1.35,
+     "heading": -0.5
+    },
+    {
+     "kind": "bed",
+     "x": 0.38,
+     "y": 0.62,
+     "z": -2.02,
+     "heading": 0.6
+    }
+   ]
+  },
+  "taxi": {
+   "file": "vehicles/cars.bin",
+   "picture": "vehicles/sedan.webp",
+   "length": 4.62,
+   "width": 1.784,
+   "height": 1.627,
+   "wheels": [
+    {
+     "mesh": "wheel",
+     "x": -0.739,
+     "y": 0.323,
+     "z": -1.372,
+     "radius": 0.323,
+     "steer": false
+    },
+    {
+     "mesh": "wheel",
+     "x": 0.739,
+     "y": 0.323,
+     "z": -1.372,
+     "radius": 0.323,
+     "steer": false
+    },
+    {
+     "mesh": "wheel",
+     "x": -0.739,
+     "y": 0.323,
+     "z": 1.407,
+     "radius": 0.323,
+     "steer": true
+    },
+    {
+     "mesh": "wheel",
+     "x": 0.742,
+     "y": 0.324,
+     "z": 1.392,
+     "radius": 0.323,
+     "steer": true
+    }
+   ],
+   "places": [
+    {
+     "kind": "seat",
+     "x": 0.37,
+     "y": 0.41,
+     "z": -0.08,
+     "heading": 0
+    },
+    {
+     "kind": "seat",
+     "x": -0.37,
+     "y": 0.41,
+     "z": -0.08,
+     "heading": 0
+    },
+    {
+     "kind": "seat",
+     "x": 0.4,
+     "y": 0.41,
+     "z": -0.94,
+     "heading": 0
+    },
+    {
+     "kind": "seat",
+     "x": -0.4,
+     "y": 0.41,
+     "z": -0.94,
+     "heading": 0
+    }
+   ],
+   "roof": [
+    -0.94,
+    0.1,
+    0.46,
+    1.26
+   ]
+  },
+  "bus": {
+   "file": "vehicles/cars.bin",
+   "picture": "vehicles/bus.webp",
+   "length": 11.6,
+   "width": 2.483,
+   "height": 2.933,
+   "wheels": [
+    {
+     "mesh": "wheel",
+     "x": -1.078,
+     "y": 0.506,
+     "z": -3.565,
+     "radius": 0.506,
+     "steer": false
+    },
+    {
+     "mesh": "wheel",
+     "x": 1.078,
+     "y": 0.506,
+     "z": -3.565,
+     "radius": 0.506,
+     "steer": false
+    },
+    {
+     "mesh": "wheel_1",
+     "x": -0.867,
+     "y": 0.506,
+     "z": 3.477,
+     "radius": 0.506,
+     "steer": true
+    },
+    {
+     "mesh": "wheel_1",
+     "x": 0.867,
+     "y": 0.506,
+     "z": 3.477,
+     "radius": 0.506,
+     "steer": true
+    }
+   ],
+   "places": [
+    {
+     "kind": "seat",
+     "x": 0.37,
+     "y": 0.95,
+     "z": 2.98,
+     "heading": 0
+    },
+    {
+     "kind": "seat",
+     "x": -0.37,
+     "y": 0.95,
+     "z": 2.98,
+     "heading": 0
+    }
+   ]
+  },
+  "truck": {
+   "file": "vehicles/cars.bin",
+   "picture": "vehicles/truck.webp",
+   "length": 6.9,
+   "width": 2.47,
+   "height": 3.054,
+   "wheels": [
+    {
+     "mesh": "wheel",
+     "x": -0.948,
+     "y": 0.4,
+     "z": -1.694,
+     "radius": 0.4,
+     "steer": false
+    },
+    {
+     "mesh": "wheel",
+     "x": 0.945,
+     "y": 0.4,
+     "z": -1.694,
+     "radius": 0.4,
+     "steer": false
+    },
+    {
+     "mesh": "wheel_1",
+     "x": -1.041,
+     "y": 0.4,
+     "z": 2.28,
+     "radius": 0.4,
+     "steer": true
+    },
+    {
+     "mesh": "wheel_1",
+     "x": 1.038,
+     "y": 0.4,
+     "z": 2.28,
+     "radius": 0.4,
+     "steer": true
+    }
+   ],
+   "places": [
+    {
+     "kind": "seat",
+     "x": 0.37,
+     "y": 0.91,
+     "z": 2.14,
+     "heading": 0
+    },
+    {
+     "kind": "seat",
+     "x": -0.37,
+     "y": 0.91,
+     "z": 2.14,
+     "heading": 0
+    }
+   ]
+  },
+  "scooter": {
+   "file": "vehicles/cars.bin",
+   "picture": "vehicles/scooter.webp",
+   "length": 1.9,
+   "width": 0.906,
+   "height": 1.198,
+   "wheels": [
+    {
+     "mesh": "wheel",
+     "x": -0.02,
+     "y": 0.22,
+     "z": -0.527,
+     "radius": 0.22,
+     "steer": false
+    },
+    {
+     "mesh": "wheel",
+     "x": -0.012,
+     "y": 0.22,
+     "z": 0.721,
+     "radius": 0.22,
+     "steer": true
+    }
+   ],
+   "places": [
+    {
+     "kind": "seat",
+     "x": 0,
+     "y": 0.35,
+     "z": -0.2,
+     "heading": 0
+    }
+   ]
+  }
+ }
+}
